@@ -42,6 +42,7 @@ import { DocViewTableRowBtnFilterExists } from './table_row_btn_filter_exists';
 import { DocViewTableRowIconNoMapping } from './table_row_icon_no_mapping';
 import { DocViewTableRowIconUnderscore } from './table_row_icon_underscore';
 import { FieldName } from '../field_name/field_name';
+import { FieldValuePopover } from './field_value_popover';
 
 export interface Props {
   field: string;
@@ -76,12 +77,11 @@ export function DocViewTableRow({
 }: Props) {
   const valueClassName = classNames({
     // eslint-disable-next-line @typescript-eslint/naming-convention
-    osdDocViewer__value: true,
     'truncate-by-height': isCollapsible && isCollapsed,
   });
 
   return (
-    <tr key={field} data-test-subj={`tableDocViewRow-${field}`}>
+    <tr key={field} className="osdDocViewer__row" data-test-subj={`tableDocViewRow-${field}`}>
       {typeof onFilter === 'function' && (
         <td className="osdDocViewer__buttons" data-test-subj="osdDocViewerButtons">
           <DocViewTableRowBtnFilterAdd
@@ -110,23 +110,18 @@ export function DocViewTableRow({
           scripted={Boolean(fieldMapping?.scripted)}
         />
       </td>
-      <td>
+      <td className="osdDocViewer__value">
         {isCollapsible && (
           <DocViewTableRowBtnCollapse onClick={onToggleCollapse} isCollapsed={isCollapsed} />
         )}
         {displayUnderscoreWarning && <DocViewTableRowIconUnderscore />}
         {displayNoMappingWarning && <DocViewTableRowIconNoMapping />}
-        <div
-          className={valueClassName}
+        <FieldValuePopover
+          field={field}
+          value={DOMPurify.sanitize(value as string)}
+          valueRaw={valueRaw}
+          valueClassName={valueClassName}
           data-test-subj={`tableDocViewRow-${field}-value`}
-          /*
-           * Justification for dangerouslySetInnerHTML:
-           * We just use values encoded by our field formatters
-           */
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{
-            __html: DOMPurify.sanitize(value as string),
-          }}
         />
       </td>
     </tr>

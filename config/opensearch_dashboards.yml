@@ -426,3 +426,18 @@
 # @experimental Set the value to true to enable context provider
 # contextProvider:
 #   enabled: true
+
+# =============================================================================
+# Local dev / custom OpenSearch connection (used by yarn start)
+# 401 Unauthorized = wrong username/password for this cluster; verify on OpenSearch.
+# =============================================================================
+server.port: 5601
+server.host: "0.0.0.0"
+status.allowAnonymous: true
+
+# No trailing slash. Use :9200 for direct OpenSearch, or omit port if behind proxy on 443.
+opensearch.hosts: [https://dev-elastic.bp.com]
+opensearch.ssl.verificationMode: none
+opensearch.username: kibanaserver
+opensearch.password: kibanaserver
+opensearch.requestHeadersWhitelist: [authorization, securitytenant]

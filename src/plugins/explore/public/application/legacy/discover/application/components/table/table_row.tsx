@@ -40,6 +40,7 @@ import { DocViewTableRowBtnFilterExists } from './table_row_btn_filter_exists';
 import { DocViewTableRowIconNoMapping } from './table_row_icon_no_mapping';
 import { DocViewTableRowIconUnderscore } from './table_row_icon_underscore';
 import { FieldName } from '../field_name/field_name';
+import { FieldValuePopover } from './field_value_popover';
 
 export interface Props {
   field: string;
@@ -114,15 +115,12 @@ export function DocViewTableRow({
         )}
         {displayUnderscoreWarning && <DocViewTableRowIconUnderscore />}
         {displayNoMappingWarning && <DocViewTableRowIconNoMapping />}
-        <div
-          className={valueClassName}
+        <FieldValuePopover
+          field={field}
+          value={DOMPurify.sanitize(value as string)}
+          valueRaw={valueRaw}
+          valueClassName={valueClassName}
           data-test-subj={`tableDocViewRow-${field}-value`}
-          /*
-           * Justification for dangerouslySetInnerHTML:
-           * We just use values encoded by our field formatters
-           */
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(value as string) }}
         />
       </td>
     </tr>

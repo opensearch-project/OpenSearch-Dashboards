@@ -94,8 +94,8 @@ const DataTableUI = ({
         (entries) => {
           if (entries[0].isIntersecting) {
             // Load another batch of rows, some immediately and some lazily
-            setRenderedRowCount((prevRowCount) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
-            setDesiredRowCount((prevRowCount) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
+            setRenderedRowCount((prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
+            setDesiredRowCount((prevRowCount: number) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
           }
         },
         {

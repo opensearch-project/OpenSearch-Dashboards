@@ -213,6 +213,7 @@
     - [Opensearch dashboards.release notes 3.4.0](../release-notes/opensearch-dashboards.release-notes-3.4.0.md)
   - scripts
     - [README](../scripts/README.md)
+  - [BUILD_FULL_BUNDLE_RPM](BUILD_FULL_BUNDLE_RPM.md)
   - [DOCS_README](DOCS_README.md)
   - [Theme](theme.md)
   - [CHANGELOG](../CHANGELOG.md)

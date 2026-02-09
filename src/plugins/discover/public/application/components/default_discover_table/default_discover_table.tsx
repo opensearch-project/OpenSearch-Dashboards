@@ -11,6 +11,7 @@ import { FormattedMessage } from '@osd/i18n/react';
 import { TableHeader } from './table_header';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { TableRow } from './table_row';
+import { DocumentFlyout } from './document_flyout';
 import { getServices, IndexPattern } from '../../../opensearch_dashboards_services';
 import { Pagination } from './pagination';
 import { getLegacyDisplayedColumns } from './helper';
@@ -38,8 +39,8 @@ export interface DefaultDiscoverTableProps {
   scrollToTop?: () => void;
 }
 
-// ToDo: These would need to be read from an upcoming config panel
-const PAGINATED_PAGE_SIZE = 50;
+// Page sizes for pagination
+const DEFAULT_PAGE_SIZE = 100;
 const INFINITE_SCROLLED_PAGE_SIZE = 10;
 // How far to queue unrendered rows ahead of time during infinite scrolling
 const DESIRED_ROWS_LOOKAHEAD = 5 * INFINITE_SCROLLED_PAGE_SIZE;
@@ -90,11 +91,16 @@ const DefaultDiscoverTableUI = ({
   const [desiredRowCount, setDesiredRowCount] = useState(
     Math.min(rows.length, DESIRED_ROWS_LOOKAHEAD)
   );
-  const [displayedRows, setDisplayedRows] = useState(rows.slice(0, PAGINATED_PAGE_SIZE));
+  const [displayedRows, setDisplayedRows] = useState(rows.slice(0, DEFAULT_PAGE_SIZE));
   const [currentRowCounts, setCurrentRowCounts] = useState({
     startRow: 0,
-    endRow: rows.length < PAGINATED_PAGE_SIZE ? rows.length : PAGINATED_PAGE_SIZE,
+    endRow: rows.length < DEFAULT_PAGE_SIZE ? rows.length : DEFAULT_PAGE_SIZE,
   });
+
+  const [expandedDoc, setExpandedDoc] = useState<OpenSearchSearchHit | null>(null);
+  const handleToggleExpand = useCallback((row: OpenSearchSearchHit) => {
+    setExpandedDoc((prev: OpenSearchSearchHit | null) => (prev?._id === row._id ? null : row));
+  }, []);
 
   const observerRef = useRef<IntersectionObserver | null>(null);
   // `sentinelElement` is attached to the bottom of the table to observe when the table is scrolled all the way.
@@ -119,8 +125,8 @@ const DefaultDiscoverTableUI = ({
         (entries) => {
           if (entries[0].isIntersecting) {
             // Load another batch of rows, some immediately and some lazily
-            setRenderedRowCount((prevRowCount) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
-            setDesiredRowCount((prevRowCount) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
+            setRenderedRowCount((prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
+            setDesiredRowCount((prevRowCount: number) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
           }
         },
         {
@@ -142,19 +148,31 @@ const DefaultDiscoverTableUI = ({
 
   // Page management when using a paginated table
   const [activePage, setActivePage] = useState(0);
-  const pageCount = Math.ceil(rows.length / PAGINATED_PAGE_SIZE);
+  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const pageCount = Math.ceil(rows.length / rowsPerPage);
+
   const goToPage = (pageNumber: number) => {
-    const startRow = pageNumber * PAGINATED_PAGE_SIZE;
+    const startRow = pageNumber * rowsPerPage;
     const endRow =
-      rows.length < pageNumber * PAGINATED_PAGE_SIZE + PAGINATED_PAGE_SIZE
+      rows.length < pageNumber * rowsPerPage + rowsPerPage
         ? rows.length
-        : pageNumber * PAGINATED_PAGE_SIZE + PAGINATED_PAGE_SIZE;
+        : pageNumber * rowsPerPage + rowsPerPage;
     setCurrentRowCounts({
       startRow,
       endRow,
     });
     setDisplayedRows(rows.slice(startRow, endRow));
     setActivePage(pageNumber);
+  };
+
+  const onChangeRowsPerPage = (newRowsPerPage: number) => {
+    setRowsPerPage(newRowsPerPage);
+    // Reset to first page when changing rows per page
+    const startRow = 0;
+    const endRow = Math.min(newRowsPerPage, rows.length);
+    setCurrentRowCounts({ startRow, endRow });
+    setDisplayedRows(rows.slice(startRow, endRow));
+    setActivePage(0);
   };
 
   // Lazy-loader of rows
@@ -171,7 +189,7 @@ const DefaultDiscoverTableUI = ({
         if (renderedRowCount < desiredRowCount) {
           // Load more rows only if fps > 30, when calls are less than 33ms apart
           if (time - lazyLoadLastTimeRef.current < 33) {
-            setRenderedRowCount((prevRowCount) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
+            setRenderedRowCount((prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
           }
           lazyLoadLastTimeRef.current = time;
           lazyLoadRequestFrameRef.current = requestAnimationFrame(loadMoreRows);
@@ -231,17 +249,6 @@ const DefaultDiscoverTableUI = ({
   return (
     indexPattern && (
       <>
-        {showPagination ? (
-          <Pagination
-            pageCount={pageCount}
-            activePage={activePage}
-            goToPage={goToPage}
-            startItem={currentRowCounts.startRow + 1}
-            endItem={currentRowCounts.endRow}
-            totalItems={hits}
-            sampleSize={sampleSize}
-          />
-        ) : null}
         <table data-test-subj="docTable" className="osd-table table" ref={tableRef}>
           <thead>
             <TableHeader
@@ -268,6 +275,8 @@ const DefaultDiscoverTableUI = ({
                     onFilter={onFilter}
                     onClose={onClose}
                     isShortDots={isShortDots}
+                    isExpanded={expandedDoc?._id === row._id}
+                    onToggleExpand={handleToggleExpand}
                   />
                 );
               }
@@ -303,16 +312,49 @@ const DefaultDiscoverTableUI = ({
           </EuiCallOut>
         )}
         {showPagination ? (
-          <Pagination
-            pageCount={pageCount}
-            activePage={activePage}
-            goToPage={goToPage}
-            startItem={currentRowCounts.startRow + 1}
-            endItem={currentRowCounts.endRow}
-            totalItems={hits}
-            sampleSize={sampleSize}
-          />
+          <div className="osdDocTable__pagination--sticky">
+            <Pagination
+              pageCount={pageCount}
+              activePage={activePage}
+              goToPage={goToPage}
+              startItem={currentRowCounts.startRow + 1}
+              endItem={currentRowCounts.endRow}
+              totalItems={hits}
+              sampleSize={sampleSize}
+              rowsPerPage={rowsPerPage}
+              onChangeRowsPerPage={onChangeRowsPerPage}
+            />
+          </div>
         ) : null}
+        {expandedDoc && (() => {
+          const visibleRows = showPagination ? displayedRows : rows.slice(0, renderedRowCount);
+          const expandedIndex = visibleRows?.findIndex((r: OpenSearchSearchHit) => r?._id === expandedDoc?._id);
+          const hitIndex = expandedIndex >= 0 ? expandedIndex + 1 : 1;
+          const totalInView = visibleRows?.length || 0;
+          return (
+            <DocumentFlyout
+              hit={expandedDoc}
+              indexPattern={indexPattern}
+              columns={displayedColumnNames}
+              onClose={() => setExpandedDoc(null)}
+              onFilter={onFilter}
+              onAddColumn={onAddColumn}
+              onRemoveColumn={onRemoveColumn}
+              hitIndex={hitIndex}
+              totalInView={totalInView}
+              onNavigatePrev={
+                expandedIndex > 0
+                  ? () => setExpandedDoc(visibleRows[expandedIndex - 1])
+                  : undefined
+              }
+              onNavigateNext={
+                expandedIndex >= 0 && expandedIndex < totalInView - 1
+                  ? () => setExpandedDoc(visibleRows[expandedIndex + 1])
+                  : undefined
+              }
+            />
+          );
+        })()}
       </>
     )
   );
