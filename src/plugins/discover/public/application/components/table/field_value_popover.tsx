@@ -1,6 +1,11 @@
 /*
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Kibana-style field value popover: Copy value button, full JSON for complex values, theme-aware.
  */
@@ -71,12 +76,12 @@ export function FieldValuePopover({
 
   // Common value display used in both inline and popover trigger
   const valueDisplay = (
-    <div className={`dscFieldValuePopover__valueDisplay ${valueClassName}`.trim()} data-test-subj={dataTestSubj}>
-      {typeof value === 'string' ? (
-        <span dangerouslySetInnerHTML={{ __html: value }} />
-      ) : (
-        value
-      )}
+    <div
+      className={`dscFieldValuePopover__valueDisplay ${valueClassName}`.trim()}
+      data-test-subj={dataTestSubj}
+    >
+      {/* eslint-disable-next-line react/no-danger */}
+      {typeof value === 'string' ? <span dangerouslySetInnerHTML={{ __html: value }} /> : value}
     </div>
   );
 
@@ -112,10 +117,7 @@ export function FieldValuePopover({
   );
 
   const popoverTrigger = (
-    <div
-      className="dscFieldValuePopover__inline"
-      data-test-subj={`${dataTestSubj}-trigger`}
-    >
+    <div className="dscFieldValuePopover__inline" data-test-subj={`${dataTestSubj}-trigger`}>
       {valueDisplay}
       {inlineIcons}
     </div>
@@ -144,7 +146,13 @@ export function FieldValuePopover({
           <EuiFlexItem grow={false}>
             <EuiCopy textToCopy={copyText}>
               {(copy) => (
-                <EuiButton size="s" fill iconType="copyClipboard" onClick={copy} data-test-subj={`${dataTestSubj}-popoverCopy`}>
+                <EuiButton
+                  size="s"
+                  fill
+                  iconType="copyClipboard"
+                  onClick={copy}
+                  data-test-subj={`${dataTestSubj}-popoverCopy`}
+                >
                   {copyLabel}
                 </EuiButton>
               )}

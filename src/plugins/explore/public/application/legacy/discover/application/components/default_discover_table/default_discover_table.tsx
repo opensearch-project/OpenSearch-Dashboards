@@ -342,7 +342,9 @@ const DefaultDiscoverTableUI = ({
                 hitIndex={hitIndex}
                 totalInView={totalInView}
                 onNavigatePrev={
-                  expandedIndex > 0 ? () => setExpandedDoc(visibleRows[expandedIndex - 1]) : undefined
+                  expandedIndex > 0
+                    ? () => setExpandedDoc(visibleRows[expandedIndex - 1])
+                    : undefined
                 }
                 onNavigateNext={
                   expandedIndex >= 0 && expandedIndex < totalInView - 1

@@ -48,9 +48,10 @@ const TableCellUI = ({
   const togglePopover = useCallback(() => setIsPopoverOpen((o: boolean) => !o), []);
 
   // Get raw text value for copying (strip HTML)
-  const rawValue = typeof fieldMapping === 'object'
-    ? JSON.stringify(fieldMapping, null, 2)
-    : String(fieldMapping ?? '');
+  const rawValue =
+    typeof fieldMapping === 'object'
+      ? JSON.stringify(fieldMapping, null, 2)
+      : String(fieldMapping ?? '');
 
   const copyLabel = i18n.translate('discover.copyValue', {
     defaultMessage: 'Copy value',
@@ -180,4 +181,3 @@ const TableCellUI = ({
 };
 
 export const TableCell = React.memo(TableCellUI);
-

@@ -232,10 +232,11 @@ const TableRowUI = ({
             <td
               key={colName}
               data-test-subj="docTableField"
-              className={`osdDocTableCell ${indexPattern.timeFieldName === colName
-                ? 'eui-textNoWrap'
-                : 'eui-textBreakAll eui-textBreakWord'
-                }`}
+              className={`osdDocTableCell ${
+                indexPattern.timeFieldName === colName
+                  ? 'eui-textNoWrap'
+                  : 'eui-textBreakAll eui-textBreakWord'
+              }`}
             >
               <div className="truncate-by-height">
                 {/* eslint-disable-next-line react/no-danger */}

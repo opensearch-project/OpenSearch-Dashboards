@@ -125,7 +125,9 @@ const DefaultDiscoverTableUI = ({
         (entries) => {
           if (entries[0].isIntersecting) {
             // Load another batch of rows, some immediately and some lazily
-            setRenderedRowCount((prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
+            setRenderedRowCount(
+              (prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE
+            );
             setDesiredRowCount((prevRowCount: number) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
           }
         },
@@ -189,7 +191,9 @@ const DefaultDiscoverTableUI = ({
         if (renderedRowCount < desiredRowCount) {
           // Load more rows only if fps > 30, when calls are less than 33ms apart
           if (time - lazyLoadLastTimeRef.current < 33) {
-            setRenderedRowCount((prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
+            setRenderedRowCount(
+              (prevRowCount: number) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE
+            );
           }
           lazyLoadLastTimeRef.current = time;
           lazyLoadRequestFrameRef.current = requestAnimationFrame(loadMoreRows);
@@ -326,35 +330,38 @@ const DefaultDiscoverTableUI = ({
             />
           </div>
         ) : null}
-        {expandedDoc && (() => {
-          const visibleRows = showPagination ? displayedRows : rows.slice(0, renderedRowCount);
-          const expandedIndex = visibleRows?.findIndex((r: OpenSearchSearchHit) => r?._id === expandedDoc?._id);
-          const hitIndex = expandedIndex >= 0 ? expandedIndex + 1 : 1;
-          const totalInView = visibleRows?.length || 0;
-          return (
-            <DocumentFlyout
-              hit={expandedDoc}
-              indexPattern={indexPattern}
-              columns={displayedColumnNames}
-              onClose={() => setExpandedDoc(null)}
-              onFilter={onFilter}
-              onAddColumn={onAddColumn}
-              onRemoveColumn={onRemoveColumn}
-              hitIndex={hitIndex}
-              totalInView={totalInView}
-              onNavigatePrev={
-                expandedIndex > 0
-                  ? () => setExpandedDoc(visibleRows[expandedIndex - 1])
-                  : undefined
-              }
-              onNavigateNext={
-                expandedIndex >= 0 && expandedIndex < totalInView - 1
-                  ? () => setExpandedDoc(visibleRows[expandedIndex + 1])
-                  : undefined
-              }
-            />
-          );
-        })()}
+        {expandedDoc &&
+          (() => {
+            const visibleRows = showPagination ? displayedRows : rows.slice(0, renderedRowCount);
+            const expandedIndex = visibleRows?.findIndex(
+              (r: OpenSearchSearchHit) => r?._id === expandedDoc?._id
+            );
+            const hitIndex = expandedIndex >= 0 ? expandedIndex + 1 : 1;
+            const totalInView = visibleRows?.length || 0;
+            return (
+              <DocumentFlyout
+                hit={expandedDoc}
+                indexPattern={indexPattern}
+                columns={displayedColumnNames}
+                onClose={() => setExpandedDoc(null)}
+                onFilter={onFilter}
+                onAddColumn={onAddColumn}
+                onRemoveColumn={onRemoveColumn}
+                hitIndex={hitIndex}
+                totalInView={totalInView}
+                onNavigatePrev={
+                  expandedIndex > 0
+                    ? () => setExpandedDoc(visibleRows[expandedIndex - 1])
+                    : undefined
+                }
+                onNavigateNext={
+                  expandedIndex >= 0 && expandedIndex < totalInView - 1
+                    ? () => setExpandedDoc(visibleRows[expandedIndex + 1])
+                    : undefined
+                }
+              />
+            );
+          })()}
       </>
     )
   );

@@ -1,6 +1,11 @@
 /*
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Kibana-style document flyout: header with nav, actions, Table/JSON tabs, theme-aware.
  */
@@ -80,7 +85,7 @@ export function DocumentFlyout({
           <EuiFlexItem grow={false}>
             <EuiTitle size="s" className="dscDocumentFlyout__title">
               <h2 id="discoverDocumentFlyoutTitle">
-                {i18n.translate('discover.documentFlyout.title', {
+                {i18n.translate('explore.documentFlyout.title', {
                   defaultMessage: 'Document',
                 })}
               </h2>
@@ -93,7 +98,7 @@ export function DocumentFlyout({
                   <EuiFlexItem grow={false}>
                     <EuiButtonIcon
                       iconType="arrowLeft"
-                      aria-label={i18n.translate('discover.documentFlyout.previousDocument', {
+                      aria-label={i18n.translate('explore.documentFlyout.previousDocument', {
                         defaultMessage: 'Previous document',
                       })}
                       onClick={onNavigatePrev}
@@ -103,13 +108,15 @@ export function DocumentFlyout({
                   </EuiFlexItem>
                   <EuiFlexItem grow={false}>
                     <EuiText size="s" className="dscDocumentFlyout__navText">
-                      {hitIndex} {i18n.translate('discover.documentFlyout.of', { defaultMessage: 'of' })} {totalInView}
+                      {hitIndex}{' '}
+                      {i18n.translate('explore.documentFlyout.of', { defaultMessage: 'of' })}{' '}
+                      {totalInView}
                     </EuiText>
                   </EuiFlexItem>
                   <EuiFlexItem grow={false}>
                     <EuiButtonIcon
                       iconType="arrowRight"
-                      aria-label={i18n.translate('discover.documentFlyout.nextDocument', {
+                      aria-label={i18n.translate('explore.documentFlyout.nextDocument', {
                         defaultMessage: 'Next document',
                       })}
                       onClick={onNavigateNext}
@@ -122,7 +129,7 @@ export function DocumentFlyout({
               <EuiFlexItem grow={false}>
                 <EuiButtonIcon
                   iconType="cross"
-                  aria-label={i18n.translate('discover.documentFlyout.close', {
+                  aria-label={i18n.translate('explore.documentFlyout.close', {
                     defaultMessage: 'Close',
                   })}
                   onClick={onClose}
@@ -137,7 +144,7 @@ export function DocumentFlyout({
         {docLinks.length > 0 && (
           <div className="dscDocumentFlyout__actions">
             <EuiText size="xs" color="subdued" className="dscDocumentFlyout__actionsLabel">
-              {i18n.translate('discover.documentFlyout.actions', { defaultMessage: 'Actions' })}
+              {i18n.translate('explore.documentFlyout.actions', { defaultMessage: 'Actions' })}
             </EuiText>
             <EuiFlexGroup gutterSize="s" alignItems="center" wrap>
               {docLinks.map((link, idx) => (
@@ -180,8 +187,13 @@ export function DocumentFlyout({
       </EuiFlyoutBody>
 
       <div className="dscDocumentFlyout__footer">
-        <EuiButtonEmpty flush="left" iconType="cross" onClick={onClose} data-test-subj="docFlyoutFooterClose">
-          {i18n.translate('discover.documentFlyout.closeButton', { defaultMessage: 'Close' })}
+        <EuiButtonEmpty
+          flush="left"
+          iconType="cross"
+          onClick={onClose}
+          data-test-subj="docFlyoutFooterClose"
+        >
+          {i18n.translate('explore.documentFlyout.closeButton', { defaultMessage: 'Close' })}
         </EuiButtonEmpty>
       </div>
     </EuiFlyout>

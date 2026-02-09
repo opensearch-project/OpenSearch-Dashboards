@@ -1,6 +1,11 @@
 /*
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Kibana-style document flyout: header with nav, actions, Table/JSON tabs, theme-aware.
  */
@@ -65,8 +70,6 @@ export function DocumentFlyout({
       return { label: item.label, url: result?.url ?? item.href ?? '#' };
     });
 
-
-
   return (
     <EuiFlyout
       onClose={onClose}
@@ -104,7 +107,9 @@ export function DocumentFlyout({
                   </EuiFlexItem>
                   <EuiFlexItem grow={false}>
                     <EuiText size="m" className="dscDocumentFlyout__navText">
-                      {hitIndex} {i18n.translate('discover.documentFlyout.of', { defaultMessage: 'of' })} {totalInView}
+                      {hitIndex}{' '}
+                      {i18n.translate('discover.documentFlyout.of', { defaultMessage: 'of' })}{' '}
+                      {totalInView}
                     </EuiText>
                   </EuiFlexItem>
                   <EuiFlexItem grow={false}>
@@ -128,7 +133,6 @@ export function DocumentFlyout({
           <>
             <EuiSpacer size="s" />
             <div className="dscDocumentFlyout__actions">
-
               <EuiFlexGroup gutterSize="s" alignItems="center" wrap>
                 <EuiText size="s" color="subdued" className="dscDocumentFlyout__actionsLabel">
                   {i18n.translate('discover.documentFlyout.actions', { defaultMessage: 'ACTIONS' })}

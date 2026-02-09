@@ -1,6 +1,11 @@
 /*
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Kibana-style field value popover: Copy value button, full JSON for complex values, theme-aware.
  */
@@ -69,17 +74,17 @@ export function FieldValuePopover({
     isComplexValue(valueRaw) ||
     (typeof copyText === 'string' && copyText.length > MAX_INLINE_LENGTH);
 
-  const copyLabel = i18n.translate('discover.docViews.table.copyValue', {
+  const copyLabel = i18n.translate('explore.docViews.table.copyValue', {
     defaultMessage: 'Copy value',
   });
 
   const valueDisplay = (
-    <div className={`dscFieldValuePopover__valueDisplay ${valueClassName}`.trim()} data-test-subj={dataTestSubj}>
-      {typeof value === 'string' ? (
-        <span dangerouslySetInnerHTML={{ __html: value }} />
-      ) : (
-        value
-      )}
+    <div
+      className={`dscFieldValuePopover__valueDisplay ${valueClassName}`.trim()}
+      data-test-subj={dataTestSubj}
+    >
+      {/* eslint-disable-next-line react/no-danger */}
+      {typeof value === 'string' ? <span dangerouslySetInnerHTML={{ __html: value }} /> : value}
     </div>
   );
 
@@ -102,7 +107,7 @@ export function FieldValuePopover({
       <EuiButtonIcon
         iconType="expand"
         size="xs"
-        aria-label={i18n.translate('discover.docViews.table.showFullValue', {
+        aria-label={i18n.translate('explore.docViews.table.showFullValue', {
           defaultMessage: 'Show full value',
         })}
         data-test-subj={`${dataTestSubj}-expand`}
@@ -152,7 +157,13 @@ export function FieldValuePopover({
           <EuiFlexItem grow={false}>
             <EuiCopy textToCopy={copyText}>
               {(copy) => (
-                <EuiButton size="s" fill iconType="copyClipboard" onClick={copy} data-test-subj={`${dataTestSubj}-popoverCopy`}>
+                <EuiButton
+                  size="s"
+                  fill
+                  iconType="copyClipboard"
+                  onClick={copy}
+                  data-test-subj={`${dataTestSubj}-popoverCopy`}
+                >
                   {copyLabel}
                 </EuiButton>
               )}
