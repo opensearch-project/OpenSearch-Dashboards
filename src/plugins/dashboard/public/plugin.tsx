@@ -139,7 +139,7 @@ import { VariablesBar } from './application/components/dashboard_variables';
 import { dashboardNavPopover } from './dashboard_nav_popover';
 import { StarterSuggestionsPluginSetup } from '../../starter_suggestions/public';
 import { registerDashboardStarterSuggestions } from './starter_suggestions';
-import { SavedObjectTagsStart } from '../../saved_object_tags/public';
+import type { SavedObjectTagsStart } from '../../saved_object_tags/public';
 
 declare module '../../share/public' {
   export interface UrlGeneratorStateMapping {
@@ -178,7 +178,7 @@ interface StartDependencies {
   share?: SharePluginStart;
   uiActions: UiActionsStart;
   savedObjects: SavedObjectsStart;
-  savedObjectTags: SavedObjectTagsStart;
+  savedObjectTags?: SavedObjectTagsStart;
 }
 
 export type RegisterDashboardProviderFn = (provider: DashboardProvider) => void;
