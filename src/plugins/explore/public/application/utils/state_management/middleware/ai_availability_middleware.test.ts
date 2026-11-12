@@ -26,6 +26,12 @@ import { createMockExploreServices } from '../__mocks__';
 
 jest.mock('../actions/query_actions', () => ({
   executeQueries: jest.fn(),
+  supersedeAllActiveQueries: jest.fn(),
+  abortAllActiveQueries: jest.fn(),
+}));
+
+jest.mock('../../streaming/streaming_abort_registry', () => ({
+  abortAllStreamingQueries: jest.fn(),
 }));
 
 jest.mock('../actions/reset_legacy_state', () => ({
