@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 
@@ -75,6 +75,18 @@ jest.mock('../../../../application/utils/state_management/actions/query_actions'
   defaultPrepareQueryString: jest.fn(() => 'mock-query-string'),
 }));
 
+const mockEditorRef = { current: null as null | { getValue: () => string } };
+jest.mock('../../../../application/hooks', () => ({
+  useEditorRef: () => mockEditorRef,
+}));
+
+jest.mock(
+  '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run',
+  () => ({
+    onEditorRunActionCreator: jest.fn(() => ({ type: 'mock/onEditorRun' })),
+  })
+);
+
 // Mock useFlavorId hook
 jest.mock('../../../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -83,6 +95,7 @@ jest.mock('../../../../helpers/use_flavor_id', () => ({
 // Import components and hooks after mocks
 import { BottomRightContainer } from './bottom_right_container';
 import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import { onEditorRunActionCreator } from '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { QueryExecutionStatus } from '../../../../application/utils/state_management/types';
 import { useDatasetContext } from '../../../../application/context';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
@@ -243,6 +256,31 @@ describe('BottomRightContainer', () => {
     it('keeps the default copy outside the Logs page', () => {
       mockUseFlavorId.mockReturnValue(ExploreFlavor.Traces);
       expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('false');
+    });
+
+    describe('Update', () => {
+      afterEach(() => {
+        mockEditorRef.current = null;
+      });
+
+      it("runs the editor's text, not the committed query (as TopNav's Update)", () => {
+        mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+        renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+        fireEvent.click(screen.getByText('Refresh'));
+        expect(onEditorRunActionCreator).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.anything() }),
+          'source = logs | head 5'
+        );
+        expect(executeQueries).not.toHaveBeenCalled();
+      });
+
+      it('runs the committed query for a dataset type that runs on its own', () => {
+        mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+        renderUninitialized('INDEX_PATTERN', ['EXPLICIT_RUN_TYPE']);
+        fireEvent.click(screen.getByText('Refresh'));
+        expect(executeQueries).toHaveBeenCalled();
+        expect(onEditorRunActionCreator).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -201,6 +201,28 @@ describe('application header: an app that sets no breadcrumbs', () => {
     expect(wrapper.find('.euiBreadcrumbSeparator').hostNodes()).toHaveLength(1);
   });
 
+  it('replaces the screen-title fallback with crumbs the app sets later', () => {
+    const breadcrumbs$ = new BehaviorSubject<ChromeBreadcrumb[]>([]);
+    const wrapper = mount(
+      <HeaderBreadcrumbs
+        appTitle$={new BehaviorSubject('Overview')}
+        breadcrumbs$={breadcrumbs$}
+        breadcrumbsEnricher$={new BehaviorSubject(workspaceEnricher)}
+        useUpdatedHeader
+        renderFullLength
+        screenTitle="Logs"
+      />
+    );
+    act(() => breadcrumbs$.next([{ text: 'Discover' }, { text: 'Saved search' }]));
+    wrapper.update();
+    expect(
+      wrapper
+        .find(CRUMBS)
+        .hostNodes()
+        .map((crumb) => crumb.text())
+    ).toEqual(['Data connections demo', 'Discover', 'Saved search']);
+  });
+
   it('keeps the app title when there is no screen title', () => {
     const wrapper = mountAppHeader(undefined);
     expect(

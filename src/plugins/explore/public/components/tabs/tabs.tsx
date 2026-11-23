@@ -31,6 +31,8 @@ import {
 } from '../../../common';
 import { DEFAULT_DATA } from '../../../../data/common';
 import { datasetRequiresExplicitRun } from '../../application/utils/requires_explicit_run';
+import { useEditorRef } from '../../application/hooks';
+import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { DiscoverUninitialized } from '../../application/legacy/discover/application/components/uninitialized/uninitialized';
 import { DiscoverNoResults } from '../../application/legacy/discover/application/components/no_results/no_results';
 import { LoadingSpinner } from '../../application/legacy/discover/application/components/loading_spinner/loading_spinner';
@@ -56,6 +58,7 @@ export const ExploreTabs = () => {
   const activeTabId = useSelector(selectActiveTab);
   const { dataset } = useDatasetContext();
   const metricsPageMode = useMetricsPageMode();
+  const editorRef = useEditorRef();
   // Non-time-series mode: the dataset has no time field, or the query's source lacks the
   // dataset's time field (e.g. a lookup). Drives the tab-set mode swap below.
   const isNonTimeSeries = useIsNonTimeSeries();
@@ -179,15 +182,23 @@ export const ExploreTabs = () => {
     const isMetricsExploreTab = activeRegistryTab.id === EXPLORE_METRICS_EXPLORE_TAB_ID;
 
     if (status === QueryExecutionStatus.UNINITIALIZED && !isMetricsExploreTab) {
+      // Only the Logs page gets the explicit-run copy; Metrics keeps today's copy.
+      const requiresExplicitRun =
+        flavorId === ExploreFlavor.Logs &&
+        datasetRequiresExplicitRun(services?.data?.query?.queryString, query?.dataset);
       return (
         <DiscoverUninitialized
-          // Only the Logs page gets the explicit-run copy; Metrics keeps today's copy.
-          requiresExplicitRun={
-            flavorId === ExploreFlavor.Logs &&
-            datasetRequiresExplicitRun(services?.data?.query?.queryString, query?.dataset)
-          }
+          requiresExplicitRun={requiresExplicitRun}
           onRefresh={() => {
-            if (services) {
+            if (services && requiresExplicitRun) {
+              // As TopNav's Update: run what is typed in the editor, where an explicit-run
+              // dataset's query is only staged.
+              const editorText =
+                editorRef.current?.getValue() ??
+                String(services.data.query.queryString.getQuery().query || '');
+              // @ts-expect-error TS2345 TODO(ts-error): fixme
+              dispatch(onEditorRunActionCreator(services, editorText));
+            } else if (services) {
               dispatch(
                 // @ts-expect-error TS2345 TODO(ts-error): fixme
                 executeTabQuery({

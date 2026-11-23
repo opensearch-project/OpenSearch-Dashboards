@@ -28,12 +28,15 @@ import { ExploreFlavor } from '../../../../../common';
 import { TraceAutoDetectCallout } from '../../../trace_auto_detect_callout';
 import { SourceEmptyState } from '../../../source_empty_state/source_empty_state';
 import { datasetRequiresExplicitRun } from '../../../../application/utils/requires_explicit_run';
+import { useEditorRef } from '../../../../application/hooks';
+import { onEditorRunActionCreator } from '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 
 export const BottomRightContainer = () => {
   const dispatch = useDispatch();
   const { dataset } = useDatasetContext();
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const flavorId = useFlavorId();
+  const editorRef = useEditorRef();
 
   const onRefresh = () => {
     if (services) {
@@ -43,6 +46,22 @@ export const BottomRightContainer = () => {
   };
 
   const query = useSelector((state: RootState) => state.query);
+  const requiresExplicitRun =
+    flavorId === ExploreFlavor.Logs &&
+    datasetRequiresExplicitRun(services?.data?.query?.queryString, query?.dataset);
+  // The empty state's Update for an explicit-run dataset runs what is typed in the editor, as
+  // TopNav's Update does: its query is only staged there, not committed.
+  const onUninitializedRefresh = () => {
+    if (!services || !requiresExplicitRun) {
+      onRefresh();
+      return;
+    }
+    const editorText =
+      editorRef.current?.getValue() ??
+      String(services.data.query.queryString.getQuery().query || '');
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
+    dispatch(onEditorRunActionCreator(services, editorText));
+  };
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
   });
@@ -102,11 +121,8 @@ export const BottomRightContainer = () => {
     if (status === QueryExecutionStatus.UNINITIALIZED) {
       return (
         <DiscoverUninitialized
-          onRefresh={onRefresh}
-          requiresExplicitRun={
-            flavorId === ExploreFlavor.Logs &&
-            datasetRequiresExplicitRun(services?.data?.query?.queryString, query?.dataset)
-          }
+          onRefresh={onUninitializedRefresh}
+          requiresExplicitRun={requiresExplicitRun}
         />
       );
     }
