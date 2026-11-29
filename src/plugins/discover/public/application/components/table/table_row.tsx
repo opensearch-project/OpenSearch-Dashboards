@@ -32,7 +32,6 @@
 import { i18n } from '@osd/i18n';
 import classNames from 'classnames';
 import { ReactNode } from 'react';
-import DOMPurify from 'dompurify';
 import { FieldMapping, DocViewFilterFn } from '../../doc_views/doc_views_types';
 import { DocViewTableRowBtnFilterAdd } from './table_row_btn_filter_add';
 import { DocViewTableRowBtnFilterRemove } from './table_row_btn_filter_remove';
@@ -42,6 +41,7 @@ import { DocViewTableRowBtnFilterExists } from './table_row_btn_filter_exists';
 import { DocViewTableRowIconNoMapping } from './table_row_icon_no_mapping';
 import { DocViewTableRowIconUnderscore } from './table_row_icon_underscore';
 import { FieldName } from '../field_name/field_name';
+import { FieldValuePopover } from './field_value_popover';
 
 export interface Props {
   field: string;
@@ -75,12 +75,11 @@ export function DocViewTableRow({
   valueRaw,
 }: Props) {
   const valueClassName = classNames({
-    osdDocViewer__value: true,
     'truncate-by-height': isCollapsible && isCollapsed,
   });
 
   return (
-    <tr key={field} data-test-subj={`tableDocViewRow-${field}`}>
+    <tr key={field} className="osdDocViewer__row" data-test-subj={`tableDocViewRow-${field}`}>
       {typeof onFilter === 'function' && (
         <td className="osdDocViewer__buttons" data-test-subj="osdDocViewerButtons">
           <DocViewTableRowBtnFilterAdd
@@ -109,23 +108,18 @@ export function DocViewTableRow({
           scripted={Boolean(fieldMapping?.scripted)}
         />
       </td>
-      <td>
+      <td className="osdDocViewer__value">
         {isCollapsible && (
           <DocViewTableRowBtnCollapse onClick={onToggleCollapse} isCollapsed={isCollapsed} />
         )}
         {displayUnderscoreWarning && <DocViewTableRowIconUnderscore />}
         {displayNoMappingWarning && <DocViewTableRowIconNoMapping />}
-        <div
-          className={valueClassName}
+        <FieldValuePopover
+          field={field}
+          value={value}
+          valueRaw={valueRaw}
+          valueClassName={valueClassName}
           data-test-subj={`tableDocViewRow-${field}-value`}
-          /*
-           * Justification for dangerouslySetInnerHTML:
-           * We just use values encoded by our field formatters
-           */
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{
-            __html: DOMPurify.sanitize(value as string),
-          }}
         />
       </td>
     </tr>
