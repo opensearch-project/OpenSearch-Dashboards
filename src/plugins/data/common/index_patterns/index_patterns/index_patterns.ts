@@ -53,8 +53,12 @@ import {
 import { FieldFormatsStartCommon } from '../../field_formats';
 import { UI_SETTINGS, SavedObject } from '../../../common';
 import { SavedObjectNotFound } from '../../../../opensearch_dashboards_utils/common';
-import { IndexPatternMissingIndices } from '../lib';
-import { findByTitle, getIndexPatternTitle } from '../utils';
+import {
+  IndexPatternMissingIndices,
+  isPayloadTooLargeError,
+  getPayloadTooLargeToast,
+} from '../lib';
+import { findByTitle, getDataSourceIdFromIndexPattern, getIndexPatternTitle } from '../utils';
 import { DuplicateIndexPatternError, MissingIndexPatternError } from '../errors';
 
 const indexPatternCache = createIndexPatternCache();
@@ -64,6 +68,7 @@ const savedObjectType = 'index-pattern';
 export interface IndexPatternSavedObjectAttrs {
   title: string;
   displayName?: string;
+  type?: string;
 }
 
 interface IndexPatternsServiceDeps {
@@ -87,6 +92,7 @@ export class IndexPatternsService {
   private onNotification: OnNotification;
   private onError: OnError;
   private onUnsupportedTimePattern: OnUnsupportedTimePattern;
+  private reconciledMissingTimeField = new Set<string>();
   ensureDefaultIndexPattern: EnsureDefaultIndexPattern;
 
   constructor({
@@ -121,7 +127,7 @@ export class IndexPatternsService {
   private async refreshSavedObjectsCache() {
     this.savedObjectsCache = await this.savedObjectsClient.find<IndexPatternSavedObjectAttrs>({
       type: 'index-pattern',
-      fields: ['title'],
+      fields: ['title', 'displayName', 'type'],
       perPage: 10000,
     });
 
@@ -132,6 +138,7 @@ export class IndexPatternsService {
           const result = { ...obj };
           result.attributes.title = await getIndexPatternTitle(
             obj.attributes.title,
+            // @ts-expect-error TS2345 TODO(ts-error): fixme
             obj.references,
             this.getDataSource
           );
@@ -223,17 +230,92 @@ export class IndexPatternsService {
     }
     if (id) {
       indexPatternCache.clear(id);
+      this.reconciledMissingTimeField.delete(id);
     } else {
       indexPatternCache.clearAll();
+      this.reconciledMissingTimeField.clear();
     }
   };
 
-  getCache = async () => {
+  getCache = async (options?: {
+    excludeEngineTypes?: readonly string[];
+    excludeDatasetTypes?: readonly string[];
+  }) => {
     if (!this.savedObjectsCache) {
       await this.refreshSavedObjectsCache();
     }
-    return this.savedObjectsCache;
+    if (!this.savedObjectsCache) {
+      return this.savedObjectsCache;
+    }
+
+    let filteredSavedObjects = this.savedObjectsCache;
+    const excludeDatasetTypes = options?.excludeDatasetTypes;
+    if (excludeDatasetTypes?.length) {
+      filteredSavedObjects = filteredSavedObjects.filter(
+        (savedObject) => !excludeDatasetTypes.includes(savedObject.attributes.type ?? '')
+      );
+    }
+    if (options?.excludeEngineTypes?.length) {
+      filteredSavedObjects = await this.applyEngineTypeFilter(
+        filteredSavedObjects,
+        options.excludeEngineTypes
+      );
+    }
+
+    return filteredSavedObjects;
   };
+
+  // Excludes saved objects whose backing data source's `dataSourceEngineType` is in
+  // `excludeEngineTypes`. Driven by the caller's `unsupportedOSDataSourceEngineTypes` manifest
+  // field (see core PluginManifest). Other consumers omit options and see everything.
+  //
+  // Uses `getDataSourceIdFromIndexPattern` so we resolve the data source id from both the
+  // modern `references` array and the legacy namespaced-id format (`<dsId>::<patternId>`).
+  private async applyEngineTypeFilter<T>(
+    savedObjects: Array<SavedObject<T>>,
+    excludeEngineTypes: readonly string[]
+  ): Promise<Array<SavedObject<T>>> {
+    const dataSourceIds = Array.from(
+      new Set(
+        savedObjects
+          // @ts-expect-error TS2339 references not typed on SavedObject<T> generic
+          .map((obj) => getDataSourceIdFromIndexPattern(obj))
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    if (dataSourceIds.length === 0) {
+      return savedObjects;
+    }
+
+    const blocked = new Set(excludeEngineTypes);
+    const blockedDataSourceIds = new Set<string>();
+    try {
+      const dsRes = await this.savedObjectsClient.bulkGet<DataSourceAttributes>(
+        dataSourceIds.map((id) => ({ id, type: 'data-source' }))
+      );
+      for (const ds of dsRes.savedObjects) {
+        // @ts-expect-error TS2339 error not typed on SavedObject<T> generic
+        if (ds.error) continue;
+        const engineType = ds.attributes?.dataSourceEngineType;
+        if (engineType && blocked.has(engineType)) {
+          blockedDataSourceIds.add(ds.id);
+        }
+      }
+    } catch {
+      // Bulk fetch failed — leave all index patterns alone (fail-open).
+    }
+
+    if (blockedDataSourceIds.size === 0) {
+      return savedObjects;
+    }
+
+    return savedObjects.filter((obj) => {
+      // @ts-expect-error TS2339 references not typed on SavedObject<T> generic
+      const dsId = getDataSourceIdFromIndexPattern(obj);
+      return !dsId || !blockedDataSourceIds.has(dsId);
+    });
+  }
 
   saveToCache = (id: string, indexPattern: IndexPattern) => {
     indexPatternCache.set(id, indexPattern);
@@ -261,22 +343,6 @@ export class IndexPatternsService {
       await this.config.set('defaultIndex', id);
     }
   };
-
-  private isFieldRefreshRequired(specs?: IndexPatternFieldMap): boolean {
-    if (!specs) {
-      return true;
-    }
-
-    return Object.values(specs).every((spec) => {
-      // See https://github.com/elastic/kibana/pull/8421
-      const hasFieldCaps = 'aggregatable' in spec && 'searchable' in spec;
-
-      // See https://github.com/elastic/kibana/pull/11969
-      const hasDocValuesFlag = 'readFromDocValues' in spec;
-
-      return !hasFieldCaps || !hasDocValuesFlag;
-    });
-  }
 
   /**
    * Get field list by providing { pattern }
@@ -343,32 +409,6 @@ export class IndexPatternsService {
    * @param title
    * @param options
    */
-  private refreshFieldSpecMap = async (
-    fields: IndexPatternFieldMap,
-    id: string,
-    title: string,
-    options: GetFieldsOptions
-  ) => {
-    const scriptdFields = Object.values(fields).filter((field) => field.scripted);
-    try {
-      const newFields = await this.getFieldsForWildcard(options);
-      return this.fieldArrayToMap([...newFields, ...scriptdFields]);
-    } catch (err) {
-      if (err instanceof IndexPatternMissingIndices) {
-        this.onNotification({ title: (err as any).message, color: 'danger', iconType: 'alert' });
-        return {};
-      }
-
-      this.onError(err, {
-        title: i18n.translate('data.indexPatterns.fetchFieldErrorTitle', {
-          defaultMessage: 'Error fetching fields for index pattern {title} (ID: {id})',
-          values: { id, title },
-        }),
-      });
-    }
-    return fields;
-  };
-
   /**
    * Applies a set of formats to a set of fields
    * @param fieldSpecs
@@ -422,7 +462,11 @@ export class IndexPatternsService {
     const parsedSourceFilters = sourceFilters ? JSON.parse(sourceFilters) : undefined;
     const parsedTypeMeta = typeMeta ? JSON.parse(typeMeta) : undefined;
     const parsedFieldFormatMap = fieldFormatMap ? JSON.parse(fieldFormatMap) : {};
-    const parsedFields: FieldSpec[] = fields ? JSON.parse(fields) : [];
+    const parsedFields: FieldSpec[] = Array.isArray(fields)
+      ? fields
+      : fields
+        ? JSON.parse(fields)
+        : [];
     const parsedSchemaMappings = schemaMappings ? JSON.parse(schemaMappings) : undefined;
     const dataSourceRef = Array.isArray(references) ? references[0] : undefined;
 
@@ -440,6 +484,7 @@ export class IndexPatternsService {
       fields: this.fieldArrayToMap(parsedFields),
       typeMeta: parsedTypeMeta,
       type,
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
       dataSourceRef,
       schemaMappings: parsedSchemaMappings,
     };
@@ -472,40 +517,9 @@ export class IndexPatternsService {
     }
 
     const spec = this.savedObjectToSpec(savedObject);
-    const { title, type, typeMeta, dataSourceRef } = spec;
     const parsedFieldFormats: FieldFormatMap = savedObject.attributes.fieldFormatMap
       ? JSON.parse(savedObject.attributes.fieldFormatMap)
       : {};
-
-    const isFieldRefreshRequired = this.isFieldRefreshRequired(spec.fields);
-    let isSaveRequired = isFieldRefreshRequired;
-    try {
-      spec.fields = isFieldRefreshRequired
-        ? await this.refreshFieldSpecMap(spec.fields || {}, id, spec.title as string, {
-            pattern: title,
-            metaFields: await this.config.get(UI_SETTINGS.META_FIELDS),
-            type,
-            params: typeMeta && typeMeta.params,
-            dataSourceId: dataSourceRef?.id,
-          })
-        : spec.fields;
-    } catch (err) {
-      isSaveRequired = false;
-      if (err instanceof IndexPatternMissingIndices) {
-        this.onNotification({
-          title: (err as any).message,
-          color: 'danger',
-          iconType: 'alert',
-        });
-      } else {
-        this.onError(err, {
-          title: i18n.translate('data.indexPatterns.fetchFieldErrorTitle', {
-            defaultMessage: 'Error fetching fields for index pattern {title} (ID: {id})',
-            values: { id, title },
-          }),
-        });
-      }
-    }
 
     Object.entries(parsedFieldFormats).forEach(([fieldName, value]) => {
       const field = spec.fields?.[fieldName];
@@ -515,23 +529,8 @@ export class IndexPatternsService {
     });
 
     const indexPattern = await this.create(spec, true);
+    await this.reconcileMissingTimeField(indexPattern);
     indexPatternCache.set(id, indexPattern);
-    if (isSaveRequired) {
-      try {
-        this.updateSavedObject(indexPattern);
-      } catch (err) {
-        this.onError(err, {
-          title: i18n.translate('data.indexPatterns.fetchFieldSaveErrorTitle', {
-            defaultMessage:
-              'Error saving after fetching fields for index pattern {title} (ID: {id})',
-            values: {
-              id: indexPattern.id,
-              title: indexPattern.title,
-            },
-          }),
-        });
-      }
-    }
 
     if (indexPattern.isUnsupportedTimePattern()) {
       this.onUnsupportedTimePattern({
@@ -544,6 +543,54 @@ export class IndexPatternsService {
     indexPattern.resetOriginalSavedObjectBody();
     return indexPattern;
   };
+
+  /**
+   * `fields` is a snapshot of the mappings from when the pattern was last
+   * written, and get() does not re-fetch it, so `timeFieldName` can name a
+   * field the pattern no longer contains. Refresh on that mismatch only --
+   * refreshing every get() would add a field-caps request to every dashboard
+   * load. If the field is still absent afterwards it does not exist upstream,
+   * which nothing downstream can recover from, so report it instead.
+   */
+  private async reconcileMissingTimeField(indexPattern: IndexPattern) {
+    if (!indexPattern.timeFieldName || indexPattern.getTimeField()) {
+      return;
+    }
+
+    await this.refreshFields(indexPattern);
+    if (indexPattern.getTimeField()) {
+      return;
+    }
+
+    // Report once per pattern; several components resolve the same pattern
+    // around first render and the cache is only set once get() returns.
+    if (indexPattern.id) {
+      if (this.reconciledMissingTimeField.has(indexPattern.id)) {
+        return;
+      }
+      this.reconciledMissingTimeField.add(indexPattern.id);
+    }
+
+    const hasDateField = (indexPattern.fields ?? []).some((field) => field.type === 'date');
+
+    this.onNotification({
+      title: i18n.translate('data.indexPatterns.missingTimeFieldTitle', {
+        defaultMessage: 'Time field "{timeFieldName}" is missing from index pattern "{title}"',
+        values: { timeFieldName: indexPattern.timeFieldName, title: indexPattern.title },
+      }),
+      text: hasDateField
+        ? i18n.translate('data.indexPatterns.missingTimeFieldWithCandidates', {
+            defaultMessage:
+              'Time-based features will not work. Edit the index pattern to use one of its date fields.',
+          })
+        : i18n.translate('data.indexPatterns.missingTimeFieldNoCandidates', {
+            defaultMessage:
+              'Time-based features will not work, and the index has no date fields to use instead.',
+          }),
+      color: 'warning',
+      iconType: 'alert',
+    });
+  }
 
   /**
    * Get an index pattern by title if cached
@@ -652,13 +699,26 @@ export class IndexPatternsService {
     const body = indexPattern.getAsSavedObjectBody();
     const references = indexPattern.getSaveObjectReference();
 
-    const response = await this.savedObjectsClient.create(savedObjectType, body, {
-      id: indexPattern.id,
-      references,
-    });
+    const response = await this.savedObjectsClient
+      .create(savedObjectType, body, {
+        id: indexPattern.id,
+        references,
+      })
+      .catch((err) => {
+        this.notifyIfPayloadTooLarge(err, indexPattern);
+        throw err;
+      });
     indexPattern.id = response.id;
     indexPatternCache.set(indexPattern.id, indexPattern);
     return indexPattern;
+  }
+
+  private notifyIfPayloadTooLarge(err: any, indexPattern: IndexPattern) {
+    if (isPayloadTooLargeError(err)) {
+      this.onNotification(
+        getPayloadTooLargeToast(indexPattern.title, indexPattern.fields?.length ?? 0)
+      );
+    }
   }
 
   /**
@@ -744,6 +804,9 @@ export class IndexPatternsService {
 
           // Try the save again
           return this.updateSavedObject(indexPattern, saveAttempts, ignoreErrors);
+        }
+        if (!ignoreErrors) {
+          this.notifyIfPayloadTooLarge(err, indexPattern);
         }
         throw err;
       });

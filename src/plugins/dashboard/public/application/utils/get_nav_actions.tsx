@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { ReactElement, useState } from 'react';
+import { ReactElement, useState } from 'react';
 import { i18n } from '@osd/i18n';
 import { EUI_MODAL_CANCEL_BUTTON, EuiCompressedCheckboxGroup } from '@elastic/eui';
 import { EuiCheckboxGroupIdToSelectedMap } from '@elastic/eui/src/components/form/checkbox/checkbox_group';
@@ -29,11 +29,14 @@ import {
   openAddPanelFlyout,
 } from '../../../../embeddable/public';
 import { saveDashboard } from '../utils';
+import { saveNewDashboard } from './save_new_dashboard';
 import { DashboardContainer } from '../embeddable/dashboard_container';
 import { DashboardConstants, createDashboardEditUrl } from '../../dashboard_constants';
+import { appendEmptySection, migrateAllPanelsToSection } from '../embeddable/section_layout_utils';
 import { unhashUrl } from '../../../../opensearch_dashboards_utils/public';
 import { Dashboard } from '../../dashboard';
 import { showAddPanelPopover } from '../components/dashboard_top_nav/top_nav/show_add_panel_popover';
+import { convertSavedDashboardPanelToPanelState } from './embeddable_saved_object_converters';
 
 interface UrlParamsSelectedMap {
   [UrlParams.SHOW_TOP_MENU]: boolean;
@@ -89,16 +92,35 @@ export const getNavActions = (
       newDescription,
       newCopyOnSave,
       newTimeRestore,
+      newCopyPanels,
       isTitleDuplicateConfirmed,
       onTitleDuplicate,
+      signal,
     }: {
       newTitle: string;
       newDescription: string;
       newCopyOnSave: boolean;
       newTimeRestore: boolean;
+      newCopyPanels?: { titleTemplate: string };
       isTitleDuplicateConfirmed: boolean;
       onTitleDuplicate: () => void;
+      signal: AbortSignal;
     }) => {
+      if (newCopyOnSave) {
+        return saveNewDashboard(
+          {
+            title: newTitle,
+            description: newDescription,
+            timeRestore: newTimeRestore,
+            copyPanels: newCopyPanels,
+            saveOptions: { isTitleDuplicateConfirmed, onTitleDuplicate },
+            signal,
+          },
+          stateContainer,
+          savedDashboard,
+          services
+        );
+      }
       stateContainer.transitions.setDashboard({
         title: newTitle,
         description: newDescription,
@@ -145,24 +167,21 @@ export const getNavActions = (
     const onClone = (
       newTitle: string,
       isTitleDuplicateConfirmed: boolean,
-      onTitleDuplicate: () => void
-    ) => {
-      savedDashboard.copyOnSave = true;
-      stateContainer.transitions.set('title', newTitle);
-      const saveOptions = {
-        confirmOverwrite: false,
-        isTitleDuplicateConfirmed,
-        onTitleDuplicate,
-      };
-      return save(saveOptions).then((response: { id?: string } | { error: Error }) => {
-        // If the save wasn't successful, put the original title back.
-        if ((response as { error: Error }).error) {
-          stateContainer.transitions.set('title', currentTitle);
-        }
-        // updateNavBar();
-        return response;
-      });
-    };
+      onTitleDuplicate: () => void,
+      copyPanels: { titleTemplate: string } | undefined,
+      signal: AbortSignal
+    ) =>
+      saveNewDashboard(
+        {
+          title: newTitle,
+          copyPanels,
+          saveOptions: { isTitleDuplicateConfirmed, onTitleDuplicate },
+          signal,
+        },
+        stateContainer,
+        savedDashboard,
+        services
+      );
 
     showCloneModal(onClone, currentTitle);
   };
@@ -173,6 +192,9 @@ export const getNavActions = (
         showAddPanelPopover({
           anchorElement,
           uiActions: services.uiActions,
+          onAddSection: services.allowDashboardSections
+            ? () => navActions[TopNavIds.ADD_SECTION]?.(anchorElement)
+            : undefined,
           onAddExistingPanelFlyout: () => {
             openAddPanelFlyout({
               embeddable: currentContainer,
@@ -187,6 +209,10 @@ export const getNavActions = (
                 services.application
               ),
             });
+          },
+          containerInfo: {
+            containerId: currentContainer.getInput().id,
+            containerName: currentContainer.getTitle(),
           },
         });
       }
@@ -220,6 +246,37 @@ export const getNavActions = (
     await factory.create({} as EmbeddableInput, currentContainer);
   };
 
+  // The first section claims existing panels; later sections start empty.
+  navActions[TopNavIds.ADD_SECTION] = () => {
+    if (!currentContainer || isErrorEmbeddable(currentContainer)) {
+      return;
+    }
+    const input = currentContainer.getInput();
+    const existing = input.layout;
+    let createdName: string;
+    if (!existing || existing.type !== 'SectionLayout' || existing.items.length === 0) {
+      const firstSection = migrateAllPanelsToSection(input.panels);
+      createdName = firstSection.name;
+      currentContainer.reparentPanels(Object.keys(input.panels), {
+        type: 'SectionLayout',
+        items: [firstSection],
+      });
+    } else {
+      const items = appendEmptySection(existing.items);
+      createdName = items[items.length - 1].name;
+      currentContainer.updateInput({
+        layout: { type: 'SectionLayout', items },
+      });
+    }
+    notifications.toasts.addSuccess({
+      title: i18n.translate('dashboard.section.addSuccess', {
+        defaultMessage: '"{name}" added to the end',
+        values: { name: createdName },
+      }),
+      'data-test-subj': 'dashboardSectionAddedSuccess',
+    });
+  };
+
   navActions[TopNavIds.OPTIONS] = (anchorElement) => {
     showOptionsPopover({
       anchorElement,
@@ -230,6 +287,10 @@ export const getNavActions = (
       hidePanelTitles: appState.options.hidePanelTitles,
       onHidePanelTitlesChange: (isChecked: boolean) => {
         stateContainer.transitions.setOption('hidePanelTitles', isChecked);
+      },
+      useSharedCrosshair: appState.options.useSharedCrosshair ?? false,
+      onUseSharedCrosshairChange: (isChecked: boolean) => {
+        stateContainer.transitions.setOption('useSharedCrosshair', isChecked);
       },
     });
   };
@@ -299,7 +360,7 @@ export const getNavActions = (
         return (
           <EuiCompressedCheckboxGroup
             options={checkboxes}
-            idToSelectedMap={(urlParamsSelectedMap as unknown) as EuiCheckboxGroupIdToSelectedMap}
+            idToSelectedMap={urlParamsSelectedMap as unknown as EuiCheckboxGroupIdToSelectedMap}
             onChange={handleChange}
             legend={{
               children: i18n.translate('dashboard.embedUrlParamExtension.include', {
@@ -367,8 +428,49 @@ export const getNavActions = (
       newStateContainer.options = {
         hidePanelTitles: dashboard.options.hidePanelTitles,
         useMargins: dashboard.options.useMargins,
+        useSharedCrosshair: dashboard.options.useSharedCrosshair,
       };
       newStateContainer.timeRestore = dashboard.timeRestore;
+
+      // Undefined restores GridLayout; a value restores the saved sections.
+      newStateContainer.layout = dashboard.layout;
+
+      // Recreate only panels whose grid owner changed; reparenting unaffected
+      // live panels can leave their visualizations blank.
+      const currentInput = currentContainer?.getInput();
+      const currentLayout = currentInput?.layout;
+      const savedLayout = dashboard.layout;
+      const sectionsInvolved =
+        currentLayout?.type === 'SectionLayout' || savedLayout?.type === 'SectionLayout';
+
+      if (
+        sectionsInvolved &&
+        currentContainer &&
+        currentInput &&
+        !isErrorEmbeddable(currentContainer)
+      ) {
+        const sectionIdOf = (layout: any, panelId: string): string | undefined =>
+          layout?.type === 'SectionLayout'
+            ? layout.items.find((s: any) => s.members?.some((m: any) => m.idRef === panelId))?.id
+            : undefined;
+
+        const revertedPanels: { [key: string]: any } = {};
+        (dashboard.panels || []).forEach((panel: any) => {
+          revertedPanels[panel.panelIndex] = convertSavedDashboardPanelToPanelState(panel);
+        });
+
+        const currentIds = Object.keys(currentInput.panels);
+        const idsToReparent = currentIds.filter(
+          (id) =>
+            !(id in revertedPanels) ||
+            sectionIdOf(currentLayout, id) !== sectionIdOf(savedLayout, id)
+        );
+
+        if (idsToReparent.length > 0) {
+          currentContainer.reparentPanels(idsToReparent, savedLayout as any, revertedPanels);
+        }
+      }
+
       stateContainer.transitions.setDashboard(newStateContainer);
 
       // Since time filters are not tracked by app state, we need to manually reset it

@@ -14,10 +14,10 @@ import {
   PieSeriesOption,
   ScatterSeriesOption,
   HeatmapSeriesOption,
+  SankeySeriesOption,
 } from 'echarts';
 import {
   AggregationType,
-  AxisColumnMappings,
   Positions,
   StandardAxes,
   TimeUnit,
@@ -25,18 +25,27 @@ import {
   Threshold,
   ThresholdOptions,
   AxisRole,
+  VisColumn,
+  StandardOptions,
 } from '../types';
 import { convertThresholds } from './utils';
+import {
+  createTooltipValueFormatter,
+  renderTooltipContent,
+  resolveDisplayName,
+  TooltipFormatContext,
+  TooltipFormatFn,
+  getTooltipAxesMappingEncode,
+  seriesDisplayNameTooltipFormatter,
+} from './tooltip';
 import { DEFAULT_OPACITY } from '../constants';
+import { LegendItem } from './legend';
+import { formatUnitValue } from '../style_panel/unit/collection';
 
 /**
  * Base style interface that all chart styles should extend
  */
-export interface BaseChartStyle {
-  titleOptions?: {
-    show: boolean;
-    titleName?: string;
-  };
+export interface BaseChartStyle extends StandardOptions {
   tooltipOptions?: {
     mode: string;
   };
@@ -44,7 +53,6 @@ export interface BaseChartStyle {
     aggregationType?: AggregationType;
     bucketTimeUnit?: TimeUnit;
   };
-  switchAxes?: boolean;
   standardAxes?: StandardAxes[];
   thresholdOptions?: ThresholdOptions;
   useThresholdColor?: boolean;
@@ -62,35 +70,37 @@ interface Axis {
 /**
  * Configuration for ECharts axes (after swapping)
  */
-export interface EChartsAxisConfig {
-  xAxis?: Axis;
-  yAxis?: Axis;
+interface EChartsAxisConfig {
   xAxisStyle?: StandardAxes;
   yAxisStyle?: StandardAxes;
-  y2Axis?: Axis;
   y2AxisStyle?: StandardAxes;
 }
 
 /**
  * Input for ECharts spec pipeline
  */
-export interface EChartsSpecInput<T extends BaseChartStyle = BaseChartStyle> {
+interface EChartsSpecInput<T extends BaseChartStyle = BaseChartStyle> {
   data: Array<Record<string, any>>;
   styles: T;
   axisConfig?: EChartsAxisConfig;
-  axisColumnMappings: AxisColumnMappings;
+  axisColumnMappings: { [K in AxisRole]?: VisColumn | VisColumn[] };
   timeRange?: { from: string; to: string };
+  // Series originName / displayName Series Map
+  seriesDisplayNames?: Record<string, string>;
 }
+
+export type AxisType = 'category' | 'value' | 'time';
 
 /**
  * State object that flows through the pipeline
  */
-export interface EChartsSpecState<T extends BaseChartStyle = BaseChartStyle>
-  extends EChartsSpecInput<T> {
+export interface EChartsSpecState<
+  T extends BaseChartStyle = BaseChartStyle,
+> extends EChartsSpecInput<T> {
   // Built incrementally
   // TODO: avoid any
   transformedData?: any[];
-  baseConfig?: Pick<EChartsOption, 'title' | 'tooltip' | 'legend'>;
+  baseConfig?: Pick<EChartsOption, 'tooltip' | 'legend'>;
   xAxisConfig?: any;
   yAxisConfig?: any;
   series?: Array<
@@ -101,8 +111,10 @@ export interface EChartsSpecState<T extends BaseChartStyle = BaseChartStyle>
     | GaugeSeriesOption
     | ScatterSeriesOption
     | HeatmapSeriesOption
+    | SankeySeriesOption
   >;
   visualMap?: EChartsOption['visualMap'];
+  legendItems?: LegendItem[];
   // Final output
   spec?: EChartsOption;
 }
@@ -123,13 +135,68 @@ export function pipe<T extends BaseChartStyle>(
   return (initialState: EChartsSpecState<T>) => fns.reduce((state, fn) => fn(state), initialState);
 }
 
+const createTooltipFormatContext = <T extends BaseChartStyle>({
+  state,
+  formatValue,
+}: {
+  state: EChartsSpecState<T>;
+  formatValue: (value: unknown) => string;
+}): TooltipFormatContext<T> => {
+  const { styles, seriesDisplayNames, axisColumnMappings } = state;
+
+  return {
+    styles,
+    seriesDisplayNames,
+    axesMappingEncode: getTooltipAxesMappingEncode(axisColumnMappings),
+    formatValue,
+    getDisplayName: resolveDisplayName(seriesDisplayNames), // resolve display name from metadata seriesDisplayNames
+    renderTooltipContent,
+  };
+};
+
+const buildTooltip = <T extends BaseChartStyle>({
+  state,
+  addTrigger,
+  tooltipFormatter,
+}: {
+  state: EChartsSpecState<T>;
+  addTrigger: boolean;
+  tooltipFormatter?: TooltipFormatFn;
+}): EChartsOption['tooltip'] => {
+  const { styles, axisConfig } = state;
+  const tooltipMode = styles.tooltipOptions?.mode ?? 'all';
+  // handle unit & percentage axes value format
+  const valueFormatter = createTooltipValueFormatter({
+    styles,
+  });
+
+  return {
+    extraCssText: 'overflow: auto; max-height: 50%; max-width: 80%;',
+    enterable: true,
+    confine: true,
+    show: tooltipMode !== 'hidden',
+    trigger: tooltipMode === 'single' || !axisConfig || !addTrigger ? 'item' : 'axis',
+    axisPointer: { type: 'line' as const },
+    valueFormatter,
+    ...(tooltipFormatter && {
+      formatter: tooltipFormatter(
+        createTooltipFormatContext({
+          state,
+          formatValue: valueFormatter,
+        })
+      ),
+    }),
+  };
+};
+
 /**
  * Get ECharts axis type from VisColumn schema
  */
-export function getAxisType(axis: Axis | undefined): 'category' | 'value' | 'time' {
-  if (!axis) return 'value';
+export function getAxisType(axis: Axis | Axis[] | undefined): AxisType {
+  const effectiveAxis = Array.isArray(axis) ? axis[0] : axis;
+  if (!effectiveAxis) return 'value';
 
-  switch (axis.schema) {
+  switch (effectiveAxis.schema) {
     case VisFieldType.Categorical:
       return 'category';
     case VisFieldType.Date:
@@ -141,43 +208,40 @@ export function getAxisType(axis: Axis | undefined): 'category' | 'value' | 'tim
 }
 
 /**
- * Create base configuration (title, tooltip)
+ * Create base configuration (tooltip)
  */
-export const createBaseConfig = <T extends BaseChartStyle>({
-  title,
-  addTrigger = true,
-  legend,
-}: {
-  title?: string;
-  addTrigger?: boolean;
-  legend?: EChartsOption['legend'];
-}) => (state: EChartsSpecState<T>): EChartsSpecState<T> => {
-  const { styles, axisConfig } = state;
+export const createBaseConfig =
+  <T extends BaseChartStyle>({
+    addTrigger = true,
+    legend,
+    tooltipFormatter = seriesDisplayNameTooltipFormatter, // default for all Cartesian chart
+  }: {
+    addTrigger?: boolean;
+    legend?: EChartsOption['legend'];
+    tooltipFormatter?: TooltipFormatFn;
+  } = {}) =>
+  (state: EChartsSpecState<T>): EChartsSpecState<T> => {
+    const { styles } = state;
 
-  const baseConfig = {
-    title: {
-      text: styles.titleOptions?.show ? styles.titleOptions?.titleName || title : undefined,
-    },
-    tooltip: {
-      extraCssText: `overflow-y: auto; max-height: 50%;`,
-      enterable: true, // for y direction overflow
-      confine: true, // for x direction
-      show: styles.tooltipOptions?.mode !== 'hidden',
-      ...(axisConfig && addTrigger && { trigger: 'axis' as const }),
-      axisPointer: { type: 'shadow' as const },
-    },
-    legend: {
-      type: 'scroll',
-      ...legend,
-      ...(styles?.legendPosition === Positions.LEFT || styles?.legendPosition === Positions.RIGHT
-        ? { orient: 'vertical' as const }
-        : {}),
-      [String(styles?.legendPosition ?? Positions.BOTTOM)]: 10, // distance between legend and the corresponding orientation edge side of the container
-    },
+    const baseConfig = {
+      tooltip: buildTooltip({
+        state,
+        addTrigger,
+        tooltipFormatter,
+      }),
+      legend: {
+        show: false,
+        type: 'scroll',
+        ...legend,
+        ...(styles?.legendPosition === Positions.LEFT || styles?.legendPosition === Positions.RIGHT
+          ? { orient: 'vertical' as const }
+          : {}),
+        [String(styles?.legendPosition ?? Positions.BOTTOM)]: 10, // distance between legend and the corresponding orientation edge side of the container
+      },
+    };
+
+    return { ...state, baseConfig };
   };
-
-  return { ...state, baseConfig };
-};
 
 /**
  * Build axis configurations
@@ -185,21 +249,50 @@ export const createBaseConfig = <T extends BaseChartStyle>({
 export const buildAxisConfigs = <T extends BaseChartStyle>(
   state: EChartsSpecState<T>
 ): EChartsSpecState<T> => {
-  const { axisConfig, transformedData = [], axisColumnMappings } = state;
+  const { axisConfig, axisColumnMappings, seriesDisplayNames } = state;
 
-  const hasFacet = Array.isArray(transformedData[0]?.[0]) && axisColumnMappings.facet !== undefined;
-  const hasY2 = axisColumnMappings.y2 !== undefined && axisConfig?.y2Axis;
+  const hasY2 = axisColumnMappings.y2 !== undefined;
+  const hasDisplayNames = !!seriesDisplayNames && Object.keys(seriesDisplayNames).length > 0;
+  const { styles } = state;
+  const hasUnit = !!styles.unitId || styles.decimals != null || !!styles?.unitSuffix;
+
+  // when both x and y are numerical, prefer Y
+  const yIsValueAxis = getAxisType(axisColumnMappings.y) === 'value';
+  const xIsValueAxis = getAxisType(axisColumnMappings.x) === 'value' && !yIsValueAxis;
+
+  // TODO apply data range
+  const isMinMaxInValid = styles.min != null && styles.max != null && styles.min >= styles.max;
 
   const getConfig = (
-    axis: Axis | undefined,
+    axis: Axis | Axis[] | undefined,
     axisStyle: StandardAxes | undefined,
-    gridNumber?: number,
+    isValueAxis: boolean = false,
     addSplitLineStyle: boolean = false
   ) => {
+    const axisType = getAxisType(axis);
+    const axisStyling = applyAxisStyling({ axisType, axisStyle, addSplitLineStyle });
     return {
-      type: getAxisType(axis),
-      ...applyAxisStyling({ axisStyle, addSplitLineStyle }),
-      ...(hasFacet && { gridIndex: gridNumber }),
+      type: axisType,
+      ...axisStyling,
+      nameGap: 8,
+      ...(isValueAxis &&
+        hasUnit && {
+          axisLabel: {
+            ...axisStyling.axisLabel,
+            formatter: (value: number) =>
+              formatUnitValue(value, styles.unitId, styles.decimals, styles.unitSuffix),
+          },
+        }),
+      ...(axisType === 'category' &&
+        hasDisplayNames && {
+          axisLabel: {
+            ...axisStyling.axisLabel,
+            formatter: (value: string) => String(seriesDisplayNames?.[value] ?? value),
+          },
+        }),
+      // if min and max are not valid, ignore
+      ...(isValueAxis && !isMinMaxInValid && { min: styles.min }),
+      ...(isValueAxis && !isMinMaxInValid && { max: styles.max }),
     };
   };
 
@@ -207,27 +300,18 @@ export const buildAxisConfigs = <T extends BaseChartStyle>(
     throw new Error('axisConfig must be derived before buildAxisConfigs');
   }
 
-  let xAxisConfig;
-  let yAxisConfig;
+  const xAxisConfig = getConfig(axisColumnMappings.x, axisConfig.xAxisStyle, xIsValueAxis);
+  let yAxisConfig: any = getConfig(axisColumnMappings.y, axisConfig.yAxisStyle, yIsValueAxis);
 
-  if (hasFacet) {
-    // each grids needs an axis config
-    xAxisConfig = transformedData.map((_: any, index: number) => {
-      return getConfig(axisConfig.xAxis, axisConfig.xAxisStyle, index);
-    });
-
-    yAxisConfig = transformedData.map((_: any, index: number) => {
-      return getConfig(axisConfig.yAxis, axisConfig.yAxisStyle, index);
-    });
-  } else {
-    xAxisConfig = getConfig(axisConfig.xAxis, axisConfig.xAxisStyle);
-
-    yAxisConfig = getConfig(axisConfig.yAxis, axisConfig.yAxisStyle);
-
-    if (hasY2) {
-      const y2AxisConfig = getConfig(axisConfig.y2Axis, axisConfig.y2AxisStyle, undefined, true);
-      yAxisConfig = [yAxisConfig, y2AxisConfig];
-    }
+  if (hasY2) {
+    const y2IsValueAxis = getAxisType(axisColumnMappings.y2) === 'value';
+    const y2AxisConfig = getConfig(
+      axisColumnMappings.y2,
+      axisConfig.y2AxisStyle,
+      y2IsValueAxis,
+      true
+    );
+    yAxisConfig = [yAxisConfig, y2AxisConfig];
   }
 
   return { ...state, xAxisConfig, yAxisConfig };
@@ -239,45 +323,14 @@ export const buildAxisConfigs = <T extends BaseChartStyle>(
 export const assembleSpec = <T extends BaseChartStyle>(
   state: EChartsSpecState<T>
 ): EChartsSpecState<T> => {
-  const {
-    baseConfig,
-    transformedData = [],
-    xAxisConfig,
-    yAxisConfig,
-    series,
-    visualMap,
-    axisColumnMappings,
-  } = state;
+  const { baseConfig, transformedData = [], xAxisConfig, yAxisConfig, series, visualMap } = state;
 
   const hasMultiDatasets = Array.isArray(transformedData[0]?.[0]);
-  const hasFacet = hasMultiDatasets && axisColumnMappings.facet !== undefined;
 
-  // Multi-datasets case (faceted or state-timeline)
+  // Multi-datasets case (e.g. state-timeline)
   const data = hasMultiDatasets
-    ? transformedData.map((facetData: any) => ({ source: facetData }))
+    ? transformedData.map((ds: any) => ({ source: ds }))
     : { source: transformedData };
-
-  const facetNumber = transformedData.length;
-
-  let grid;
-
-  if (hasFacet && facetNumber > 1) {
-    const cols = Math.ceil(facetNumber / 2); // always in two rows
-    const colWidth = 90 / cols;
-    const rowHeight = 39; // slightly smaller to make legend fit
-
-    grid = Array.from({ length: facetNumber }).map((_, i) => {
-      const row = Math.floor(i / cols);
-      const col = i % cols;
-      return {
-        left: `${5 + col * colWidth}%`,
-        width: `${colWidth - 2}%`,
-        top: `${5 + row * (rowHeight + 10)}%`,
-        height: `${rowHeight}%`,
-        containLabel: true,
-      };
-    });
-  }
 
   const spec = {
     ...baseConfig,
@@ -286,7 +339,6 @@ export const assembleSpec = <T extends BaseChartStyle>(
     yAxis: yAxisConfig,
     visualMap,
     series,
-    grid,
   };
 
   return { ...state, spec };
@@ -300,17 +352,22 @@ const POSITION_MAP = {
 };
 
 export const applyAxisStyling = ({
+  axisType,
   axisStyle,
   addSplitLineStyle,
 }: {
   axisStyle?: StandardAxes;
   addSplitLineStyle?: boolean;
+  axisType?: AxisType;
 }): XAXisComponentOption | YAXisComponentOption => {
   const echartsAxisConfig: XAXisComponentOption | YAXisComponentOption = {
     name: axisStyle?.title?.text || '',
     nameLocation: 'middle',
     nameGap: 35,
     axisLine: { show: true },
+    axisPointer: {
+      snap: axisType === 'time' ? false : true,
+    },
   };
 
   // Apply axis visibility
@@ -324,9 +381,10 @@ export const applyAxisStyling = ({
     echartsAxisConfig.splitLine = {
       show: axisStyle.grid.showLines ?? true,
       ...(addSplitLineStyle && {
+        // only for y2
         lineStyle: {
           type: 'dotted',
-          opacity: DEFAULT_OPACITY / 2,
+          opacity: DEFAULT_OPACITY,
         },
       }),
     };
@@ -336,8 +394,8 @@ export const applyAxisStyling = ({
   if (axisStyle?.labels) {
     echartsAxisConfig.axisLabel = {
       show: !!axisStyle.labels.show,
-      // Prevent label overlap by showing all labels
       interval: 0,
+      hideOverlap: true,
     };
 
     if (axisStyle.labels.show) {
@@ -363,17 +421,7 @@ export const applyAxisStyling = ({
   return echartsAxisConfig;
 };
 
-export const buildVisMap = ({
-  seriesFields,
-}: {
-  seriesFields: (headers?: string[]) => string[];
-}) => (state: EChartsSpecState) => {
-  const { styles, transformedData = [] } = state;
-
-  const hasFacet = Array.isArray(transformedData[0]?.[0]);
-
-  if (!styles.useThresholdColor) return state;
-
+export const buildThresholds = (styles: BaseChartStyle) => {
   const completeThreshold =
     styles.thresholdOptions && styles?.thresholdOptions.thresholds
       ? [
@@ -382,36 +430,23 @@ export const buildVisMap = ({
         ]
       : [];
 
-  const convertedThresholds = convertThresholds(completeThreshold);
-  const pieces = convertedThresholds.map((t) => ({
+  return convertThresholds(completeThreshold).map((t) => ({
     gte: t.min,
     lt: t.max,
     color: t.color,
   }));
+};
 
-  let visualMap;
-  if (hasFacet) {
-    let seriesIndexCounter = 0;
-    const facetVis = transformedData.map((seriesData: any[], index: number) => {
-      const header = seriesData[0];
-      const cateColumns = seriesFields(header);
-      return cateColumns.map((c: string) => {
-        const originalIndex = header?.indexOf(c);
-        return {
-          datasetIndex: index,
-          gridIndex: index,
-          type: 'piecewise',
-          show: false,
-          seriesIndex: seriesIndexCounter++,
-          dimension: originalIndex,
-          pieces,
-        };
-      });
-    });
+export const buildVisMap =
+  ({ seriesFields }: { seriesFields: (headers?: string[]) => string[] }) =>
+  (state: EChartsSpecState) => {
+    const { styles, transformedData = [] } = state;
 
-    visualMap = facetVis.flat();
-  } else {
-    visualMap = seriesFields(transformedData[0]).map((c: string, index: number) => {
+    if (!styles.useThresholdColor) return state;
+
+    const pieces = buildThresholds(styles);
+
+    const visualMap = seriesFields(transformedData[0]).map((c: string, index: number) => {
       const originalIndex = transformedData[0]?.indexOf(c);
       return {
         type: 'piecewise',
@@ -421,13 +456,12 @@ export const buildVisMap = ({
         pieces,
       };
     });
-  }
 
-  return {
-    ...state,
-    visualMap,
+    return {
+      ...state,
+      visualMap,
+    };
   };
-};
 
 /**
  * Apply time range to axis if showFullTimeRange is enabled
@@ -442,7 +476,7 @@ export const applyTimeRange = <T extends BaseChartStyle>(
   }
 
   const timeAxisEntry = Object.entries(axisColumnMappings).find(
-    ([, col]) => col?.schema === VisFieldType.Date
+    ([, axis]) => getAxisType(axis) === 'time'
   );
 
   if (!timeAxisEntry) {

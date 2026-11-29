@@ -30,10 +30,11 @@
 
 import * as Rx from 'rxjs';
 import moment from 'moment';
-import uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { i18n } from '@osd/i18n';
 import { catchError, filter, mergeMap, tap } from 'rxjs/operators';
 import { HttpSetup } from 'src/core/public';
+import { safeSetItem } from '@osd/std';
 import {
   NEWSFEED_DEFAULT_SERVICE_BASE_URL,
   NEWSFEED_FALLBACK_LANGUAGE,
@@ -52,7 +53,7 @@ export enum NewsfeedApiEndpoint {
 }
 
 export class NewsfeedApiDriver {
-  private readonly id = uuid.v4();
+  private readonly id = uuidv4();
   private readonly opensearchDashboardsVersion: string;
   private readonly loadedTime = moment().utc(); // the date is compared to time in UTC format coming from the service
   private readonly lastFetchStorageKey: string;
@@ -104,7 +105,7 @@ export class NewsfeedApiDriver {
 
     const newHashes = items.map((i) => i.hash);
     const updatedHashes = [...new Set(old.concat(newHashes))];
-    localStorage.setItem(this.hashSetStorageKey, updatedHashes.join(','));
+    safeSetItem(localStorage, this.hashSetStorageKey, updatedHashes.join(','));
 
     return { previous: old, current: updatedHashes };
   }

@@ -9,7 +9,7 @@ import {
   NavGroupItemInMap,
   WorkspaceObject,
 } from 'opensearch-dashboards/public';
-import React from 'react';
+
 import { useObservable } from 'react-use';
 import { EuiBreadcrumb } from '@elastic/eui';
 import { BehaviorSubject } from 'rxjs';
@@ -26,13 +26,11 @@ export const WorkspaceGlobalSearchPageItem = ({
   search,
   currentWorkspace,
   registeredUseCases$,
-  onCallback,
 }: {
   link: NavLink;
   search: string;
   currentWorkspace: WorkspaceObject | null;
   registeredUseCases$: BehaviorSubject<WorkspaceUseCase[]>;
-  onCallback: (link: NavLink) => void;
 }) => {
   const availableUseCases = useObservable(registeredUseCases$);
 
@@ -61,7 +59,6 @@ export const WorkspaceGlobalSearchPageItem = ({
     <GlobalSearchPageItem
       link={link}
       search={search}
-      callback={() => onCallback(link)}
       renderBreadcrumbs={(breadcrumbs) => renderBreadcrumbs({ breadcrumbs })}
     />
   );

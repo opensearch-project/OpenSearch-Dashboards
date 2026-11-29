@@ -24,7 +24,7 @@ describe('ppl_request_trace', () => {
   >;
   const mockExecutePPLQuery = executePPLQuery as jest.MockedFunction<typeof executePPLQuery>;
 
-  const mockDataService = ({
+  const mockDataService = {
     query: {
       queryString: {
         setQuery: jest.fn(),
@@ -33,7 +33,7 @@ describe('ppl_request_trace', () => {
     search: {
       search: jest.fn(),
     },
-  } as unknown) as DataPublicPluginStart;
+  } as unknown as DataPublicPluginStart;
 
   let tracePPLService: TracePPLService;
 
@@ -122,6 +122,25 @@ describe('ppl_request_trace', () => {
       expect(mockExecutePPLQuery).toHaveBeenCalledWith(mockDataService, {
         query: { query: 'mock-query' },
       });
+    });
+
+    it('supports the != operator', async () => {
+      await tracePPLService.fetchTraceSpans({
+        ...defaultParams,
+        filters: [
+          { field: 'serviceName', value: 'cart', operator: '!=' },
+          { field: 'status.code', value: 200, operator: '=' },
+        ],
+      });
+
+      expect(mockBuildPPLQueryRequest).toHaveBeenCalledWith(
+        {
+          id: 'test-dataset-id',
+          title: 'test-index',
+          type: 'INDEX_PATTERN',
+        },
+        'source = test-index | where traceId = "test-trace-id" | where serviceName != "cart" | where status.code = 200 | head 100'
+      );
     });
 
     it('escapes filter values correctly', async () => {
@@ -236,5 +255,37 @@ describe('ppl_request_trace', () => {
 
       await expect(tracePPLService.fetchSpanDetails(defaultParams)).rejects.toThrow(error);
     });
+  });
+
+  describe('span dedup', () => {
+    const datasetWithTitle = (title: string): Dataset => ({ ...createMockDataset(), title });
+    const lastQuery = () => mockBuildPPLQueryRequest.mock.calls.slice(-1)[0][1];
+
+    it.each([['otel-v*-apm-span-*'], ['otel-v1-apm-span*,otel-v2-apm-span*'], ['otel-*']])(
+      'adds dedup spanId when %s matches both span templates',
+      async (title) => {
+        await tracePPLService.fetchTraceSpans({ traceId: 't1', dataset: datasetWithTitle(title) });
+        expect(lastQuery()).toBe(
+          `source = ${title} | where traceId = "t1" | dedup spanId | head 100`
+        );
+
+        await tracePPLService.fetchSpanDetails({
+          traceId: 't1',
+          spanId: 's1',
+          dataset: datasetWithTitle(title),
+        });
+        expect(lastQuery()).toBe(
+          `source = ${title} | where traceId = "t1" | where spanId = "s1" | dedup spanId | head 100`
+        );
+      }
+    );
+
+    it.each([['otel-v1-apm-span*'], ['otel-v2-apm-span*'], ['my-spans-*'], ['test-index']])(
+      'leaves single-template dataset %s unchanged',
+      async (title) => {
+        await tracePPLService.fetchTraceSpans({ traceId: 't1', dataset: datasetWithTitle(title) });
+        expect(lastQuery()).toBe(`source = ${title} | where traceId = "t1" | head 100`);
+      }
+    );
   });
 });

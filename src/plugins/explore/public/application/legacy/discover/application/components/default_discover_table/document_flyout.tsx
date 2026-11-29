@@ -93,7 +93,7 @@ export function DocumentFlyout({
           </EuiFlexItem>
           <EuiFlexItem grow={false}>
             <EuiFlexGroup alignItems="center" gutterSize="xs">
-              {onNavigatePrev && onNavigateNext && (
+              {totalInView > 1 && (
                 <>
                   <EuiFlexItem grow={false}>
                     <EuiButtonIcon

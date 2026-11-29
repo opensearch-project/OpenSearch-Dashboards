@@ -25,6 +25,7 @@ import { contentManagementPluginMocks } from '../../content_management/public';
 import { navigationPluginMock } from '../../navigation/public/mocks';
 import * as registerDefaultCollaboratorTypesExports from './register_default_collaborator_types';
 import { AddCollaboratorsModal } from './components/add_collaborators_modal';
+import { dataPluginMock } from '../../data/public/mocks';
 
 // Expect 6 app registrations: create, fatal error, detail, initial, navigation, collaborator and list apps.
 const registrationAppNumber = 7;
@@ -33,6 +34,7 @@ describe('Workspace plugin', () => {
   const getMockDependencies = () => ({
     contentManagement: contentManagementPluginMocks.createStartContract(),
     navigation: navigationPluginMock.createStartContract(),
+    data: dataPluginMock.createStartContract(),
   });
   const getSetupMock = () => coreMock.createSetup();
 
@@ -49,9 +51,21 @@ describe('Workspace plugin', () => {
       savedObjectsManagement: savedObjectManagementSetupMock,
       management: managementPluginMock.createSetupContract(),
     });
-    expect(setupMock.application.register).toBeCalledTimes(registrationAppNumber);
-    expect(WorkspaceClientMock).toBeCalledTimes(1);
-    expect(savedObjectManagementSetupMock.columns.register).toBeCalledTimes(1);
+    expect(setupMock.application.register).toHaveBeenCalledTimes(registrationAppNumber);
+    expect(WorkspaceClientMock).toHaveBeenCalledTimes(1);
+    expect(savedObjectManagementSetupMock.columns.register).toHaveBeenCalledTimes(1);
+    expect(setupMock.chrome.globalSearch.registerSearchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'recentlyAccessedSearch',
+        type: 'RECENTLY_ACCESSED',
+      })
+    );
+    expect(setupMock.chrome.globalSearch.registerSearchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'workspaceCreateActions',
+        type: 'ACTIONS',
+      })
+    );
   });
 
   it('#call savedObjectsClient.setCurrentWorkspace when current workspace id changed', async () => {
@@ -62,9 +76,9 @@ describe('Workspace plugin', () => {
     workspacePlugin.start(coreStart, getMockDependencies());
     coreStart.workspaces.currentWorkspaceId$.next('foo');
     expect(coreStart.savedObjects.client.setCurrentWorkspace).toHaveBeenCalledWith('foo');
-    expect(setupMock.application.register).toBeCalledTimes(registrationAppNumber);
-    expect(WorkspaceClientMock).toBeCalledTimes(1);
-    expect(workspaceClientMock.enterWorkspace).toBeCalledTimes(0);
+    expect(setupMock.application.register).toHaveBeenCalledTimes(registrationAppNumber);
+    expect(WorkspaceClientMock).toHaveBeenCalledTimes(1);
+    expect(workspaceClientMock.enterWorkspace).toHaveBeenCalledTimes(0);
   });
 
   it('#setup should register workspace list with a visible application and register to settingsAndSetup nav group', async () => {
@@ -86,6 +100,7 @@ describe('Workspace plugin', () => {
           id: 'workspace_list',
           order: 350,
           title: 'Workspaces',
+          euiIconType: 'workspacesApp',
         },
       ])
     );
@@ -130,15 +145,7 @@ describe('Workspace plugin', () => {
   });
 
   it('#setup should register registerCollapsibleNavHeader when enter a workspace', async () => {
-    const windowSpy = jest.spyOn(window, 'window', 'get');
-    windowSpy.mockImplementation(
-      () =>
-        ({
-          location: {
-            href: 'http://localhost/w/workspaceId/app',
-          },
-        } as any)
-    );
+    window.history.pushState({}, '', '/w/workspaceId/app');
     workspaceClientMock.enterWorkspace.mockResolvedValueOnce({
       success: true,
       result: null,
@@ -155,7 +162,7 @@ describe('Workspace plugin', () => {
     const startMock = coreMock.createStart();
     await workspacePlugin.start(startMock, getMockDependencies());
     expect(collapsibleNavHeaderImplementation()).not.toEqual(null);
-    windowSpy.mockRestore();
+    window.history.pushState({}, '', '/');
   });
 
   it('#setup should register workspace essential use case when new home is disabled', async () => {
@@ -273,15 +280,7 @@ describe('Workspace plugin', () => {
   });
 
   it('#start should handle fatal error when workspace is stale', async () => {
-    const windowSpy = jest.spyOn(window, 'window', 'get');
-    windowSpy.mockImplementation(
-      () =>
-        ({
-          location: {
-            href: 'http://localhost/w/workspaceId/app',
-          },
-        } as any)
-    );
+    window.history.pushState({}, '', '/w/workspaceId/app');
 
     const setupMock = coreMock.createSetup();
 
@@ -289,8 +288,8 @@ describe('Workspace plugin', () => {
 
     await workspacePlugin.setup(setupMock, {});
 
-    expect(WorkspaceClientMock).toBeCalledTimes(1);
-    expect(workspaceClientMock.enterWorkspace).toBeCalledWith('workspaceId');
+    expect(WorkspaceClientMock).toHaveBeenCalledTimes(1);
+    expect(workspaceClientMock.enterWorkspace).toHaveBeenCalledWith('workspaceId');
 
     const startMock = coreMock.createStart();
     startMock.application.currentAppId$ = new BehaviorSubject(WORKSPACE_DETAIL_APP_ID);
@@ -299,25 +298,17 @@ describe('Workspace plugin', () => {
     startMock.workspaces.workspaceError$.next(WorkspaceError.WORKSPACE_IS_STALE);
     startMock.workspaces.initialized$.next(true);
 
-    expect(startMock.application.navigateToApp).toBeCalledWith(WORKSPACE_FATAL_ERROR_APP_ID, {
+    expect(startMock.application.navigateToApp).toHaveBeenCalledWith(WORKSPACE_FATAL_ERROR_APP_ID, {
       replace: true,
       state: {
         error: 'Cannot find current workspace since it is stale',
       },
     });
-    windowSpy.mockRestore();
+    window.history.pushState({}, '', '/');
   });
 
   it('#start when workspace id is in url and enterWorkspace return success', async () => {
-    const windowSpy = jest.spyOn(window, 'window', 'get');
-    windowSpy.mockImplementation(
-      () =>
-        ({
-          location: {
-            href: 'http://localhost/w/workspaceId/app',
-          },
-        } as any)
-    );
+    window.history.pushState({}, '', '/w/workspaceId/app');
     workspaceClientMock.enterWorkspace.mockResolvedValue({
       success: true,
       result: null,
@@ -326,8 +317,8 @@ describe('Workspace plugin', () => {
     const workspacePlugin = new WorkspacePlugin();
     await workspacePlugin.setup(getSetupMock(), {});
 
-    expect(WorkspaceClientMock).toBeCalledTimes(1);
-    expect(workspaceClientMock.enterWorkspace).toBeCalledWith('workspaceId');
+    expect(WorkspaceClientMock).toHaveBeenCalledTimes(1);
+    expect(workspaceClientMock.enterWorkspace).toHaveBeenCalledWith('workspaceId');
 
     const startMock = coreMock.createStart();
     workspacePlugin.start(startMock, getMockDependencies());
@@ -336,27 +327,19 @@ describe('Workspace plugin', () => {
     startMock.application.currentAppId$ = new BehaviorSubject(WORKSPACE_FATAL_ERROR_APP_ID);
     startMock.workspaces.initialized$.next(true);
 
-    expect(startMock.application.navigateToApp).toBeCalledWith(WORKSPACE_DETAIL_APP_ID);
-    windowSpy.mockRestore();
+    expect(startMock.application.navigateToApp).toHaveBeenCalledWith(WORKSPACE_DETAIL_APP_ID);
+    window.history.pushState({}, '', '/');
   });
 
   it('#start when workspace id is in url and enterWorkspace return error', async () => {
-    const windowSpy = jest.spyOn(window, 'window', 'get');
-    windowSpy.mockImplementation(
-      () =>
-        ({
-          location: {
-            href: 'http://localhost/w/workspaceId/app',
-          },
-        } as any)
-    );
+    window.history.pushState({}, '', '/w/workspaceId/app');
 
     const workspacePlugin = new WorkspacePlugin();
 
     await workspacePlugin.setup(getSetupMock(), {});
 
-    expect(WorkspaceClientMock).toBeCalledTimes(1);
-    expect(workspaceClientMock.enterWorkspace).toBeCalledWith('workspaceId');
+    expect(WorkspaceClientMock).toHaveBeenCalledTimes(1);
+    expect(workspaceClientMock.enterWorkspace).toHaveBeenCalledWith('workspaceId');
 
     const startMock = coreMock.createStart();
     startMock.application.currentAppId$ = new BehaviorSubject(WORKSPACE_DETAIL_APP_ID);
@@ -366,14 +349,14 @@ describe('Workspace plugin', () => {
     startMock.workspaces.initialized$.next(true);
     startMock.workspaces.workspaceError$.next('error');
 
-    expect(startMock.application.navigateToApp).toBeCalledWith(WORKSPACE_FATAL_ERROR_APP_ID, {
+    expect(startMock.application.navigateToApp).toHaveBeenCalledWith(WORKSPACE_FATAL_ERROR_APP_ID, {
       replace: true,
       state: {
         error: 'error',
       },
     });
 
-    windowSpy.mockRestore();
+    window.history.pushState({}, '', '/');
   });
 
   it('#start add workspace detail page to breadcrumbs when start', async () => {
@@ -387,7 +370,7 @@ describe('Workspace plugin', () => {
     startMock.chrome.getBreadcrumbs$.mockReturnValue(breadcrumbs);
     const workspacePlugin = new WorkspacePlugin();
     workspacePlugin.start(startMock, getMockDependencies());
-    expect(startMock.chrome.setBreadcrumbs).toBeCalledWith(
+    expect(startMock.chrome.setBreadcrumbs).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
           text: 'bar',
@@ -457,7 +440,7 @@ describe('Workspace plugin', () => {
     const workspacePlugin = new WorkspacePlugin();
     workspacePlugin.start(coreStart, getMockDependencies());
 
-    expect(coreStart.chrome.navControls.registerLeftBottom).toBeCalledTimes(1);
+    expect(coreStart.chrome.navControls.registerLeftBottom).toHaveBeenCalledTimes(1);
   });
 
   it('#start should not update systematic use case features after currentWorkspace set', async () => {
@@ -544,6 +527,79 @@ describe('Workspace plugin', () => {
     expect(appState(mockApp)).toEqual({ status: AppStatus.inaccessible });
   });
 
+  it('#start should settle application updates when out of a workspace with legacy navigation', async () => {
+    const workspacePlugin = new WorkspacePlugin();
+    const setupMock = getSetupMock();
+    setupMock.chrome.navGroup.getNavGroupEnabled.mockReturnValue(false);
+    const coreStart = coreMock.createStart();
+    coreStart.chrome.navGroup.getNavGroupEnabled.mockReturnValue(false);
+    coreStart.workspaces.currentWorkspace$.next(null);
+
+    const applications$ = new BehaviorSubject(
+      new Map([
+        [
+          'dashboards',
+          {
+            id: 'dashboards',
+            title: 'Dashboards',
+            status: AppStatus.accessible,
+            navLinkStatus: AppNavLinkStatus.visible,
+            workspaceAvailability: WorkspaceAvailability.insideWorkspace,
+          },
+        ],
+        [
+          'searchRelevance',
+          {
+            id: 'searchRelevance',
+            title: 'Search Relevance',
+            status: AppStatus.accessible,
+            navLinkStatus: AppNavLinkStatus.visible,
+          },
+        ],
+      ])
+    );
+    coreStart.application.applications$ =
+      applications$ as typeof coreStart.application.applications$;
+
+    await workspacePlugin.setup(setupMock, {});
+
+    const appUpdater$ = setupMock.application.registerAppUpdater.mock.calls[0][0];
+    const maximumApplicationUpdates = 10;
+    let applicationUpdateCount = 0;
+    const applicationUpdateSubscription = appUpdater$.subscribe((updater) => {
+      applicationUpdateCount += 1;
+      if (applicationUpdateCount >= maximumApplicationUpdates) {
+        return;
+      }
+
+      applications$.next(
+        new Map(
+          [...applications$.getValue()].map(([id, app]) => {
+            const changes = updater(app as any);
+            const updatedApp = { ...app, ...changes };
+            if (changes?.status === AppStatus.inaccessible) {
+              updatedApp.navLinkStatus = AppNavLinkStatus.hidden;
+            }
+            return [id, updatedApp];
+          })
+        )
+      );
+    });
+
+    workspacePlugin.start(coreStart, getMockDependencies());
+
+    applicationUpdateSubscription.unsubscribe();
+    workspacePlugin.stop();
+
+    expect(applicationUpdateCount).toBeLessThan(maximumApplicationUpdates);
+    expect(applications$.getValue().get('dashboards')).toEqual(
+      expect.objectContaining({
+        status: AppStatus.inaccessible,
+        navLinkStatus: AppNavLinkStatus.hidden,
+      })
+    );
+  });
+
   it('#start should remove non-workspace chrome page search service', async () => {
     const workspacePlugin = new WorkspacePlugin();
     const setupMock = getSetupMock();
@@ -552,7 +608,9 @@ describe('Workspace plugin', () => {
 
     workspacePlugin.start(coreStart, getMockDependencies());
 
-    expect(coreStart.chrome.globalSearch.unregisterSearchCommand).toBeCalledWith('pagesSearch');
+    expect(coreStart.chrome.globalSearch.unregisterSearchCommand).toHaveBeenCalledWith(
+      'pagesSearch'
+    );
   });
 
   it('#start should update collaboratorsAppUpdater correctly if permission enabled', async () => {

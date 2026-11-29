@@ -33,16 +33,12 @@ export const DiscoverResultsActionBar = ({
       direction="row"
       gutterSize="none"
       justifyContent="spaceBetween"
+      alignItems="center"
       className="dscResultsActionBar"
       data-test-subj="dscResultsActionBar"
     >
       <EuiFlexItem>
-        <EuiFlexGroup
-          alignItems="center"
-          direction="row"
-          gutterSize="none"
-          justifyContent="flexStart"
-        >
+        <EuiFlexGroup alignItems="center" direction="row" gutterSize="s" justifyContent="flexStart">
           <EuiFlexItem grow={false}>
             <HitsCounter
               hits={hits}

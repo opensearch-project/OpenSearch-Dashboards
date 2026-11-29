@@ -40,6 +40,18 @@
 # It requires the application config plugin as its dependency.
 # csp_handler.enabled: true
 
+# Content Security Policy (CSP) configuration.
+# csp.enable: false
+# csp.allowedFrameAncestorSources: []
+# csp.allowedConnectSources: []
+# csp.allowedImgSources: []
+#
+# Content-Security-Policy-Report-Only settings.
+# csp-report-only.isEmitting: false
+# csp-report-only.allowedFrameAncestorSources: []
+# csp-report-only.allowedConnectSources: []
+# csp-report-only.allowedImgSources: []
+
 # The default application to load.
 # opensearchDashboards.defaultAppId: "home"
 
@@ -113,11 +125,11 @@
 # opensearch.requestTimeout: 30000
 
 # Enables the memory circuit breaker that prevents heap out of memory errors for large query responses.
-# If enabled, we will provide additional check to prevent potential out of memory error in @openserach-project/opensearch.
+# If enabled, we will provide additional check to prevent potential out of memory error in @opensearch-project/opensearch.
 # The default threshold is based on the `max-old-space-size` of NodeJS. It is configurable by tuning `opensearch.memoryCircuitBreaker.maxPercentage`.
 # opensearch.memoryCircuitBreaker.enabled: true
 
-# The pecentage of maximum heap allowed for processing response. The default value of the pecentage is `1.0`. The valid input range should be [0, 1] inclusively.
+# The percentage of maximum heap allowed for processing response. The default value of the percentage is `1.0`. The valid input range should be [0, 1] inclusively.
 # For reference, the `threshold of memoryCircuitBreaker` = `max-old-space-size of NodeJS` * `opensearch.memoryCircuitBreaker.maxPercentage`
 # opensearch.memoryCircuitBreaker.maxPercentage: 1.0
 
@@ -270,6 +282,14 @@
 # functionality in Visualization.
 # vis_builder.enabled: false
 
+# Enable the Dashboard Variables feature (enabled by default). The `variablesJSON`
+# field is included in the dashboard mapping and written on save.
+# On first startup after upgrade, this triggers a one-time saved object index migration.
+# Warning: before disabling this feature, remove `variablesJSON` from all dashboard
+# documents, otherwise the index migration fails with strict_dynamic_mapping_exception
+# on every startup.
+# dashboard.variables.enabled: false
+
 # Set the value of this setting to true to hide local cluster in data source feature.
 # data_source.hideLocalCluster: true
 
@@ -343,6 +363,11 @@
 
 # @experimental Set the value of this setting to display navigation updates, including dev tool top right navigation
 # opensearchDashboards.futureNavigation: true
+
+# Enable the icon-based left side navigation for the Observability workspace.
+# When enabled, the Observability workspace uses a compact icon rail instead of
+# the traditional collapsible flyout navigation.
+# opensearchDashboards.enableIconSideNav: true
 
 # Set the value of this setting to true to enable plugin augmentation on Dashboard
 # vis_augmenter.pluginAugmentationEnabled: true
@@ -427,17 +452,17 @@
 # contextProvider:
 #   enabled: true
 
-# =============================================================================
-# Local dev / custom OpenSearch connection (used by yarn start)
-# 401 Unauthorized = wrong username/password for this cluster; verify on OpenSearch.
-# =============================================================================
-server.port: 5601
-server.host: "0.0.0.0"
-status.allowAnonymous: true
+# @experimental Enable legacy Elasticsearch backend compatibility.
+# This feature is currently being developed and should be used with caution in production environments.
+# backend_compatibility.enabled: false
 
-# No trailing slash. Use :9200 for direct OpenSearch, or omit port if behind proxy on 443.
-opensearch.hosts: [https://dev-elastic.bp.com]
-opensearch.ssl.verificationMode: none
-opensearch.username: kibanaserver
-opensearch.password: kibanaserver
-opensearch.requestHeadersWhitelist: [authorization, securitytenant]
+# @experimental Gate SQL/PPL per selected dataset for legacy Elasticsearch data sources and route
+# those queries to the Open Distro endpoints. When disabled (default), SQL/PPL are shown for all
+# datasets and queries always use the /_plugins endpoints.
+# queryEnhancements.legacyElasticsearchCompatibility.enabled: false
+
+# Set the value of this setting to true to let Explore run PPL queries on the asynchronous job API,
+# rendering rows as the engine produces them instead of waiting for the whole result set. Requires a
+# data source whose engine exposes that API, and the per-user explore:enableStreamingResults advanced
+# setting. When disabled (default), PPL queries use the synchronous endpoint.
+# queryEnhancements.ppl.streaming.enabled: false

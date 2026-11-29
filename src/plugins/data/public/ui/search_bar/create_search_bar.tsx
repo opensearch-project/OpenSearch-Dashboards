@@ -29,7 +29,7 @@
  */
 
 import _ from 'lodash';
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { CoreStart } from 'src/core/public';
 import { OpenSearchDashboardsContextProvider } from '../../../../opensearch_dashboards_react/public';
 import { QueryStart, SavedQuery } from '../../query';
@@ -40,11 +40,20 @@ import { useSavedQuery } from './lib/use_saved_query';
 import { DataPublicPluginStart } from '../../types';
 import { DataStorage, Filter, Query, TimeRange } from '../../../common';
 import { useQueryStringManager } from './lib/use_query_string_manager';
+import { TimeRangeToolRegistration } from '../../chat_tools/time_range_tool_registration';
+import {
+  PPLLintFixToolRegistration,
+  PPLLintFixTestToolRegistration,
+  PPL_LINT_FIX_DATA_TOOL_NAME,
+} from '../../chat_tools/ppl_lint_fix_tool_registration';
+import { useIsPPLLintFixFlowActive } from '../../chat_tools/use_ppl_lint_fix_flow_active';
+import { ContextProviderStart } from '../../../../../plugins/context_provider/public';
 
 interface StatefulSearchBarDeps {
   core: CoreStart;
   data: Omit<DataPublicPluginStart, 'ui'>;
   storage: DataStorage;
+  contextProvider?: ContextProviderStart;
 }
 
 export type StatefulSearchBarProps = SearchBarOwnProps & {
@@ -52,6 +61,7 @@ export type StatefulSearchBarProps = SearchBarOwnProps & {
   useDefaultBehaviors?: boolean;
   savedQueryId?: string;
   onSavedQueryIdChange?: (savedQueryId?: string) => void;
+  disableTimeRangeTool?: boolean;
 };
 
 // Respond to user changing the filters
@@ -129,11 +139,22 @@ const overrideDefaultBehaviors = (props: StatefulSearchBarProps) => {
   return props.useDefaultBehaviors ? {} : props;
 };
 
-export function createSearchBar({ core, storage, data }: StatefulSearchBarDeps) {
+export function createSearchBar({ core, storage, data, contextProvider }: StatefulSearchBarDeps) {
+  const removePPLLintFixContextById = contextProvider
+    ? (contextId: string) =>
+        contextProvider.getAssistantContextStore()?.removeContextById(contextId)
+    : undefined;
+
   // App name should come from the core application service.
   // Until it's available, we'll ask the user to provide it for the pre-wired component.
   return (props: StatefulSearchBarProps) => {
     const { useDefaultBehaviors } = props;
+    const pplLintFixEnabled = Boolean(
+      contextProvider?.hooks?.useAssistantAction && props.showQueryInput !== false
+    );
+    // Register the apply/test tools only during an active fix flow, so an unrelated agent
+    // turn can't call test_ppl_lint_fix_data with no session (missing-request).
+    const pplLintFixFlowActive = useIsPPLLintFixFlowActive();
 
     // Handle queries
     const onQuerySubmitRef = useRef(props.onQuerySubmit);
@@ -181,9 +202,29 @@ export function createSearchBar({ core, storage, data }: StatefulSearchBarDeps) 
           appName: props.appName,
           data,
           storage,
+          pplLintFixToolName: pplLintFixEnabled ? PPL_LINT_FIX_DATA_TOOL_NAME : undefined,
           ...core,
+          contextProvider,
         }}
       >
+        {!props.disableTimeRangeTool && (
+          <TimeRangeToolRegistration
+            timefilter={data.query.timefilter.timefilter}
+            useAssistantAction={contextProvider?.hooks?.useAssistantAction}
+            enabled={(query?.language || '').toUpperCase() !== 'SQL'}
+          />
+        )}
+        <PPLLintFixToolRegistration
+          queryString={data.query.queryString}
+          useAssistantAction={contextProvider?.hooks?.useAssistantAction}
+          removeContextById={removePPLLintFixContextById}
+          enabled={pplLintFixEnabled && pplLintFixFlowActive}
+        />
+        <PPLLintFixTestToolRegistration
+          queryString={data.query.queryString}
+          useAssistantAction={contextProvider?.hooks?.useAssistantAction}
+          enabled={pplLintFixEnabled && pplLintFixFlowActive}
+        />
         <SearchBar
           showAutoRefreshOnly={props.showAutoRefreshOnly}
           showDatePicker={props.showDatePicker}

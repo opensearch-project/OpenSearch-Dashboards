@@ -59,6 +59,15 @@ const isEditorEmpty = () => {
     .then((text) => text.trim() === '');
 };
 
+const dismissQueryEditorSuggestions = () => {
+  return cy.document().then((document) => {
+    const focusedElement = document.activeElement;
+    if (focusedElement?.matches('[data-test-subj="exploreQueryPanelEditor"] .inputarea')) {
+      return cy.wrap(focusedElement).type('{esc}', { force: true });
+    }
+  });
+};
+
 const selectIndexWildcardMode = (indexPattern) => {
   // UI now auto-appends wildcard when typing single character, so just use the pattern as-is
   const pattern = indexPattern;
@@ -77,18 +86,59 @@ const selectIndexWildcardMode = (indexPattern) => {
     .click();
 };
 
+cy.explore.add('showQueryEditor', () => {
+  const SETTLE_ROUNDS = 2;
+  const MAX_TOGGLES = 5;
+  const clickToggleToCode = () => {
+    // Let the current render settle before resolving the button.
+    cy.wait(500);
+    return cy.getElementByTestId('pplBuilderModeToggle-code').click();
+  };
+  const ensureCode = (toggles = 0, stableRounds = 0) => {
+    return cy.get('body').then(($body) => {
+      if ($body.find('[data-test-subj="pplBuilder"]').length > 0) {
+        // Builder is showing: switch to code, then re-check after it settles.
+        if (toggles >= MAX_TOGGLES) return;
+        clickToggleToCode();
+        return cy.wait(400).then(() => ensureCode(toggles + 1, 0));
+      }
+      // In code mode (or the flag is off and no builder ever renders). Re-check a
+      // few times so a late flip back to the builder is caught and re-toggled.
+      if (stableRounds >= SETTLE_ROUNDS) return;
+      return cy.wait(400).then(() => ensureCode(toggles, stableRounds + 1));
+    });
+  };
+  return cy
+    .get('[data-test-subj="pplBuilder"], [data-test-subj="exploreQueryPanelEditor"]', {
+      timeout: 30000,
+    })
+    .should('exist')
+    .then(() => ensureCode())
+    .then(() => {
+      return cy.get('body').then(($body) => {
+        if ($body.find('[data-test-subj="exploreQueryPanelEditor"]').length > 0) {
+          cy.getElementByTestId('exploreQueryPanelEditor').should('be.visible');
+        }
+      });
+    });
+});
+
 cy.explore.add('clearQueryEditor', () => {
   const clearWithRetry = (attempt = 1) => {
     cy.log(`Attempt ${attempt} to clear editor`);
 
-    return forceFocusEditor()
+    return cy.explore
+      .showQueryEditor()
+      .then(forceFocusEditor)
       .then(() => clearMonacoEditor())
       .then(() => {
         return isEditorEmpty().then((isEmpty) => {
           cy.log(`is editor empty: ${isEmpty}`);
 
           if (isEmpty) {
-            return; // Editor is cleared, we're done
+            // An empty, focused Monaco editor opens autocomplete suggestions. Dismiss them before
+            // returning so the widget cannot cover controls that callers interact with next.
+            return dismissQueryEditorSuggestions();
           }
 
           if (attempt < MAX_RETRIES) {
@@ -98,7 +148,11 @@ cy.explore.add('clearQueryEditor', () => {
           } else {
             cy.log('Failed to clear editor after all attempts');
             // Instead of throwing error, try one last time with extra waiting
-            return cy.wait(2000).then(forceFocusEditor).then(clearMonacoEditor);
+            return cy
+              .wait(2000)
+              .then(forceFocusEditor)
+              .then(clearMonacoEditor)
+              .then(dismissQueryEditorSuggestions);
           }
         });
       });
@@ -564,6 +618,7 @@ cy.explore.add('createVisualizationWithQuery', (query, chartType, datasetName, o
   // Run the query
   cy.getElementByTestId('exploreQueryExecutionButton').click();
   cy.osd.waitForLoader(true);
+  cy.get('#explore_visualization_tab').click();
   cy.wait(1000);
   cy.getElementByTestId('exploreVisualizationLoader').should('be.visible');
 

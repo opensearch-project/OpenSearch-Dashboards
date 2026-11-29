@@ -49,7 +49,11 @@ import {
   createOsdUrlStateStorage,
   withNotifyOnErrors,
 } from '../../opensearch_dashboards_utils/public';
-import { DataPublicPluginStart, DataPublicPluginSetup, opensearchFilters } from '../../data/public';
+import {
+  DataPublicPluginStart,
+  DataPublicPluginSetup,
+  getGlobalQueryUrlState,
+} from '../../data/public';
 import { NavigationPublicPluginStart as NavigationStart } from '../../navigation/public';
 import { SharePluginStart, SharePluginSetup } from '../../share/public';
 import { UrlForwardingSetup, UrlForwardingStart } from '../../url_forwarding/public';
@@ -94,9 +98,12 @@ export interface VisualizePluginSetupDependencies {
   uiActions: UiActionsSetup;
 }
 
-export class VisualizePlugin
-  implements
-    Plugin<void, void, VisualizePluginSetupDependencies, VisualizePluginStartDependencies> {
+export class VisualizePlugin implements Plugin<
+  void,
+  void,
+  VisualizePluginSetupDependencies,
+  VisualizePluginStartDependencies
+> {
   private appStateUpdater = new BehaviorSubject<AppUpdater>(() => ({}));
   private stopUrlTracking: (() => void) | undefined = undefined;
   private currentHistory: ScopedHistory | undefined = undefined;
@@ -126,10 +133,7 @@ export class VisualizePlugin
             filter(
               ({ changes }) => !!(changes.globalFilters || changes.time || changes.refreshInterval)
             ),
-            map(({ state }) => ({
-              ...state,
-              filters: state.filters?.filter(opensearchFilters.isFilterPinned),
-            }))
+            map(({ state }) => getGlobalQueryUrlState(state))
           ),
         },
       ],
@@ -234,20 +238,24 @@ export class VisualizePlugin
       defaultMessage: 'Visualizations',
     });
 
-    core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.observability, [
-      {
-        id: visualizeAppId,
-        category: DEFAULT_APP_CATEGORIES.visualizeAndReport,
-        order: 100,
-        title: titleInLeftNav,
-      },
-    ]);
+    if (!core.chrome.getIsIconSideNavEnabled()) {
+      core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.observability, [
+        {
+          id: visualizeAppId,
+          category: DEFAULT_APP_CATEGORIES.visualizeAndReport,
+          order: 100,
+          title: titleInLeftNav,
+          euiIconType: 'visualizeApp',
+        },
+      ]);
+    }
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS['security-analytics'], [
       {
         id: visualizeAppId,
         category: DEFAULT_APP_CATEGORIES.visualizeAndReport,
         order: 100,
         title: titleInLeftNav,
+        euiIconType: 'visualizeApp',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.essentials, [
@@ -256,6 +264,7 @@ export class VisualizePlugin
         category: undefined,
         order: 400,
         title: titleInLeftNav,
+        euiIconType: 'visualizeApp',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.search, [
@@ -264,6 +273,7 @@ export class VisualizePlugin
         category: DEFAULT_APP_CATEGORIES.visualizeAndReport,
         order: 100,
         title: titleInLeftNav,
+        euiIconType: 'visualizeApp',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.all, [
@@ -272,6 +282,7 @@ export class VisualizePlugin
         category: DEFAULT_APP_CATEGORIES.visualizeAndReport,
         order: 100,
         title: titleInLeftNav,
+        euiIconType: 'visualizeApp',
       },
     ]);
 

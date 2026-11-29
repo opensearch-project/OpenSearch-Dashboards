@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TimelineWaterfallBar } from './timeline_waterfall_bar';
 import { useTimelineBarColor, useTimelineBarRange } from './timeline_waterfall_bar_hooks';
@@ -92,6 +91,52 @@ describe('TimelineWaterfallBar', () => {
     // Available space: 100 - (2 * 2) - 80 = 16%
     // Math.min(50, 16) = 16%
     expect(barElement).toHaveStyle({ width: '16%' });
+  });
+
+  it('should apply the selected modifier class when isSelected is true', () => {
+    const { getByTestId } = render(
+      <TimelineWaterfallBar span={mockSpan} traceTimeRange={mockTraceTimeRange} isSelected />
+    );
+
+    const barElement = getByTestId('timeline-bar');
+    expect(barElement).toHaveClass('exploreTimelineWaterfallBar__bar');
+    expect(barElement).toHaveClass('exploreTimelineWaterfallBar__bar--selected');
+  });
+
+  it('should not apply the selected modifier class by default', () => {
+    const { getByTestId } = render(
+      <TimelineWaterfallBar span={mockSpan} traceTimeRange={mockTraceTimeRange} />
+    );
+
+    const barElement = getByTestId('timeline-bar');
+    expect(barElement).toHaveClass('exploreTimelineWaterfallBar__bar');
+    expect(barElement).not.toHaveClass('exploreTimelineWaterfallBar__bar--selected');
+  });
+
+  it('renders the inline duration label at the bar edge', () => {
+    const { getByTestId } = render(
+      <TimelineWaterfallBar span={mockSpan} traceTimeRange={mockTraceTimeRange} />
+    );
+
+    // durationMs 1500 -> "1.50s"
+    expect(getByTestId('timeline-bar-duration')).toHaveTextContent('1.50s');
+  });
+
+  it('applies the error modifier class for error spans', () => {
+    const errorSpan = { ...mockSpan, 'status.code': 2 } as Span;
+    const { getByTestId } = render(
+      <TimelineWaterfallBar span={errorSpan} traceTimeRange={mockTraceTimeRange} />
+    );
+
+    expect(getByTestId('timeline-bar')).toHaveClass('exploreTimelineWaterfallBar__bar--error');
+  });
+
+  it('does not apply the error modifier class for non-error spans', () => {
+    const { getByTestId } = render(
+      <TimelineWaterfallBar span={mockSpan} traceTimeRange={mockTraceTimeRange} />
+    );
+
+    expect(getByTestId('timeline-bar')).not.toHaveClass('exploreTimelineWaterfallBar__bar--error');
   });
 
   it('should render tooltip with correct Duration, Start, and End values on hover', async () => {

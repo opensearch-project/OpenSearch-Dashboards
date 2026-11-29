@@ -44,6 +44,7 @@ import { i18n } from '@osd/i18n';
 import { FormattedMessage } from '@osd/i18n/react';
 import { IndexPattern } from 'src/plugins/data/public';
 import { SourceFiltersTableFilter } from '../../types';
+import { isImeComposing } from '../../../../../../../../core/public/utils';
 
 const filterHeader = i18n.translate(
   'indexPatternManagement.editIndexPattern.source.table.filterHeader',
@@ -123,7 +124,9 @@ export class Table extends Component<TableProps, TableState> {
   onEditingFilterChange = (e: React.ChangeEvent<HTMLInputElement>) =>
     this.setState({ editingFilterValue: e.target.value });
 
-  onEditFieldKeyDown = ({ key }: React.KeyboardEvent<HTMLInputElement>) => {
+  onEditFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
+    const { key } = e;
     if (keys.ENTER === key && this.state.editingFilterId && this.state.editingFilterValue) {
       this.props.saveFilter({
         clientId: this.state.editingFilterId,
@@ -137,7 +140,7 @@ export class Table extends Component<TableProps, TableState> {
   };
 
   getColumns(): Array<EuiBasicTableColumn<SourceFiltersTableFilter>> {
-    const { deleteFilter, fieldWildcardMatcher, indexPattern, saveFilter } = this.props;
+    const { deleteFilter, fieldWildcardMatcher, indexPattern, saveFilter, isSaving } = this.props;
 
     return [
       {
@@ -201,6 +204,7 @@ export class Table extends Component<TableProps, TableState> {
               <>
                 <EuiButtonIcon
                   size="s"
+                  disabled={isSaving}
                   onClick={() => {
                     saveFilter({
                       clientId: this.state.editingFilterId,
@@ -213,6 +217,7 @@ export class Table extends Component<TableProps, TableState> {
                 />
                 <EuiButtonIcon
                   size="s"
+                  disabled={isSaving}
                   onClick={() => {
                     this.stopEditingFilter();
                   }}
@@ -228,6 +233,7 @@ export class Table extends Component<TableProps, TableState> {
               <EuiToolTip content={editAria} delay="long" position="top">
                 <EuiButtonIcon
                   size="s"
+                  disabled={isSaving}
                   onClick={() => this.startEditingFilter(filter.clientId, filter.value)}
                   iconType="pencil"
                   aria-label={editAria}
@@ -236,6 +242,7 @@ export class Table extends Component<TableProps, TableState> {
               <EuiToolTip content={deleteAria} delay="long" position="top">
                 <EuiButtonIcon
                   size="s"
+                  disabled={isSaving}
                   color="danger"
                   onClick={() => deleteFilter(filter)}
                   iconType="trash"

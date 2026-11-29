@@ -2,7 +2,7 @@
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { ReactElement } from 'react';
+import { ReactElement } from 'react';
 import { shallow, ShallowWrapper } from 'enzyme';
 
 import { Table, TableProps, TableState } from './table';
@@ -13,15 +13,17 @@ import { SourceFiltersTableFilter } from '../../types';
 const dataset = {} as DataView;
 const items: SourceFiltersTableFilter[] = [{ value: 'tim*', clientId: '' }];
 
-const getDatasetMock = (mockedFields: any = {}) => ({ ...mockedFields } as DataView);
+const getDatasetMock = (mockedFields: any = {}) =>
+  ({
+    ...mockedFields,
+  }) as DataView;
 
 const getTableColumnRender = (
   component: ShallowWrapper<TableProps, TableState, Table>,
   index: number = 0
 ) => {
-  const columns = component.prop<Array<EuiTableFieldDataColumnType<SourceFiltersTableFilter>>>(
-    'columns'
-  );
+  const columns =
+    component.prop<Array<EuiTableFieldDataColumnType<SourceFiltersTableFilter>>>('columns');
   return {
     render: columns[index].render as (...args: any) => ReactElement,
   };
@@ -172,12 +174,40 @@ describe('Table', () => {
       editingComponent.update();
 
       // Ensure we call saveFilter properly
-      expect(saveFilter).toBeCalledWith({
+      expect(saveFilter).toHaveBeenCalledWith({
         clientId,
         value: 'ti*',
       });
 
       // Ensure the state is properly reset
+      expect(component.state('editingFilterId')).toBe('');
+    });
+
+    test('should not save on an Enter that confirms an IME composition, but save on a plain Enter', () => {
+      saveFilter.mockClear();
+      component.setState({
+        editingFilterId: clientId,
+        editingFilterValue: '지표*',
+      });
+      const instance = component.instance();
+
+      instance.onEditFieldKeyDown({
+        key: 'Enter',
+        keyCode: 229,
+        nativeEvent: { isComposing: true },
+      } as any);
+
+      expect(saveFilter).not.toHaveBeenCalled();
+      expect(component.state('editingFilterId')).toBe(clientId);
+
+      instance.onEditFieldKeyDown({
+        key: 'Enter',
+        keyCode: 13,
+        nativeEvent: { isComposing: false },
+      } as any);
+
+      expect(saveFilter).toHaveBeenCalledTimes(1);
+      expect(saveFilter).toHaveBeenCalledWith({ clientId, value: '지표*' });
       expect(component.state('editingFilterId')).toBe('');
     });
   });
@@ -202,7 +232,7 @@ describe('Table', () => {
       <div>{component.prop('columns')[2].render({ clientId: 1, value: 'tim*' })}</div>
     );
     deleteCellComponent.find('EuiButtonIcon').at(1).simulate('click');
-    expect(deleteFilter).toBeCalled();
+    expect(deleteFilter).toHaveBeenCalled();
   });
 
   test('should save when in edit mode and the enter key is pressed', () => {
@@ -236,7 +266,7 @@ describe('Table', () => {
 
     // Press the enter key
     filterNameTableCell.find('EuiCompressedFieldText').simulate('keydown', { key: keys.ENTER });
-    expect(saveFilter).toBeCalled();
+    expect(saveFilter).toHaveBeenCalled();
 
     // It should reset
     expect(component.state('editingFilterId')).toBe('');
@@ -275,7 +305,7 @@ describe('Table', () => {
 
     // Press the ESCAPE key
     filterNameTableCell.find('EuiCompressedFieldText').simulate('keydown', { key: keys.ESCAPE });
-    expect(saveFilter).not.toBeCalled();
+    expect(saveFilter).not.toHaveBeenCalled();
 
     // It should reset
     expect(component.state('editingFilterId')).toBe('');

@@ -7,341 +7,317 @@ import {
   createNumericalStateTimeline,
   createCategoricalStateTimeline,
   createSingleCategoricalStateTimeline,
+  createSingleNumericalStateTimeline,
 } from './to_expression';
-import {
-  DisableMode,
-  AxisRole,
-  VEGASCHEMA,
-  VisFieldType,
-  VisColumn,
-  AxisColumnMappings,
-} from '../types';
+import { VisColumn, VisFieldType, AxisRole } from '../types';
 import { defaultStateTimeLineChartStyles } from './state_timeline_config';
+import { getColors } from '../theme/default_colors';
 
-jest.mock('../utils/utils', () => ({
-  getSwappedAxisRole: jest.fn(() => ({
-    xAxis: { column: 'timestamp', name: 'Time' },
-    xAxisStyle: { title: { text: 'Time' } },
-    yAxis: { column: 'category', name: 'Category' },
-    yAxisStyle: { title: { text: 'Category' } },
-  })),
-  applyAxisStyling: jest.fn(),
-  getChartRender: jest.fn(),
-}));
+describe('State Timeline to_expression', () => {
+  const mockData = [
+    { timestamp: '2023-01-01', group: 'A', color: 'red', numValue: 10 },
+    { timestamp: '2023-01-02', group: 'A', color: 'blue', numValue: 20 },
+    { timestamp: '2023-01-03', group: 'B', color: 'red', numValue: 30 },
+  ];
 
-jest.mock('./state_timeline_utils', () => ({
-  mergeDataCore: jest.fn(() => () => [
-    {
-      timestamp: '2023-01-01',
-      category: 'A',
-      mergedLabel: 'mergedLabel',
-      start: '2023-01-01',
-      end: '2023-01-02',
-    },
-  ]),
-  convertThresholdsToValueMappings: jest.fn(),
-}));
+  const mergedStateData = [
+    { timestamp: '2023-01-01', group: 'A', color: 'red', numValue: 10 },
+    { timestamp: '2023-01-02', group: 'A', color: 'red', numValue: 10 },
+    { timestamp: '2023-01-03', group: 'A', color: 'blue', numValue: 20 },
+    { timestamp: '2023-01-04', group: 'A', color: 'blue', numValue: 20 },
+  ];
 
-const mockData = [
-  { timestamp: '2023-01-01', c1: 'A', v1: 20 },
-  { timestamp: '2023-01-03', c1: 'A', v1: 50 },
-  { timestamp: '2023-01-03', c1: 'C', v1: 20 },
-];
-
-const mockNumericalColumns: VisColumn[] = [
-  {
+  const mockTimeColumn: VisColumn = {
     id: 1,
-    name: 'value 1',
-    schema: VisFieldType.Numerical,
-    column: 'v1',
-    validValuesCount: 6,
-    uniqueValuesCount: 6,
-  },
-];
-
-const mockCateColumns: VisColumn[] = [
-  {
-    id: 1,
-    name: 'cate 1',
-    schema: VisFieldType.Categorical,
-    column: 'c1',
-    validValuesCount: 6,
-    uniqueValuesCount: 6,
-  },
-  {
-    id: 2,
-    name: 'cate 2',
-    schema: VisFieldType.Categorical,
-    column: 'c2',
-    validValuesCount: 6,
-    uniqueValuesCount: 6,
-  },
-];
-
-const mockTimeColumns: VisColumn[] = [
-  {
-    id: 1,
-    name: 'date 1',
+    name: 'Time',
     schema: VisFieldType.Date,
-    column: 'd1',
-    validValuesCount: 6,
-    uniqueValuesCount: 6,
-  },
-];
+    column: 'timestamp',
+  };
 
-const mockStyleOptions = {
-  ...defaultStateTimeLineChartStyles,
-  valueMappingOptions: { valueMappings: [{ type: 'value', value: 'red' }] },
-};
+  const mockCateColumn1: VisColumn = {
+    id: 2,
+    name: 'Group',
+    schema: VisFieldType.Categorical,
+    column: 'group',
+  };
 
-describe('to_expression', () => {
+  const mockCateColumn2: VisColumn = {
+    id: 3,
+    name: 'Color',
+    schema: VisFieldType.Categorical,
+    column: 'color',
+  };
+
+  const mockNumColumn: VisColumn = {
+    id: 4,
+    name: 'NumValue',
+    schema: VisFieldType.Numerical,
+    column: 'numValue',
+  };
+
+  const mockStyles = {
+    ...defaultStateTimeLineChartStyles,
+  };
+
   describe('createNumericalStateTimeline', () => {
-    it('should create a state timeline chart with one date one cate and one metric', () => {
-      const rangeMappings = [{ type: 'range', range: { min: 0 } }];
-      const mockAxisColumnMappings: AxisColumnMappings = {
-        [AxisRole.COLOR]: mockNumericalColumns[0],
-        [AxisRole.Y]: mockCateColumns[0],
-        [AxisRole.X]: mockTimeColumns[0],
-      };
+    const mockAxisMappings = {
+      [AxisRole.X]: mockTimeColumn,
+      [AxisRole.Y]: mockCateColumn1,
+      [AxisRole.COLOR]: mockNumColumn,
+    };
 
-      const result = createNumericalStateTimeline(
-        mockData,
-        mockNumericalColumns,
-        mockCateColumns,
-        mockTimeColumns,
-        { ...mockStyleOptions, valueMappingOptions: { valueMappings: rangeMappings } },
-        mockAxisColumnMappings
-      );
+    it('returns an ECharts spec with dataset and series', () => {
+      const result = createNumericalStateTimeline(mockData, mockStyles, mockAxisMappings);
 
-      // Verify the basic structure
-      expect(result).toHaveProperty('$schema', VEGASCHEMA);
-      expect(result).toHaveProperty('data.values', [
+      expect(result.spec).toHaveProperty('dataset');
+      expect(result.spec).toHaveProperty('series');
+      expect(result.spec).toHaveProperty('xAxis');
+      expect(result.spec).toHaveProperty('yAxis');
+    });
+
+    it('emits series-target legend items from resolved state colors', () => {
+      const palette = getColors().categories;
+      const result = createNumericalStateTimeline(mergedStateData, mockStyles, mockAxisMappings);
+
+      expect(result.legendItems).toEqual([
         {
-          timestamp: '2023-01-01',
-          mergedLabel: 'mergedLabel',
-          start: '2023-01-01',
-          end: '2023-01-02',
-          category: 'A',
+          label: '10',
+          color: palette[0],
+          target: { type: 'series', name: '10' },
+        },
+        {
+          label: '20',
+          color: palette[1],
+          target: { type: 'series', name: '20' },
         },
       ]);
-      expect(result).toHaveProperty('layer');
-      expect(Array.isArray(result.layer)).toBe(true);
-
-      // Verify the mark layer
-      const markLayer = result.layer[0];
-      expect(markLayer).toHaveProperty('mark.type', 'rect');
-      expect(markLayer).toHaveProperty('mark.tooltip', true);
-
-      // Verify encoding
-      expect(markLayer).toHaveProperty('encoding.x.field', 'timestamp');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x2.field', 'end');
-
-      expect(markLayer).toHaveProperty('encoding.y.field', 'category');
-      expect(markLayer).toHaveProperty('encoding.y.type', 'nominal');
-      expect(markLayer).toHaveProperty('encoding.color.field', 'mergedLabel');
+      expect(result.spec.series).toEqual([
+        expect.objectContaining({ name: '10', itemStyle: { color: palette[0] } }),
+        expect.objectContaining({ name: '20', itemStyle: { color: palette[1] } }),
+      ]);
     });
 
-    it('should fallback to categorical state timeline when no range mappings are provided', () => {
-      const mockAxisColumnMappings: AxisColumnMappings = {
-        [AxisRole.COLOR]: mockNumericalColumns[0],
-        [AxisRole.Y]: mockCateColumns[0],
-        [AxisRole.X]: mockTimeColumns[0],
-      };
-
+    it('uses provided full data when assigning numerical state colors', () => {
+      const palette = getColors().categories;
       const result = createNumericalStateTimeline(
-        mockData,
-        mockNumericalColumns,
-        mockCateColumns,
-        mockTimeColumns,
-        { ...mockStyleOptions, valueMappingOptions: {} },
-        mockAxisColumnMappings
+        [
+          { timestamp: '2023-01-01', group: 'A', numValue: 10 },
+          { timestamp: '2023-01-02', group: 'A', numValue: 10 },
+          { timestamp: '2023-01-03', group: 'A', numValue: 30 },
+          { timestamp: '2023-01-04', group: 'A', numValue: 30 },
+        ],
+        mockStyles,
+        mockAxisMappings,
+        [
+          { timestamp: '2023-01-01', group: 'A', numValue: 10 },
+          { timestamp: '2023-01-02', group: 'A', numValue: 10 },
+          { timestamp: '2023-01-03', group: 'A', numValue: 20 },
+          { timestamp: '2023-01-04', group: 'A', numValue: 20 },
+          { timestamp: '2023-01-05', group: 'A', numValue: 30 },
+          { timestamp: '2023-01-06', group: 'A', numValue: 30 },
+        ]
       );
 
-      // Verify the basic structure
-      expect(result).toHaveProperty('$schema', VEGASCHEMA);
-      expect(result).toHaveProperty('data.values', [
-        {
-          timestamp: '2023-01-01',
-          mergedLabel: 'mergedLabel',
-          start: '2023-01-01',
-          end: '2023-01-02',
-          category: 'A',
-        },
+      expect(result.legendItems.map((item) => item.color)).toEqual([palette[0], palette[2]]);
+      expect(result.spec.series).toEqual([
+        expect.objectContaining({ name: '10', itemStyle: { color: palette[0] } }),
+        expect.objectContaining({ name: '30', itemStyle: { color: palette[2] } }),
       ]);
-      expect(result).toHaveProperty('layer');
-      expect(Array.isArray(result.layer)).toBe(true);
-
-      // Verify the mark layer
-      const markLayer = result.layer[0];
-      expect(markLayer).toHaveProperty('mark.type', 'rect');
-      expect(markLayer).toHaveProperty('mark.tooltip', true);
-
-      // Verify encoding
-      expect(markLayer).toHaveProperty('encoding.x.field', 'timestamp');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x2.field', 'end');
-
-      expect(markLayer).toHaveProperty('encoding.y.field', 'category');
-      expect(markLayer).toHaveProperty('encoding.y.type', 'nominal');
-      expect(markLayer).toHaveProperty('encoding.color.field', 'v1');
     });
 
-    it('includes text layer when showValues is true', () => {
-      const styleWithText = {
-        ...mockStyleOptions,
-        exclusive: { ...mockStyleOptions.exclusive, showValues: true },
-      };
-
-      const result = createNumericalStateTimeline(mockData, [], [], [], styleWithText);
-      expect(result.layer).toHaveLength(2);
-    });
-    it('should display Ranges when customized legend title is not set', () => {
-      const rangeMappings = [{ type: 'range', range: { min: 0 } }];
-      const styleWithLegend = {
-        ...mockStyleOptions,
-        valueMappingOptions: { valueMappings: rangeMappings },
-      };
-      const result = createNumericalStateTimeline(mockData, [], [], [], styleWithLegend);
-      expect(result.layer[0].encoding.color.legend.title).toBe('Ranges');
-    });
-
-    it('should display customized legend title', () => {
-      const styleWithLegend = {
-        ...mockStyleOptions,
-        legendTitle: 'default',
-      };
-      const result = createNumericalStateTimeline(mockData, [], [], [], styleWithLegend);
-      expect(result.layer[0].encoding.color.legend.title).toBe('default');
+    it('throws when required fields are missing', () => {
+      expect(() => createNumericalStateTimeline(mockData, mockStyles, {} as any)).toThrow();
     });
   });
 
   describe('createCategoricalStateTimeline', () => {
-    it('creates vega spec with correct structure', () => {
-      const mockAxisColumnMappings: AxisColumnMappings = {
-        [AxisRole.COLOR]: mockCateColumns[1],
-        [AxisRole.Y]: mockCateColumns[0],
-        [AxisRole.X]: mockTimeColumns[0],
+    const mockAxisMappings = {
+      [AxisRole.X]: mockTimeColumn,
+      [AxisRole.Y]: mockCateColumn1,
+      [AxisRole.COLOR]: mockCateColumn2,
+    };
+
+    it('returns an ECharts spec with dataset and series', () => {
+      const result = createCategoricalStateTimeline(mockData, mockStyles, mockAxisMappings);
+
+      expect(result.spec).toHaveProperty('dataset');
+      expect(result.spec).toHaveProperty('series');
+    });
+
+    it('emits legend items using value mapping display text and colors', () => {
+      const stylesWithValueMappings = {
+        ...mockStyles,
+        valueMappingOptions: {
+          valueMappings: [
+            { type: 'value' as const, value: 'red', displayText: 'Critical', color: '#ff0000' },
+            { type: 'value' as const, value: 'blue', displayText: 'Healthy', color: '#00ff00' },
+          ],
+        },
       };
       const result = createCategoricalStateTimeline(
-        mockData,
-        mockNumericalColumns,
-        mockCateColumns,
-        mockTimeColumns,
-        mockStyleOptions,
-        mockAxisColumnMappings
+        mergedStateData,
+        stylesWithValueMappings,
+        mockAxisMappings
       );
 
-      expect(result).toHaveProperty('$schema', VEGASCHEMA);
-      expect(result).toHaveProperty('data.values', [
+      expect(result.legendItems).toEqual([
         {
-          timestamp: '2023-01-01',
-          mergedLabel: 'mergedLabel',
-          start: '2023-01-01',
-          end: '2023-01-02',
-          category: 'A',
+          label: 'Critical',
+          color: '#ff0000',
+          target: { type: 'series', name: 'Critical' },
+        },
+        {
+          label: 'Healthy',
+          color: '#00ff00',
+          target: { type: 'series', name: 'Healthy' },
         },
       ]);
-      expect(result).toHaveProperty('layer');
-      expect(Array.isArray(result.layer)).toBe(true);
-
-      // Verify the mark layer
-      const markLayer = result.layer[0];
-      expect(markLayer).toHaveProperty('mark.type', 'rect');
-      expect(markLayer).toHaveProperty('mark.tooltip', true);
-
-      // Verify encoding
-      expect(markLayer).toHaveProperty('encoding.x.field', 'timestamp');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x2.field', 'end');
-
-      expect(markLayer).toHaveProperty('encoding.y.field', 'category');
-      expect(markLayer).toHaveProperty('encoding.y.type', 'nominal');
-      expect(markLayer).toHaveProperty('encoding.color.field', 'mappingValue');
     });
 
-    it('includes title when titleOptions show is true', () => {
-      const styleWithTitle = {
-        ...mockStyleOptions,
-        titleOptions: { show: true, titleName: 'Test Title' },
-      };
+    it('uses provided full data when assigning categorical state colors', () => {
+      const palette = getColors().categories;
+      const result = createCategoricalStateTimeline(
+        [
+          { timestamp: '2023-01-01', group: 'A', color: 'red' },
+          { timestamp: '2023-01-02', group: 'A', color: 'red' },
+          { timestamp: '2023-01-03', group: 'A', color: 'green' },
+          { timestamp: '2023-01-04', group: 'A', color: 'green' },
+        ],
+        mockStyles,
+        mockAxisMappings,
+        [
+          { timestamp: '2023-01-01', group: 'A', color: 'blue' },
+          { timestamp: '2023-01-02', group: 'A', color: 'blue' },
+          { timestamp: '2023-01-03', group: 'A', color: 'green' },
+          { timestamp: '2023-01-04', group: 'A', color: 'green' },
+          { timestamp: '2023-01-05', group: 'A', color: 'red' },
+          { timestamp: '2023-01-06', group: 'A', color: 'red' },
+        ]
+      );
 
-      const result = createCategoricalStateTimeline(mockData, [], [], [], styleWithTitle);
-      expect(result.title).toBe('Test Title');
+      expect(result.legendItems.map((item) => item.color)).toEqual([palette[2], palette[1]]);
+      expect(result.spec.series).toEqual([
+        expect.objectContaining({ name: 'red', itemStyle: { color: palette[2] } }),
+        expect.objectContaining({ name: 'green', itemStyle: { color: palette[1] } }),
+      ]);
     });
-    it('should display customized legend title', () => {
-      const styleWithLegend = {
-        ...mockStyleOptions,
-        legendTitle: 'default',
-      };
-      const result = createCategoricalStateTimeline(mockData, [], [], [], styleWithLegend);
-      expect(result.layer[0].encoding.color.legend.title).toBe('default');
+
+    it('throws when required fields are missing', () => {
+      expect(() => createCategoricalStateTimeline(mockData, mockStyles, {} as any)).toThrow();
     });
   });
 
   describe('createSingleCategoricalStateTimeline', () => {
-    it('creates vega spec with correct structure', () => {
-      const mockAxisColumnMappings: AxisColumnMappings = {
-        [AxisRole.Y]: mockCateColumns[0],
-        [AxisRole.X]: mockTimeColumns[0],
-      };
+    const mockAxisMappings = {
+      [AxisRole.X]: mockTimeColumn,
+      [AxisRole.COLOR]: mockCateColumn2,
+    };
+
+    it('returns an ECharts spec with dataset and series', () => {
+      const result = createSingleCategoricalStateTimeline(mockData, mockStyles, mockAxisMappings);
+
+      expect(result.spec).toHaveProperty('dataset');
+      expect(result.spec).toHaveProperty('series');
+    });
+
+    it('emits series-target legend items for single categorical state timelines', () => {
+      const palette = getColors().categories;
       const result = createSingleCategoricalStateTimeline(
-        mockData,
-        mockNumericalColumns,
-        mockCateColumns,
-        mockTimeColumns,
-        mockStyleOptions,
-        mockAxisColumnMappings
+        mergedStateData,
+        mockStyles,
+        mockAxisMappings
       );
 
-      expect(result).toHaveProperty('$schema', VEGASCHEMA);
-      expect(result).toHaveProperty('data.values', [
+      expect(result.legendItems).toEqual([
         {
-          timestamp: '2023-01-01',
-          mergedLabel: 'mergedLabel',
-          start: '2023-01-01',
-          end: '2023-01-02',
-          category: 'A',
+          label: 'red',
+          color: palette[1],
+          target: { type: 'series', name: 'red' },
+        },
+        {
+          label: 'blue',
+          color: palette[0],
+          target: { type: 'series', name: 'blue' },
         },
       ]);
-      expect(result).toHaveProperty('layer');
-      expect(Array.isArray(result.layer)).toBe(true);
-
-      // Verify the mark layer
-      const markLayer = result.layer[0];
-      expect(markLayer).toHaveProperty('mark.type', 'rect');
-      expect(markLayer).toHaveProperty('mark.tooltip', true);
-
-      // Verify encoding
-      expect(markLayer).toHaveProperty('encoding.x.field', 'timestamp');
-      expect(markLayer).toHaveProperty('encoding.x.type', 'temporal');
-      expect(markLayer).toHaveProperty('encoding.x2.field', 'end');
-      expect(markLayer).toHaveProperty('encoding.y.field', 'fakeYAxis');
-      expect(markLayer).toHaveProperty('encoding.color.field', 'mappingValue');
     });
 
-    it('handles disconnect threshold correctly', () => {
-      const styleWithThreshold = {
-        ...mockStyleOptions,
-        exclusive: {
-          ...mockStyleOptions.exclusive,
-          disconnectValues: { disableMode: DisableMode.Threshold, threshold: '2h' },
-        },
-      };
+    it('uses provided full data when assigning single categorical state colors', () => {
+      const palette = getColors().categories;
+      const result = createSingleCategoricalStateTimeline(
+        [
+          { timestamp: '2023-01-01', color: 'red' },
+          { timestamp: '2023-01-02', color: 'red' },
+          { timestamp: '2023-01-03', color: 'green' },
+          { timestamp: '2023-01-04', color: 'green' },
+        ],
+        mockStyles,
+        mockAxisMappings,
+        [
+          { timestamp: '2023-01-01', color: 'blue' },
+          { timestamp: '2023-01-02', color: 'blue' },
+          { timestamp: '2023-01-03', color: 'green' },
+          { timestamp: '2023-01-04', color: 'green' },
+          { timestamp: '2023-01-05', color: 'red' },
+          { timestamp: '2023-01-06', color: 'red' },
+        ]
+      );
 
-      const result = createSingleCategoricalStateTimeline(mockData, [], [], [], styleWithThreshold);
-      expect(result).toHaveProperty('data.values');
+      expect(result.legendItems.map((item) => item.color)).toEqual([palette[2], palette[1]]);
+      expect(result.spec.series).toEqual([
+        expect.objectContaining({ name: 'red', itemStyle: { color: palette[2] } }),
+        expect.objectContaining({ name: 'green', itemStyle: { color: palette[1] } }),
+      ]);
     });
-    it('should display customized legend title', () => {
-      const styleWithLegend = {
-        ...mockStyleOptions,
-        legendTitle: 'default',
-      };
-      const result = createSingleCategoricalStateTimeline(mockData, [], [], [], styleWithLegend);
-      expect(result.layer[0].encoding.color.legend.title).toBe('default');
+
+    it('throws when required fields are missing', () => {
+      expect(() => createSingleCategoricalStateTimeline(mockData, mockStyles, {} as any)).toThrow();
+    });
+  });
+
+  describe('createSingleNumericalStateTimeline', () => {
+    const mockAxisMappings = {
+      [AxisRole.X]: mockTimeColumn,
+      [AxisRole.COLOR]: mockNumColumn,
+    };
+
+    it('returns an ECharts spec with dataset and series', () => {
+      const result = createSingleNumericalStateTimeline(mockData, mockStyles, mockAxisMappings);
+
+      expect(result.spec).toHaveProperty('dataset');
+      expect(result.spec).toHaveProperty('series');
+    });
+
+    it('uses provided full data when assigning single numerical state colors', () => {
+      const palette = getColors().categories;
+      const result = createSingleNumericalStateTimeline(
+        [
+          { timestamp: '2023-01-01', numValue: 10 },
+          { timestamp: '2023-01-02', numValue: 10 },
+          { timestamp: '2023-01-03', numValue: 30 },
+          { timestamp: '2023-01-04', numValue: 30 },
+        ],
+        mockStyles,
+        mockAxisMappings,
+        [
+          { timestamp: '2023-01-01', numValue: 10 },
+          { timestamp: '2023-01-02', numValue: 10 },
+          { timestamp: '2023-01-03', numValue: 20 },
+          { timestamp: '2023-01-04', numValue: 20 },
+          { timestamp: '2023-01-05', numValue: 30 },
+          { timestamp: '2023-01-06', numValue: 30 },
+        ]
+      );
+
+      expect(result.legendItems.map((item) => item.color)).toEqual([palette[0], palette[2]]);
+      expect(result.spec.series).toEqual([
+        expect.objectContaining({ name: '10', itemStyle: { color: palette[0] } }),
+        expect.objectContaining({ name: '30', itemStyle: { color: palette[2] } }),
+      ]);
+    });
+
+    it('throws when required fields are missing', () => {
+      expect(() => createSingleNumericalStateTimeline(mockData, mockStyles, {} as any)).toThrow();
     });
   });
 });

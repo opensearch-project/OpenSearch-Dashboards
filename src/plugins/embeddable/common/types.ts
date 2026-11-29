@@ -37,7 +37,7 @@ export enum ViewMode {
   VIEW = 'view',
 }
 
-export type EmbeddableInput = {
+export interface EmbeddableInput {
   viewMode?: ViewMode;
   title?: string;
   /**
@@ -49,6 +49,17 @@ export type EmbeddableInput = {
   lastReloadRequestTime?: number;
   hidePanelTitles?: boolean;
   hidePanelActions?: boolean;
+
+  /**
+   * Whether the embeddable is currently visible to the user. The container sets
+   * this to `false` when the panel is not visible (for example it is in a
+   * collapsed dashboard section). Data embeddables SHOULD skip fetching while it
+   * is `false` and perform a single refresh when it returns to `true`. The
+   * embeddable is not destroyed while not visible. `undefined` means visibility
+   * is unknown and is treated as visible. Honoring this flag is optional, so
+   * embeddables can adopt it incrementally.
+   */
+  isVisible?: boolean;
 
   /**
    * Reserved key for enhancements added by other plugins.
@@ -79,4 +90,4 @@ export type EmbeddableInput = {
    * Visualization filters used to narrow down results.
    */
   filters?: Filter[];
-};
+}

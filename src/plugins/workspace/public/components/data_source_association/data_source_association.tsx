@@ -10,7 +10,7 @@ import {
   EuiIcon,
   EuiPopover,
 } from '@elastic/eui';
-import React, { useCallback, useState, useRef } from 'react';
+import { useCallback, useState, useRef } from 'react';
 import { i18n } from '@osd/i18n';
 import { useObservable } from 'react-use';
 import { of } from 'rxjs';
@@ -20,6 +20,7 @@ import {
   useOpenSearchDashboards,
 } from '../../../../opensearch_dashboards_react/public';
 import { AssociationDataSourceModalContent } from './association_data_source_modal';
+import { getDataSourceAssociationFilters } from '../../services/data_source_association_filters';
 import { AssociationDataSourceModalMode } from '../../../common/constants';
 import { DataSourceConnection, DataSourceConnectionType } from '../../../common/types';
 import {
@@ -36,16 +37,11 @@ interface Props {
 export const DataSourceAssociation = ({ excludedDataSourceIds, onComplete, onError }: Props) => {
   const [isOpen, setIsOpen] = useState(false);
   const associationModalRef = useRef<OverlayRef>();
-  const {
-    chrome,
-    savedObjects,
-    http,
-    notifications,
-    overlays,
-    workspaces,
-  } = useOpenSearchDashboards().services;
+  const { chrome, savedObjects, http, notifications, overlays, workspaces } =
+    useOpenSearchDashboards().services;
   const workspaceClient = useObservable(workspaces?.client$ ?? of(null));
   const currentWorkspaceId = useObservable(workspaces?.currentWorkspaceId$ ?? of(null));
+  const currentWorkspace = useObservable(workspaces?.currentWorkspace$ ?? of(null));
 
   const closePopover = useCallback(() => {
     setIsOpen(false);
@@ -74,7 +70,7 @@ export const DataSourceAssociation = ({ excludedDataSourceIds, onComplete, onErr
           if (onComplete) {
             onComplete();
           }
-        } catch (e) {
+        } catch {
           failedCount = objects.length;
           if (onError) {
             onError();
@@ -123,6 +119,8 @@ export const DataSourceAssociation = ({ excludedDataSourceIds, onComplete, onErr
               handleAssignDataSourceConnections={onAssociateDataSource}
               mode={mode}
               logos={chrome.logos}
+              workspaceFeatures={currentWorkspace?.features}
+              associationFilters={getDataSourceAssociationFilters(workspaceClient)}
             />
           )
         );
@@ -137,6 +135,8 @@ export const DataSourceAssociation = ({ excludedDataSourceIds, onComplete, onErr
       closePopover,
       excludedDataSourceIds,
       onAssociateDataSource,
+      currentWorkspace,
+      workspaceClient,
     ]
   );
 

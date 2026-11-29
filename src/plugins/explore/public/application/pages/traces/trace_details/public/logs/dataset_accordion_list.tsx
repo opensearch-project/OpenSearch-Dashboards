@@ -64,14 +64,16 @@ export const DatasetAccordionList: React.FC<DatasetAccordionListProps> = ({
                             </EuiText>
                           </EuiFlexItem>
                           <EuiFlexItem>
-                            <EuiText size="s">{dataset.title}</EuiText>
+                            <EuiText size="s">{dataset.displayName || dataset.title}</EuiText>
                           </EuiFlexItem>
                         </EuiFlexGroup>
                       </EuiFlexItem>
                       <EuiFlexItem>
                         <EuiText size="xs" color="subdued">
                           {i18n.translate('explore.traceLogsTab.recentResults', {
-                            defaultMessage: '10 recent results',
+                            defaultMessage:
+                              '{count, plural, one {# recent result} other {# recent results}}',
+                            values: { count: logs.length },
                           })}
                         </EuiText>
                       </EuiFlexItem>

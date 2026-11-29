@@ -12,21 +12,60 @@ import {
   IDataFrame,
   IDataFrameResponse,
   IOpenSearchDashboardsSearchRequest,
-  ParsedQuery,
   Query,
   splitMultiQueries,
 } from '../../../data/common';
+import { interpolateLegendFormat, PromQLSearchOptions, PromQLStepResolution } from '../../common';
+import { DEFAULT_RESOLUTION, interpolatePromQLMacros, resolveStep } from '../../common/metrics';
 import {
+  MetricResult,
   prometheusManager,
   PromQLQueryParams,
   PromQLQueryResponse,
 } from '../connections/managers/prometheus_manager';
-import { calculateStep, DEFAULT_RESOLUTION } from './prom_utils';
+import { queryManagerService } from '../connections/query_manager_service';
+import type { BaseConnectionManager } from '../connections/managers/base_connection_manager';
+
+type PromQLQueryManager = BaseConnectionManager<unknown, PromQLQueryParams, PromQLQueryResponse>;
+
+/**
+ * The query manager for a dataset's PromQL: the one registered (`registerQueryManager`) under the
+ * dataset's type, so a PromQL-compatible store can serve its own datasets, else Prometheus.
+ */
+export const resolvePromQLQueryManager = (datasetType?: string): PromQLQueryManager =>
+  ((datasetType && queryManagerService.getManager(datasetType)) as
+    PromQLQueryManager | undefined) ?? prometheusManager;
+
+function normalizeResult(
+  resultType: string | undefined,
+  result: MetricResult[] | [number, string] | undefined
+): MetricResult[] {
+  if (!result) return [];
+  if (resultType === 'scalar' || resultType === 'string') {
+    const [timestamp, value] = result as [number, string];
+    return [{ metric: {}, value: [timestamp, Number(value)] }];
+  }
+  return result as MetricResult[];
+}
+
+function parseTimeValue(
+  value: string | undefined,
+  options?: Parameters<typeof dateMath.parse>[1]
+): number {
+  if (!value) {
+    throw new Error('Time or time range option missing');
+  }
+  const epoch = Number(value);
+  if (Number.isFinite(epoch)) return epoch;
+  const parsed = dateMath.parse(value, options)?.unix();
+  if (!parsed) {
+    throw new Error('Invalid time or time range option');
+  }
+  return parsed;
+}
 
 // MAX_SERIES_TABLE: Maximum series for table display
 const MAX_SERIES_TABLE = 2000;
-// MAX_SERIES_VIZ: Maximum series for visualization. This should be lower than MAX_SERIES_TABLE
-const MAX_SERIES_VIZ = 100;
 // We'll want to re-evaluate this when we provide an affordance for step configuration
 const MAX_DATAPOINTS = DEFAULT_RESOLUTION * MAX_SERIES_TABLE;
 
@@ -37,6 +76,9 @@ interface LabeledQueryResult {
   label: string;
   response?: PromQLQueryResponse;
   error?: string;
+  /** HTTP status of the failure, when the connection reported one (e.g. 400 for a bad query). */
+  errorStatus?: number;
+  legendFormat?: string;
 }
 
 export const promqlSearchStrategyProvider = (
@@ -48,45 +90,104 @@ export const promqlSearchStrategyProvider = (
     search: async (context, request: any, options) => {
       try {
         const { body: requestBody } = request;
-        const parsedFrom = dateMath.parse(requestBody.timeRange.from);
-        const parsedTo = dateMath.parse(requestBody.timeRange.to, { roundUp: true });
-        if (!parsedFrom || !parsedTo) {
-          throw new Error('Invalid time range format');
-        }
-        const timeRange = {
-          start: parsedFrom.unix(),
-          end: parsedTo.unix(),
-        };
-        const durationMs = (timeRange.end - timeRange.start) * 1000;
-        const step = requestBody.step ?? calculateStep(durationMs);
         const { dataset, query, language }: Query = requestBody.query;
         const datasetId = dataset?.id ?? '';
+        const manager = resolvePromQLQueryManager(dataset?.type);
+
+        const requestOptions = requestBody.options as PromQLSearchOptions | undefined;
+        const { maxDataPoints, perQueryOptions } = requestOptions ?? {};
+        const isInstantQuery = requestOptions?.queryType?.toUpperCase() === 'INSTANT';
 
         const parsedQueries = splitMultiQueries(query as string);
         const isSingleQuery = parsedQueries.length === 1;
+        const maxResults = Math.floor(MAX_DATAPOINTS / parsedQueries.length);
+        const resolution = maxDataPoints && maxDataPoints > 0 ? maxDataPoints : DEFAULT_RESOLUTION;
 
-        // Execute all queries uniformly
+        let shared: SharedExecOptions;
+        let rangeMs = 0;
+
+        if (isInstantQuery) {
+          shared = {
+            language,
+            maxResults,
+            timeout: 30,
+            queryType: 'instant',
+            time: parseTimeValue(requestOptions?.time).toString(),
+          };
+        } else {
+          const start = parseTimeValue(requestBody.timeRange?.from);
+          const end = parseTimeValue(requestBody.timeRange?.to, { roundUp: true });
+          rangeMs = (end - start) * 1000;
+          shared = {
+            language,
+            maxResults,
+            timeout: 30,
+            queryType: 'range',
+            start: start.toString(),
+            end: end.toString(),
+          };
+        }
+
+        const plans: QueryPlan[] = parsedQueries.map((parsed, i) => {
+          const opt = perQueryOptions?.[i];
+          const { stepSec, scrapeSec, rateIntervalSec } = resolveStep({
+            rangeMs,
+            resolution,
+            minStep: opt?.minStep,
+            stepOverrideSec: requestOptions?.step,
+          });
+          return {
+            label: parsed.label,
+            query: interpolatePromQLMacros(parsed.query, { stepSec, rangeMs, scrapeSec }),
+            step: stepSec.toString(),
+            stepSec,
+            rateIntervalSec,
+            legendFormat: opt?.legendFormat,
+            minStep: opt?.minStep,
+          };
+        });
+
         const queryResults = await executeMultipleQueries(
           context,
           request,
-          parsedQueries,
-          {
-            language,
-            maxResults: Math.floor(MAX_DATAPOINTS / parsedQueries.length),
-            timeout: 30,
-            timeRange,
-            step: step.toString(),
-          },
+          plans,
+          shared,
           datasetId,
+          manager,
           logger
         );
 
-        // For single query, preserve fail-fast behavior
+        // For single query, preserve fail-fast behavior, with the failure's own status (a bad
+        // query is a 400, not a 503).
         if (isSingleQuery && queryResults[0]?.error) {
-          throw new Error(queryResults[0].error);
+          const status = queryResults[0].errorStatus;
+          // The search route returns the message as the body and takes the response status from
+          // its JSON `status`; Explore's error panel shows `error.details`.
+          throw new Error(
+            JSON.stringify({
+              error: {
+                type: 'PromQLQueryError',
+                reason: 'PromQL query failed',
+                details: queryResults[0].error,
+              },
+              ...(status ? { status, statusCode: status } : {}),
+            })
+          );
         }
 
-        const dataFrame = createDataFrame(queryResults, datasetId, isSingleQuery);
+        const stepResolution: PromQLStepResolution | undefined = isInstantQuery
+          ? undefined
+          : {
+              maxDataPoints: resolution,
+              queries: plans.map(({ label, stepSec, rateIntervalSec, minStep }) => ({
+                label,
+                stepSec,
+                rateIntervalSec,
+                minStep,
+              })),
+            };
+
+        const dataFrame = createDataFrame(queryResults, datasetId, isSingleQuery, stepResolution);
 
         return {
           type: DATA_FRAME_TYPES.DEFAULT,
@@ -102,78 +203,127 @@ export const promqlSearchStrategyProvider = (
   };
 };
 
+interface QueryPlan {
+  label: string;
+  query: string;
+  step: string;
+  stepSec: number;
+  rateIntervalSec: number;
+  legendFormat?: string;
+  minStep?: string;
+}
+
+type SharedExecOptions =
+  | {
+      language: string;
+      maxResults: number;
+      timeout: number;
+      queryType: 'range';
+      start: string;
+      end: string;
+    }
+  | {
+      language: string;
+      maxResults: number;
+      timeout: number;
+      queryType: 'instant';
+      time: string;
+    };
+
+interface UpstreamError {
+  statusCode?: unknown;
+  status?: unknown;
+  body?: unknown;
+  response?: unknown;
+}
+
+const asUpstreamError = (error: unknown): UpstreamError =>
+  typeof error === 'object' && error !== null ? (error as UpstreamError) : {};
+
+// Upstream statuses the browser can act on as is. A 401 or 403 from the connection (e.g. a bad
+// datasource credential) would read as the user's own session ending, so it becomes a 502; any
+// other failure stays the route's 503.
+const FORWARDED_STATUSES = [400, 404, 422];
+const toClientStatus = (upstreamStatus: number): number | undefined => {
+  if (FORWARDED_STATUSES.includes(upstreamStatus)) return upstreamStatus;
+  if (upstreamStatus === 401 || upstreamStatus === 403) return 502;
+  return undefined;
+};
+
 /**
  * Executes multiple PromQL queries in parallel
  */
 async function executeMultipleQueries(
   context: any,
   request: any,
-  queries: ParsedQuery[],
-  options: {
-    language: string;
-    maxResults: number;
-    timeout: number;
-    timeRange: { start: number; end: number };
-    step: string;
-  },
+  plans: QueryPlan[],
+  shared: SharedExecOptions,
   datasetId: string,
+  manager: PromQLQueryManager,
   logger: Logger
 ): Promise<LabeledQueryResult[]> {
-  const promises = queries.map(
-    async (parsedQuery): Promise<LabeledQueryResult> => {
-      const params: PromQLQueryParams = {
-        body: {
-          query: parsedQuery.query,
-          language: options.language,
-          maxResults: options.maxResults,
-          timeout: options.timeout,
-          options: {
+  const promises = plans.map(async (plan): Promise<LabeledQueryResult> => {
+    const queryOptions: PromQLQueryParams['body']['options'] =
+      shared.queryType === 'instant'
+        ? { queryType: 'instant', time: shared.time }
+        : {
             queryType: 'range',
-            start: options.timeRange.start.toString(),
-            end: options.timeRange.end.toString(),
-            step: options.step,
-          },
-        },
-        dataconnection: datasetId,
+            start: shared.start,
+            end: shared.end,
+            step: plan.step,
+          };
+
+    const params: PromQLQueryParams = {
+      body: {
+        query: plan.query,
+        language: shared.language,
+        maxResults: shared.maxResults,
+        timeout: shared.timeout,
+        options: queryOptions,
+      },
+      dataconnection: datasetId,
+    };
+
+    try {
+      const queryRes = await manager.query(context, request, params);
+
+      return {
+        label: plan.label,
+        response: queryRes,
+        legendFormat: plan.legendFormat,
       };
+    } catch (error) {
+      let errorMessage = `Query ${plan.label} failed`;
 
-      try {
-        const queryRes = await prometheusManager.query(context, request, params);
-
-        return {
-          label: parsedQuery.label,
-          response: queryRes,
-        };
-      } catch (error) {
-        let errorMessage = `Query ${parsedQuery.label} failed`;
-
-        if (error instanceof Error) {
-          errorMessage = error.message;
-        }
-
-        // Try to extract detailed error from response body from SQL plugin
-        const responseBody = (error as any)?.body ?? (error as any)?.response;
-        if (responseBody) {
-          try {
-            const parsed =
-              typeof responseBody === 'string' ? JSON.parse(responseBody) : responseBody;
-            errorMessage =
-              parsed?.error?.details ??
-              parsed?.error?.reason ??
-              parsed?.error?.message ??
-              errorMessage;
-          } catch {
-            // error might come from other places, use original message if failed
-          }
-        }
-
-        return {
-          label: parsedQuery.label,
-          error: errorMessage,
-        };
+      if (error instanceof Error) {
+        errorMessage = error.message;
       }
+
+      const upstream = asUpstreamError(error);
+      // Try to extract detailed error from response body from SQL plugin
+      const responseBody = upstream.body ?? upstream.response;
+      if (responseBody) {
+        try {
+          const parsed = typeof responseBody === 'string' ? JSON.parse(responseBody) : responseBody;
+          errorMessage =
+            parsed?.error?.details ??
+            parsed?.error?.reason ??
+            parsed?.error?.message ??
+            errorMessage;
+        } catch {
+          // error might come from other places, use original message if failed
+        }
+      }
+
+      const status = toClientStatus(Number(upstream.statusCode ?? upstream.status));
+      return {
+        label: plan.label,
+        error: errorMessage,
+        ...(status ? { errorStatus: status } : {}),
+        legendFormat: plan.legendFormat,
+      };
     }
-  );
+  });
 
   return Promise.all(promises);
 }
@@ -191,6 +341,33 @@ function formatMetricLabels(metric: Record<string, string>): string {
   return `{${labelParts.join(', ')}}`;
 }
 
+function distinguishingLabelKeysByTemplatedName(
+  series: MetricResult[],
+  legendTemplate: string
+): Map<string, string[]> {
+  const groups = new Map<string, Array<Record<string, string>>>();
+  series.forEach((metricResult, seriesIndex) => {
+    if (seriesIndex >= MAX_SERIES_TABLE) return;
+    const name = interpolateLegendFormat(legendTemplate, metricResult.metric).trim();
+    if (!name) return;
+    const group = groups.get(name);
+    if (group) group.push(metricResult.metric);
+    else groups.set(name, [metricResult.metric]);
+  });
+
+  const distinguishing = new Map<string, string[]>();
+  groups.forEach((members, name) => {
+    if (members.length < 2) return;
+    const keys = new Set<string>();
+    members.forEach((labels) => Object.keys(labels).forEach((key) => keys.add(key)));
+    distinguishing.set(
+      name,
+      Array.from(keys).filter((key) => new Set(members.map((labels) => labels[key] ?? '')).size > 1)
+    );
+  });
+  return distinguishing;
+}
+
 /**
  * Unified DataFrame creation for single and multi-query results.
  * - Single query: uses `Value` column, simpler series names
@@ -199,10 +376,12 @@ function formatMetricLabels(metric: Record<string, string>): string {
 function createDataFrame(
   queryResults: LabeledQueryResult[],
   datasetId: string,
-  isSingleQuery: boolean
+  isSingleQuery: boolean,
+  stepResolution?: PromQLStepResolution
 ): IDataFrame {
   const allVizRows: Array<Record<string, unknown>> = [];
   const allLabelKeys = new Set<string>();
+  let totalSeriesCount = 0;
 
   // instantDataMap is used for table display, we only show the latest datapoint in the table.
   const instantDataMap = new Map<
@@ -220,7 +399,9 @@ function createDataFrame(
   queryResults.forEach((result) => {
     if (!result.response || result.error) return;
 
-    const series = result.response.results[datasetId]?.result || [];
+    const queryResult = result.response.results[datasetId];
+    const series = normalizeResult(queryResult?.resultType, queryResult?.result);
+    totalSeriesCount += series.length;
 
     series.forEach((metricResult, i) => {
       if (i >= MAX_SERIES_TABLE) return;
@@ -236,10 +417,18 @@ function createDataFrame(
 
   const labelKeys = Array.from(allLabelKeys).sort();
 
+  const seriesDisplayNames: Record<string, string> = {};
+
   queryResults.forEach((result) => {
     if (!result.response || result.error) return;
 
-    const series = result.response.results[datasetId]?.result || [];
+    const queryResult = result.response.results[datasetId];
+    const series = normalizeResult(queryResult?.resultType, queryResult?.result);
+    const legendTemplate = result.legendFormat?.trim() ? result.legendFormat : undefined;
+
+    const distinguishingKeys = legendTemplate
+      ? distinguishingLabelKeysByTemplatedName(series, legendTemplate)
+      : new Map<string, string[]>();
 
     series.forEach((metricResult, seriesIndex) => {
       if (seriesIndex >= MAX_SERIES_TABLE) return;
@@ -249,14 +438,24 @@ function createDataFrame(
       const labelsWithoutName = { ...metricResult.metric };
       delete labelsWithoutName.__name__;
 
-      const formattedLabels = formatMetricLabels(metricResult.metric);
-      const seriesName = isSingleQuery ? formattedLabels : `${result.label}: ${formattedLabels}`;
+      const fallbackName = `${metricName}${formatMetricLabels(labelsWithoutName)}`;
+      const templatedName = legendTemplate
+        ? interpolateLegendFormat(legendTemplate, metricResult.metric).trim()
+        : '';
+
+      const seriesName = isSingleQuery ? fallbackName : `${result.label}: ${fallbackName}`;
       // TODO: remove escaping if not using vega
       // Escape brackets in series name to prevent Vega's splitAccessPath from
       // interpreting them as array index notation when used as field names
       const escapedSeriesName = seriesName.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
 
-      metricResult.values.forEach(([timestamp, value]) => {
+      if (templatedName) {
+        seriesDisplayNames[escapedSeriesName] = templatedName;
+      }
+
+      const dataPoints = metricResult.values ?? (metricResult.value ? [metricResult.value] : []);
+
+      dataPoints.forEach(([timestamp, value]) => {
         const metricSignature = JSON.stringify({
           name: metricName,
           labels: labelsWithoutName,
@@ -279,10 +478,11 @@ function createDataFrame(
           existing.valuesByQuery[result.label] = Number(value);
         }
 
-        if (seriesIndex < MAX_SERIES_VIZ) {
+        if (seriesIndex < MAX_SERIES_TABLE) {
           allVizRows.push({
             Time: timeMs,
             Series: escapedSeriesName,
+            Labels: labelsWithoutName,
             Value: Number(value),
           });
         }
@@ -329,6 +529,7 @@ function createDataFrame(
   const vizSchema = [
     { name: 'Time', type: 'time', values: [] },
     { name: 'Series', type: 'string', values: [] },
+    { name: 'Labels', type: 'object', values: [] },
     { name: 'Value', type: 'number', values: [] },
   ];
 
@@ -348,6 +549,23 @@ function createDataFrame(
       rows: allInstantRows,
     },
   };
+
+  if (Object.keys(seriesDisplayNames).length > 0) {
+    meta.seriesDisplayNames = seriesDisplayNames;
+  }
+
+  if (stepResolution) {
+    meta.stepResolution = stepResolution;
+  }
+
+  const tableTruncated = totalSeriesCount > MAX_SERIES_TABLE;
+  if (tableTruncated || totalSeriesCount > 0) {
+    meta.truncation = {
+      tableTruncated,
+      totalSeriesCount,
+      displayedSeriesCount: Math.min(totalSeriesCount, MAX_SERIES_TABLE),
+    };
+  }
 
   if (!isSingleQuery) {
     meta.multiQuery = {

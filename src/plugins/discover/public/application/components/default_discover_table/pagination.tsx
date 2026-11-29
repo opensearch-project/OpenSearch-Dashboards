@@ -98,6 +98,13 @@ export const Pagination = ({
             </EuiFlexItem>
           )}
           <EuiFlexItem grow={false}>
+            <FormattedMessage
+              id="discover.docTable.pagerControl.pagesCountLabel"
+              defaultMessage="{startItem}&ndash;{endItem} of {totalItems}"
+              values={{ startItem, endItem, totalItems }}
+            />
+          </EuiFlexItem>
+          <EuiFlexItem grow={false}>
             <EuiPagination
               pageCount={pageCount}
               activePage={activePage}

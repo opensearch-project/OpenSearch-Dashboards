@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, RefObject } from 'react';
+import { useState, useEffect, useRef, RefObject } from 'react';
 import { slashCommandRegistry, SlashCommand } from '../services/slash_commands';
+import { isImeComposing } from '../../../../core/public/utils';
 
 interface UseCommandMenuKeyboardParams {
   input: string;
@@ -36,7 +37,8 @@ export const useCommandMenuKeyboard = ({
   const [commandSuggestions, setCommandSuggestions] = useState<SlashCommand[]>([]);
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
   const [ghostText, setGhostText] = useState('');
-
+  const inputValueRef = useRef(input);
+  inputValueRef.current = input;
   // Update command suggestions when input changes
   useEffect(() => {
     if (input.startsWith('/')) {
@@ -84,6 +86,16 @@ export const useCommandMenuKeyboard = ({
     }
   }, [input]);
 
+  // Clear suggestions when commands are registered/unregistered
+  useEffect(() => {
+    if (!showCommandMenu) return;
+    return slashCommandRegistry.onChange(() => {
+      const suggestions = slashCommandRegistry.getSuggestions(inputValueRef.current);
+      setCommandSuggestions(suggestions);
+      setShowCommandMenu(suggestions.length > 0);
+    });
+  }, [showCommandMenu]);
+
   useEffect(() => {
     const textArea = inputRef.current;
     if (textArea) {
@@ -96,6 +108,9 @@ export const useCommandMenuKeyboard = ({
   }, [input, inputRef]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // While composing, Enter/Space/arrows/Escape belong to the IME, not to the menu or to sending.
+    if (isImeComposing(e)) return;
+
     // Handle Tab or Space for command autocomplete (only before space is typed)
     if (
       (e.key === 'Tab' || e.key === ' ') &&

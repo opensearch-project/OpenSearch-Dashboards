@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { escapeRegExp } from 'lodash';
 import { DocViewTableRow } from './table_row';
 import { DocViewRenderProps } from '../../../../types/doc_views_types';
@@ -104,6 +104,7 @@ export function DocViewTableRowContainer({
       field={field}
       fieldMapping={mapping(field)}
       fieldType={String(fieldType)}
+      isTimeField={indexPattern.timeFieldName === field}
       displayUnderscoreWarning={displayUnderscoreWarning}
       displayNoMappingWarning={displayNoMappingWarning}
       isCollapsed={isCollapsible && isCollapsed}

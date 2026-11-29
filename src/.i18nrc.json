@@ -1,6 +1,7 @@
 {
   "paths": {
     "advancedSettings": "plugins/advanced_settings",
+    "agentTraces": "plugins/agent_traces",
     "apmOss": "plugins/apm_oss",
     "banner": "plugins/banner",
     "charts": "plugins/charts",
@@ -20,6 +21,7 @@
     "explore": "plugins/explore",
     "embeddableApi": "plugins/embeddable",
     "expressions": "plugins/expressions",
+    "grokDebugger": "plugins/grok_debugger",
     "home": "plugins/home",
     "indexPatternManagement": "plugins/index_pattern_management",
     "inputControl": "plugins/input_control_vis",

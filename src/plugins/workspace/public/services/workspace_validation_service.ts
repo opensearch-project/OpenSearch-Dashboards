@@ -17,6 +17,7 @@ import {
   WorkspaceError,
 } from '../../../../core/public';
 import { WorkspaceClient } from '../workspace_client';
+import { DataSourceAssociationFilters } from './data_source_association_filters';
 
 /**
  * A service to validate workspace entering state by handle triggered workspace errors.
@@ -30,6 +31,7 @@ export class WorkspaceValidationService {
   private workspaceClient?: WorkspaceClient;
   private workspaceId: string | undefined;
   private workspaceValidationSubscription?: Subscription;
+  private currentAppIdSubscription?: Subscription;
 
   /**
    * Fatal error service does not support customized actions
@@ -43,10 +45,18 @@ export class WorkspaceValidationService {
     });
   }
 
-  async setup(core: CoreSetup, workspaceId: string) {
+  async setup(
+    core: CoreSetup,
+    workspaceId: string,
+    dataSourceAssociationFilters?: DataSourceAssociationFilters
+  ) {
     this.workspaceId = workspaceId;
 
-    const workspaceClient = new WorkspaceClient(core.http, core.workspaces);
+    const workspaceClient = new WorkspaceClient(
+      core.http,
+      core.workspaces,
+      dataSourceAssociationFilters
+    );
     await workspaceClient.init();
     core.workspaces.setClient(workspaceClient);
     this.workspaceClient = workspaceClient;
@@ -58,6 +68,38 @@ export class WorkspaceValidationService {
 
   async start(core: CoreStart) {
     const { workspaces, application, chrome } = core;
+    const isPermissionEnabled = core.application.capabilities.workspaces.permissionEnabled;
+
+    // Refresh the active workspace when switching pages to ensure fresh data;
+    // show error page if the user no longer has permission.
+    if (isPermissionEnabled) {
+      this.workspaceClient?.setPermissionEnabled(true);
+    }
+    this.currentAppIdSubscription = application.currentAppId$.subscribe((appId) => {
+      if (appId === WORKSPACE_FATAL_ERROR_APP_ID) {
+        return;
+      }
+      if (this.workspaceClient && this.workspaceId) {
+        this.workspaceClient
+          .refreshWorkspace(this.workspaceId)
+          ?.then((resp) => {
+            if (
+              isPermissionEnabled &&
+              !resp.success &&
+              resp.error === 'Invalid saved objects permission'
+            ) {
+              this.handleFatalError(
+                application,
+                chrome,
+                i18n.translate('workspace.error.noPermission', {
+                  defaultMessage: 'You do not have permission to access this workspace',
+                })
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    });
 
     this.workspaceValidationSubscription = combineLatest([
       workspaces.workspaceError$,
@@ -94,5 +136,6 @@ export class WorkspaceValidationService {
 
   stop() {
     this.workspaceValidationSubscription?.unsubscribe();
+    this.currentAppIdSubscription?.unsubscribe();
   }
 }

@@ -69,7 +69,9 @@ export const validateDataSourceReference = (
 ) => {
   const references = indexPattern.references;
   if (dataSourceId) {
-    return references.some((ref) => ref.id === dataSourceId && ref.type === 'data-source');
+    // Name-tolerant so a legacy engine-typed ref is recognized as the same dataset (reused, not
+    // duplicated); the id must still match, so this can't cross data sources.
+    return references.some((ref) => ref.id === dataSourceId && isDataSourceReference(ref));
   } else {
     // No datasource id passed as input meaning we are getting index pattern from default cluster,
     // and it's supposed to be an empty array
@@ -94,7 +96,7 @@ export const getIndexPatternTitle = async (
         error,
       } = await getDataSource(dataSourceId);
       dataSourceTitle = error ? dataSourceId : title;
-    } catch (e) {
+    } catch {
       // use datasource id as title when failing to fetch datasource
       dataSourceTitle = dataSourceId;
     }
@@ -114,6 +116,43 @@ export const concatDataSourceWithIndexPattern = (
   return dataSourceTitle.concat(DATA_SOURCE_INDEX_PATTERN_DELIMITER).concat(indexPatternTitle);
 };
 
+// Match by name or type (tolerating legacy engine-typed refs); require a non-empty id.
+export const isDataSourceReference = (ref: SavedObjectReference) =>
+  !!ref.id && (ref.name === 'dataSource' || ref.type === 'data-source');
+
 export const getDataSourceReference = (references: SavedObjectReference[]) => {
-  return references.find((ref) => ref.type === 'data-source');
+  return references.find(isDataSourceReference);
+};
+
+/**
+ * Resolve the data source id for an index pattern saved object.
+ *
+ * Two encodings are supported:
+ *   1. Modern: a `data-source` entry in the SO's `references` array.
+ *   2. Namespaced: the data source id is encoded into the index pattern's id
+ *      itself, prefixed with `<dataSourceId>::`.
+ *
+ * Returns undefined when neither encoding matches (e.g., a local-cluster
+ * index pattern with no associated data source).
+ */
+export const getDataSourceIdFromIndexPattern = (indexPattern: {
+  id: string;
+  references?: SavedObjectReference[];
+}): string | undefined => {
+  const refId = (indexPattern.references || []).find(isDataSourceReference)?.id;
+  if (refId) {
+    return refId;
+  }
+  if (indexPattern.id?.includes('::')) {
+    return indexPattern.id.split('::')[0];
+  }
+  // Check _ format: <dataSourceId>_<uuid> where prefix is a valid UUID
+  const uIdx = indexPattern.id?.indexOf('_');
+  if (uIdx !== undefined && uIdx > 0) {
+    const prefix = indexPattern.id.substring(0, uIdx);
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(prefix)) {
+      return prefix;
+    }
+  }
+  return undefined;
 };

@@ -102,7 +102,8 @@ interface SearchEmbeddableConfig {
 
 export class SearchEmbeddable
   extends Embeddable<SearchInput, SearchOutput>
-  implements ISearchEmbeddable {
+  implements ISearchEmbeddable
+{
   private readonly savedSearch: SavedSearch;
   private inspectorAdaptors: Adapters;
   private searchProps?: SearchProps;
@@ -114,6 +115,8 @@ export class SearchEmbeddable
   private services: DiscoverServices;
   private filterManager: FilterManager;
   private abortController?: AbortController;
+  // A data fetch was requested while not visible and must run once visible again.
+  private pendingFetchOnResume: boolean = false;
 
   private prevTimeRange?: TimeRange;
   private prevFilters?: Filter[];
@@ -191,6 +194,7 @@ export class SearchEmbeddable
     }
     this.node = node;
     this.root = createRoot(node);
+    this.pushContainerStateParamsToProps(this.searchProps);
   }
 
   public destroy() {
@@ -300,7 +304,7 @@ export class SearchEmbeddable
       });
     };
 
-    this.pushContainerStateParamsToProps(searchProps);
+    this.searchProps = searchProps;
   }
 
   public reload() {
@@ -311,6 +315,15 @@ export class SearchEmbeddable
 
   private fetch = async () => {
     if (!this.searchProps) return;
+
+    // Pause fetching while not visible (e.g. a collapsed section); record the
+    // owed fetch and flush it once on resume (via isFetchRequired). See
+    // EmbeddableInput.isVisible.
+    if (this.input.isVisible === false) {
+      this.pendingFetchOnResume = true;
+      return;
+    }
+    this.pendingFetchOnResume = false;
 
     const { searchSource } = this.savedSearch;
 
@@ -376,12 +389,15 @@ export class SearchEmbeddable
   }
 
   private async pushContainerStateParamsToProps(searchProps: SearchProps, force: boolean = false) {
+    // no fetch until the panel is mounted in the viewport and render(node) sets this.node.
     const isFetchRequired =
-      force ||
-      !opensearchFilters.onlyDisabledFiltersChanged(this.input.filters, this.prevFilters) ||
-      !isEqual(this.prevQuery, this.input.query) ||
-      !isEqual(this.prevTimeRange, this.input.timeRange) ||
-      !isEqual(searchProps.sort, this.input.sort || this.savedSearch.sort);
+      this.node &&
+      (force ||
+        (this.pendingFetchOnResume && this.input.isVisible !== false) ||
+        !opensearchFilters.onlyDisabledFiltersChanged(this.input.filters, this.prevFilters) ||
+        !isEqual(this.prevQuery, this.input.query) ||
+        !isEqual(this.prevTimeRange, this.input.timeRange) ||
+        !isEqual(searchProps.sort, this.input.sort || this.savedSearch.sort));
 
     // If there is column or sort data on the panel, that means the original columns or sort settings have
     // been overridden in a dashboard.

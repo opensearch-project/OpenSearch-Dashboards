@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { EuiHighlight, EuiSimplifiedBreadcrumbs } from '@elastic/eui';
 
-import type { ApplicationStart } from '../../../../../core/public';
-import { HttpStart, IBasePath } from '../../../../../core/public';
+import {
+  ApplicationStart,
+  GlobalSearchResult,
+  HttpStart,
+  IBasePath,
+} from '../../../../../core/public';
 import type { SavedObjectWithMetadata } from '../../../../saved_objects_management/common';
 import { formatUrlWithWorkspaceId } from '../../../../../core/public/utils';
 import { SUPPORTED_ASSET_TYPES } from './constants';
@@ -52,60 +55,65 @@ export const searchAssets = async ({
   currentWorkspaceId,
   abortSignal,
   visibleWorkspaceIds,
-  onAssetClick,
+  navigateToUrl,
 }: {
   http: HttpStart;
   query: string;
-  application?: ApplicationStart;
   currentWorkspaceId?: string;
   abortSignal?: AbortSignal;
   visibleWorkspaceIds: string[];
-  onAssetClick?: () => void;
-}) => {
+  navigateToUrl: ApplicationStart['navigateToUrl'];
+}): Promise<GlobalSearchResult[]> => {
   let findResponse;
 
   try {
-    findResponse = await http.get<Record<string, any>>(
+    findResponse = await http.get<{ saved_objects: SavedObjectWithMetadata[] }>(
       '/api/opensearch-dashboards/management/saved_objects/_find',
       {
         query: {
           type: SUPPORTED_ASSET_TYPES,
-          search: `*${query}*`,
+          search: `${query}*`,
           perPage: 10,
           workspaces: currentWorkspaceId ? [currentWorkspaceId] : [],
         },
         signal: abortSignal,
       }
     );
-  } catch (e) {
+  } catch {
     return [];
   }
 
   return findResponse.saved_objects
-    .map((asset) => {
+    .map((asset): GlobalSearchResult | null => {
       if (!asset.meta.title || !asset.meta.inAppUrl?.path) {
         return null;
       }
-      return (
-        <EuiSimplifiedBreadcrumbs
-          breadcrumbs={[
-            { text: asset.type },
-            {
-              text: <EuiHighlight search={query}>{asset.meta.title}</EuiHighlight>,
-              href: getAssetsFinalPath({
-                object: asset,
-                basePath: http.basePath,
-                currentWorkspaceId,
-                useUpdatedUX: true,
-                visibleWorkspaceIds,
-              }),
-              onClick: onAssetClick,
-            },
-          ]}
-          hideTrailingSeparator
-          responsive
-        />
-      );
+      const href = getAssetsFinalPath({
+        object: asset,
+        basePath: http.basePath,
+        currentWorkspaceId,
+        useUpdatedUX: true,
+        visibleWorkspaceIds,
+      });
+
+      return {
+        id: `${asset.type}:${asset.id}`,
+        label: asset.meta.title,
+        content: (
+          <EuiSimplifiedBreadcrumbs
+            breadcrumbs={[
+              { text: asset.type },
+              {
+                text: <EuiHighlight search={query}>{asset.meta.title}</EuiHighlight>,
+              },
+            ]}
+            hideTrailingSeparator
+            responsive
+          />
+        ),
+        href,
+        execute: () => navigateToUrl(href),
+      };
     })
-    .filter((item) => !!item);
+    .filter((item): item is GlobalSearchResult => item !== null);
 };

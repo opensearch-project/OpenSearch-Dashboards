@@ -26,6 +26,7 @@ const createSetupDatasetServiceMock = (): jest.Mocked<DatasetServiceContract> =>
     title: 'Default Index Pattern',
     type: DEFAULT_DATA.SET_TYPES.INDEX_PATTERN,
     timeFieldName: '@timestamp',
+    // @ts-expect-error TS2741 TODO(ts-error): fixme
     dataSource: {
       id: 'mock-data-source-id',
       title: 'Default Data Source',
@@ -33,12 +34,14 @@ const createSetupDatasetServiceMock = (): jest.Mocked<DatasetServiceContract> =>
     },
   };
 
+  // @ts-expect-error TS2322 TODO(ts-error): fixme
   return {
     init: jest.fn(),
     registerType: jest.fn(),
     getType: jest.fn().mockReturnValue(mockIndexPatternType),
     getTypes: jest.fn().mockReturnValue([mockIndexPatternType]),
     getDefault: jest.fn().mockReturnValue(defaultDataset),
+    refreshDefault: jest.fn().mockResolvedValue(defaultDataset),
     cacheDataset: jest.fn(),
     fetchOptions: jest.fn(),
     getRecentDatasets: jest.fn(),

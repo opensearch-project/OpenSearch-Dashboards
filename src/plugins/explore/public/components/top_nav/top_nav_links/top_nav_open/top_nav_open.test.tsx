@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { openTopNavData, getOpenButtonRun } from './top_nav_open';
 
 jest.mock('../../../../../../opensearch_dashboards_react/public', () => ({
@@ -18,8 +17,8 @@ jest.mock('./open_search_panel', () => ({
 describe('openTopNavData', () => {
   it('should have correct properties', () => {
     expect(openTopNavData).toMatchObject({
-      tooltip: 'Open',
-      ariaLabel: 'Open Saved Search',
+      tooltip: 'Browse searches',
+      ariaLabel: 'Browse searches',
       testId: 'discoverOpenButton',
       iconType: 'folderOpen',
       controlType: 'icon',

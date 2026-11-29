@@ -29,6 +29,7 @@
  */
 
 import { dirname, resolve, relative } from 'path';
+import { standardize } from '@osd/cross-platform';
 import os from 'os';
 import loadJsonFile from 'load-json-file';
 import { readFile } from 'fs/promises';
@@ -68,15 +69,15 @@ export class Config {
     const pkgPath = resolve(__dirname, '../../../../package.json');
     const pkg: Package = loadJsonFile.sync(pkgPath);
 
-    const nvmrcPath = resolve(__dirname, '../../../../.nvmrc');
-    const nvmrcContent = (await readFile(nvmrcPath, 'utf8'))?.trim?.();
+    const nodeVersionPath = resolve(__dirname, '../../../../.node-version');
+    const nodeVersionContent = (await readFile(nodeVersionPath, 'utf8'))?.trim?.();
 
     return new Config(
       targetAllPlatforms,
       targetPlatforms,
       pkg,
       pkg.engines.node,
-      nvmrcContent,
+      nodeVersionContent,
       dirname(pkgPath),
       await getVersionInfo({
         isRelease,
@@ -123,7 +124,7 @@ export class Config {
    * Convert an absolute path to a relative path, based from the repo
    */
   getRepoRelativePath(absolutePath: string) {
-    return relative(this.repoRoot, absolutePath);
+    return standardize(relative(this.repoRoot, absolutePath));
   }
 
   /**

@@ -5,37 +5,42 @@
 
 import React from 'react';
 import { createBarConfig, defaultBarChartStyles } from './bar_vis_config';
-import { Positions, ThresholdMode, AxisRole, AggregationType, TimeUnit } from '../types';
+import {
+  Positions,
+  ThresholdMode,
+  AxisRole,
+  AggregationType,
+  TimeUnit,
+  VisFieldType,
+} from '../types';
 import { BarVisStyleControls } from './bar_vis_options';
+
+jest.mock('./to_expression', () => ({
+  createBarSpec: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createDoubleNumericalBarChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createGroupedTimeBarChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createStackedBarSpec: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createTimeBarChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+}));
 
 describe('bar_vis_config', () => {
   describe('defaultBarChartStyles', () => {
     test('should have the expected default values', () => {
       expect(defaultBarChartStyles).toMatchObject({
-        // Basic controls
         addLegend: true,
         legendPosition: Positions.BOTTOM,
         tooltipOptions: {
           mode: 'all',
         },
-
-        // Bar specific controls
         barWidth: 0.7,
         barPadding: 0.1,
         showBarBorder: false,
         barBorderWidth: 1,
         barBorderColor: '#000000',
-
-        // Threshold and grid
         thresholdOptions: {
           baseColor: '#00BD6B',
           thresholds: [],
           thresholdStyle: ThresholdMode.Off,
-        },
-
-        titleOptions: {
-          show: false,
-          titleName: '',
         },
         bucket: {
           aggregationType: AggregationType.SUM,
@@ -44,7 +49,6 @@ describe('bar_vis_config', () => {
         useThresholdColor: false,
       });
 
-      // Check axes configuration
       expect(defaultBarChartStyles.standardAxes).toHaveLength(1);
       expect(defaultBarChartStyles.standardAxes[0]).toEqual(
         expect.objectContaining({
@@ -54,11 +58,6 @@ describe('bar_vis_config', () => {
           axisRole: AxisRole.X,
         })
       );
-
-      expect(defaultBarChartStyles.titleOptions).toMatchObject({
-        show: false,
-        titleName: '',
-      });
     });
   });
 
@@ -67,7 +66,7 @@ describe('bar_vis_config', () => {
       const config = createBarConfig();
 
       expect(config).toMatchObject({
-        name: 'bar',
+        name: 'Bar',
         type: 'bar',
         ui: {
           style: {
@@ -77,16 +76,39 @@ describe('bar_vis_config', () => {
         },
       });
 
-      // Verify availableMappings exists
-      expect(config.ui.availableMappings).toBeDefined();
-      expect(Array.isArray(config.ui.availableMappings)).toBe(true);
+      expect(typeof config.getRules).toBe('function');
+      expect(Array.isArray(config.getRules())).toBe(true);
+    });
+
+    test('should only pass the shared crosshair group to rules with a date x-axis', () => {
+      const config = createBarConfig();
+      const crosshairGroup = 'dashboard';
+
+      config.getRules().forEach((rule) => {
+        const rendered = rule.render({
+          data: [],
+          allData: [],
+          styleOptions: config.ui.style.defaults,
+          axisColumnMappings: {
+            x: [{}],
+            y: [{}],
+            color: [{}],
+          },
+          timeRange: { from: 'now-1h', to: 'now' },
+          renderContext: { crosshairGroup },
+        } as any) as React.ReactElement<{ group?: string }>;
+        const hasDateXAxis = rule.mappings.some(
+          (mapping) => mapping[AxisRole.X]?.type === VisFieldType.Date
+        );
+
+        expect(rendered.props.group).toBe(hasDateXAxis ? crosshairGroup : undefined);
+      });
     });
 
     test('render function should create a BarVisStyleControls component', () => {
       const config = createBarConfig();
       const mockCreateElement = jest.spyOn(React, 'createElement');
 
-      // Call the render function with some props
       const props = {
         styleOptions: defaultBarChartStyles,
         onStyleChange: jest.fn(),
@@ -95,11 +117,7 @@ describe('bar_vis_config', () => {
       };
       config.ui.style.render(props);
 
-      // Verify React.createElement was called with the right component
-      expect(mockCreateElement).toHaveBeenCalledWith(
-        BarVisStyleControls, // This is the BarVisStyleControls component
-        props
-      );
+      expect(mockCreateElement).toHaveBeenCalledWith(BarVisStyleControls, props);
 
       mockCreateElement.mockRestore();
     });

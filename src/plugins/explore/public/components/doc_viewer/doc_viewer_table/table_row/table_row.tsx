@@ -4,7 +4,8 @@
  */
 
 import classNames from 'classnames';
-import React, { ReactNode } from 'react';
+import { ReactNode } from 'react';
+import DOMPurify from 'dompurify';
 import { FieldMapping, DocViewFilterFn } from '../../../../types/doc_views_types';
 import { DocViewTableRowBtnFilterAdd } from './table_row_btn_filter_add';
 import { DocViewTableRowBtnFilterRemove } from './table_row_btn_filter_remove';
@@ -18,6 +19,9 @@ export interface Props {
   field: string;
   fieldMapping?: FieldMapping;
   fieldType: string;
+  // True when this field is the dataset's configured time field. Used, together with
+  // the date-typed check, to suppress value filters (see below).
+  isTimeField?: boolean;
   displayNoMappingWarning: boolean;
   displayUnderscoreWarning: boolean;
   isCollapsible: boolean;
@@ -34,6 +38,7 @@ export function DocViewTableRow({
   field,
   fieldMapping,
   fieldType,
+  isTimeField,
   displayNoMappingWarning,
   displayUnderscoreWarning,
   isCollapsible,
@@ -46,23 +51,35 @@ export function DocViewTableRow({
   valueRaw,
 }: Props) {
   const valueClassName = classNames({
-    // eslint-disable-next-line @typescript-eslint/naming-convention
     exploreDocViewer__value: true,
     'truncate-by-height': isCollapsible && isCollapsed,
   });
+
+  // No value filters on date/time fields: PPL exact-equality on a timestamp is broken
+  // (the timezone-formatted display differs from the raw value, and it effectively never
+  // matches). Time filtering is owned by the time picker. Still show the column toggle.
+  // Mirrors the data-table gate (table_row_content.tsx): suppress on any date-typed field
+  // AND on the configured time field regardless of its mapped type (some time fields, e.g.
+  // OTEL startTime, are not date-typed).
+  const isDateField = fieldType === 'date' || fieldType === 'date_nanos';
+  const disableValueFilter = isTimeField || isDateField;
 
   return (
     <tr key={field} data-test-subj={`tableDocViewRow-${field}`}>
       {typeof onFilter === 'function' && (
         <td className="exploreDocViewer__buttons" data-test-subj="osdDocViewerButtons">
-          <DocViewTableRowBtnFilterAdd
-            disabled={!fieldMapping || !fieldMapping.filterable}
-            onClick={() => onFilter(fieldMapping, valueRaw, '+')}
-          />
-          <DocViewTableRowBtnFilterRemove
-            disabled={!fieldMapping || !fieldMapping.filterable}
-            onClick={() => onFilter(fieldMapping, valueRaw, '-')}
-          />
+          {!disableValueFilter && (
+            <>
+              <DocViewTableRowBtnFilterAdd
+                disabled={!fieldMapping || !fieldMapping.filterable}
+                onClick={() => onFilter(fieldMapping, valueRaw, '+')}
+              />
+              <DocViewTableRowBtnFilterRemove
+                disabled={!fieldMapping || !fieldMapping.filterable}
+                onClick={() => onFilter(fieldMapping, valueRaw, '-')}
+              />
+            </>
+          )}
           {typeof onToggleColumn === 'function' && (
             <DocViewTableRowBtnToggleColumn active={isColumnActive} onClick={onToggleColumn} />
           )}
@@ -87,10 +104,12 @@ export function DocViewTableRow({
           data-test-subj={`tableDocViewRow-${field}-value`}
           /*
            * Justification for dangerouslySetInnerHTML:
-           * We just use values encoded by our field formatters
+           * We just use values encoded by our field formatters. The output is
+           * additionally passed through DOMPurify to defend against any unsafe
+           * HTML that may slip through the formatters.
            */
           // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: value as string }}
+          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(value as string) }}
         />
       </td>
     </tr>

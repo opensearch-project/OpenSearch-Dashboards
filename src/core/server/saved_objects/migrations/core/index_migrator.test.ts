@@ -37,6 +37,7 @@ import { IndexMigrator } from './index_migrator';
 import { MigrationOpts } from './migration_context';
 import { loggingSystemMock } from '../../../logging/logging_system.mock';
 import { configMock } from '../../../config/mocks';
+import { setConditionalFieldFlags } from './build_active_mappings';
 
 describe('IndexMigrator', () => {
   let testOpts: jest.Mocked<MigrationOpts> & {
@@ -46,6 +47,7 @@ describe('IndexMigrator', () => {
   beforeEach(() => {
     testOpts = {
       batchSize: 10,
+      // @ts-expect-error TS2322 TODO Fix me
       client: opensearchClientMock.createOpenSearchClient(),
       index: '.kibana',
       log: loggingSystemMock.create().get(),
@@ -60,19 +62,16 @@ describe('IndexMigrator', () => {
     };
   });
 
+  // The flags are process-wide, so a test that records them would change every mapping built after.
+  afterEach(() =>
+    setConditionalFieldFlags({ permissionsEnabled: false, workspacesEnabled: false })
+  );
+
   test('creates the index when permission control for saved objects is enabled', async () => {
     const { client } = testOpts;
 
     testOpts.mappingProperties = { foo: { type: 'long' } as any };
-    const rawConfig = configMock.create();
-    rawConfig.get.mockImplementation((path) => {
-      if (path === 'savedObjects.permission.enabled') {
-        return true;
-      } else {
-        return false;
-      }
-    });
-    testOpts.opensearchDashboardsRawConfig = rawConfig;
+    setConditionalFieldFlags({ permissionsEnabled: true, workspacesEnabled: false });
 
     withIndex(client, { index: { statusCode: 404 }, alias: { statusCode: 404 } });
 
@@ -151,15 +150,7 @@ describe('IndexMigrator', () => {
     const { client } = testOpts;
 
     testOpts.mappingProperties = { foo: { type: 'long' } as any };
-    const rawConfig = configMock.create();
-    rawConfig.get.mockImplementation((path) => {
-      if (path === 'workspace.enabled') {
-        return true;
-      } else {
-        return false;
-      }
-    });
-    testOpts.opensearchDashboardsRawConfig = rawConfig;
+    setConditionalFieldFlags({ permissionsEnabled: false, workspacesEnabled: true });
 
     withIndex(client, { index: { statusCode: 404 }, alias: { statusCode: 404 } });
 
@@ -205,6 +196,27 @@ describe('IndexMigrator', () => {
       },
       index: '.kibana_1',
     });
+  });
+
+  test('creates the index with the conditional fields recorded by core when no configuration is supplied', async () => {
+    // Reproduces the multi-tenancy tenant index path, which constructs an IndexMigrator without the
+    // raw configuration.
+    const { client } = testOpts;
+
+    testOpts.mappingProperties = { foo: { type: 'long' } as any };
+    testOpts.opensearchDashboardsRawConfig = undefined;
+    setConditionalFieldFlags({ permissionsEnabled: true, workspacesEnabled: true });
+
+    withIndex(client, { index: { statusCode: 404 }, alias: { statusCode: 404 } });
+
+    await new IndexMigrator(testOpts).migrate();
+
+    const { mappings } = (client.indices.create as jest.Mock).mock.calls[0][0].body;
+    expect(mappings.properties).toHaveProperty('workspaces');
+    expect(mappings.properties).toHaveProperty('permissions');
+    // The hashes are what diffMappings compares, so they decide whether a migration is detected.
+    expect(mappings._meta.migrationMappingPropertyHashes).toHaveProperty('workspaces');
+    expect(mappings._meta.migrationMappingPropertyHashes).toHaveProperty('permissions');
   });
 
   test('creates the index if it does not exist', async () => {
@@ -845,7 +857,6 @@ function withIndex(
       _shards: { successful: 1, total: 1 },
     } as opensearchtypes.CountResponse)
   );
-  // @ts-expect-error error is due to type {} is not compatible with type 'ScrollResponse<unknown>'
   // this setting is fine for test purpose
   client.scroll.mockImplementation(() => {
     if (scrollCallCounter <= docs.length) {

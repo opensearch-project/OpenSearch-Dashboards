@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { i18n } from '@osd/i18n';
 import { EuiCallOut, EuiText } from '@elastic/eui';
 import { WorkspaceFormErrors, WorkspaceFormError, WorkspaceFormErrorCode } from './types';
@@ -17,6 +16,10 @@ const getSuggestionFromErrorCode = (error: WorkspaceFormError) => {
     case WorkspaceFormErrorCode.InvalidWorkspaceName:
       return i18n.translate('workspace.form.errorCallout.nameInvalid', {
         defaultMessage: 'Enter a valid name.',
+      });
+    case WorkspaceFormErrorCode.InvalidWorkspaceId:
+      return i18n.translate('workspace.form.errorCallout.idInvalid', {
+        defaultMessage: 'Enter a valid ID or leave blank to auto-generate.',
       });
     case WorkspaceFormErrorCode.UseCaseMissing:
       return i18n.translate('workspace.form.errorCallout.useCaseMissing', {
@@ -60,6 +63,14 @@ export const WorkspaceFormErrorCallout = ({ errors }: WorkspaceFormErrorCalloutP
                 defaultMessage: 'Name:',
               })}
               message={getSuggestionFromErrorCode(errors.name)}
+            />
+          )}
+          {errors.customId && (
+            <WorkspaceFormErrorCalloutItem
+              errorKey={i18n.translate('workspace.form.errorCallout.idKey', {
+                defaultMessage: 'Workspace ID:',
+              })}
+              message={getSuggestionFromErrorCode(errors.customId)}
             />
           )}
           {errors.color && (

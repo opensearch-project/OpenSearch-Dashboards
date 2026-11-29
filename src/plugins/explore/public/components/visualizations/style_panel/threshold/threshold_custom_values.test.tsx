@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ThresholdCustomValues } from './threshold_custom_values';
 import { Threshold } from '../../types';
@@ -71,6 +70,25 @@ describe('ThresholdCustomValues component', () => {
         { value: 10, color: '#da1515ff' },
         { value: 12, color: '#f8f8f8ff' },
       ]);
+    });
+  });
+
+  it('keeps focus on the edited threshold after sorting', async () => {
+    const { handleChange } = setup([
+      { value: 7, color: '#f8f8f8ff' },
+      { value: 10, color: '#da1515ff' },
+    ]);
+
+    const valueInput = screen.getByTestId('exploreVisThresholdValue-0');
+    valueInput.focus();
+    fireEvent.change(valueInput, { target: { value: '12' } });
+
+    await waitFor(() => {
+      expect(handleChange).toHaveBeenCalledWith([
+        { value: 10, color: '#da1515ff' },
+        { value: 12, color: '#f8f8f8ff' },
+      ]);
+      expect(valueInput).toHaveFocus();
     });
   });
 });

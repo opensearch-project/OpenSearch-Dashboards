@@ -5,11 +5,18 @@
 
 import React from 'react';
 import { createAreaConfig } from './area_vis_config';
-import { Positions, ThresholdMode, AxisRole, VisFieldType } from '../types';
+import { AxisRole, Positions, ThresholdMode, VisFieldType } from '../types';
 import { AreaVisStyleControls } from './area_vis_options';
+import { DEFAULT_POINT_SIZE } from '../style_panel/share';
+
+jest.mock('./to_expression', () => ({
+  createSimpleAreaChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createMultiAreaChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createCategoryAreaChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+  createStackedAreaChart: jest.fn(() => ({ spec: {}, legendItems: [] })),
+}));
 
 describe('area_vis_config', () => {
-  // Get the default styles from the config
   const defaultAreaChartStyles = createAreaConfig().ui.style.defaults;
 
   describe('defaultAreaChartStyles', () => {
@@ -18,21 +25,18 @@ describe('area_vis_config', () => {
         addLegend: true,
         legendPosition: Positions.BOTTOM,
         addTimeMarker: false,
+        gradientMode: 'none',
+        stackMode: 'total',
+        showValues: false,
         tooltipOptions: {
           mode: 'all',
         },
       });
 
-      // Check threshold lines
       expect(defaultAreaChartStyles.thresholdOptions).toMatchObject({
         baseColor: '#00BD6B',
         thresholds: [],
         thresholdStyle: ThresholdMode.Off,
-      });
-
-      expect(defaultAreaChartStyles.titleOptions).toMatchObject({
-        show: false,
-        titleName: '',
       });
     });
   });
@@ -41,57 +45,44 @@ describe('area_vis_config', () => {
     test('should return the correct visualization type configuration', () => {
       const config = createAreaConfig();
 
-      expect(config).toEqual({
-        name: 'area',
+      expect(config).toMatchObject({
+        name: 'Area',
+        icon: 'visArea',
         type: 'area',
         ui: {
           style: {
             defaults: defaultAreaChartStyles,
             render: expect.any(Function),
           },
-          availableMappings: [
-            {
-              [AxisRole.X]: { type: VisFieldType.Date, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Date, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Categorical, index: 0 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Date, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Numerical, index: 1 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Date, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Categorical, index: 0 },
-              [AxisRole.FACET]: { type: VisFieldType.Categorical, index: 1 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Date, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Numerical, index: 1 },
-              [AxisRole.FACET]: { type: VisFieldType.Categorical, index: 1 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Categorical, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Categorical, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Categorical, index: 1 },
-            },
-            {
-              [AxisRole.X]: { type: VisFieldType.Categorical, index: 0 },
-              [AxisRole.Y]: { type: VisFieldType.Numerical, index: 0 },
-              [AxisRole.COLOR]: { type: VisFieldType.Numerical, index: 1 },
-            },
-          ],
         },
+      });
+
+      expect(typeof config.getRules).toBe('function');
+      expect(Array.isArray(config.getRules())).toBe(true);
+    });
+
+    test('should only pass the shared crosshair group to rules with a date x-axis', () => {
+      const config = createAreaConfig();
+      const crosshairGroup = 'dashboard';
+
+      config.getRules().forEach((rule) => {
+        const rendered = rule.render({
+          data: [],
+          allData: [],
+          styleOptions: config.ui.style.defaults,
+          axisColumnMappings: {
+            x: [{}],
+            y: [{}],
+            color: [{}],
+          },
+          timeRange: { from: 'now-1h', to: 'now' },
+          renderContext: { crosshairGroup },
+        } as any) as React.ReactElement<{ group?: string }>;
+        const hasDateXAxis = rule.mappings.some(
+          (mapping) => mapping[AxisRole.X]?.type === VisFieldType.Date
+        );
+
+        expect(rendered.props.group).toBe(hasDateXAxis ? crosshairGroup : undefined);
       });
     });
 
@@ -99,7 +90,6 @@ describe('area_vis_config', () => {
       const config = createAreaConfig();
       const mockCreateElement = jest.spyOn(React, 'createElement');
 
-      // Call the render function with some props
       const props = {
         styleOptions: defaultAreaChartStyles,
         onStyleChange: jest.fn(),
@@ -108,7 +98,6 @@ describe('area_vis_config', () => {
       };
       config.ui.style.render(props);
 
-      // Verify React.createElement was called with the right component
       expect(mockCreateElement).toHaveBeenCalledWith(AreaVisStyleControls, props);
 
       mockCreateElement.mockRestore();

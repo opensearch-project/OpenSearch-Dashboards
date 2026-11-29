@@ -40,6 +40,9 @@ export const DatasetExplorer = ({
   setPath,
   onNext,
   onCancel,
+  initialSelectedItems,
+  initialDataSourceId,
+  autoFocus,
 }: {
   services: IDataPluginServices;
   queryString: QueryStringContract;
@@ -47,6 +50,13 @@ export const DatasetExplorer = ({
   setPath: (path: DataStructure[]) => void;
   onNext: (dataset: BaseDataset) => void;
   onCancel: () => void;
+  /** Index/pattern names to pre-select in a custom creator (e.g. the INDEX creator). Opt-in. */
+  initialSelectedItems?: string[];
+  /** When auto-selecting the data-source level, prefer this data source id (MDS) instead of the
+   * first child. Opt-in; default undefined = today's "select first" behavior. */
+  initialDataSourceId?: string;
+  /** Auto-focus the custom creator's search input on mount. Opt-in; default keeps today's behavior. */
+  autoFocus?: boolean;
 }) => {
   const uiSettings = services.uiSettings;
   const [explorerDataset, setExplorerDataset] = useState<BaseDataset | undefined>(undefined);
@@ -107,13 +117,19 @@ export const DatasetExplorer = ({
 
     // Auto-select if there's exactly one child, OR if we're at data source level (always select first)
     if (current.children.length === 1 || isDataSourceLevel) {
-      const firstChild = current.children[0];
+      // At the data-source level, prefer the caller-provided data source (MDS) when it's present in
+      // the children; otherwise keep the existing "first child" behavior.
+      const preferred =
+        isDataSourceLevel && initialDataSourceId
+          ? current.children.find((child) => child.id === initialDataSourceId)
+          : undefined;
+      const chosenChild = preferred ?? current.children[0];
       // Mark this level as auto-selected
       setAutoSelectionDone((prev) => new Set([...prev, currentIndex]));
       // Automatically select it
-      selectDataStructure(firstChild, path.slice(0, currentIndex + 1));
+      selectDataStructure(chosenChild, path.slice(0, currentIndex + 1));
     }
-  }, [path, loading, autoSelectionDone, selectDataStructure]);
+  }, [path, loading, autoSelectionDone, selectDataStructure, initialDataSourceId]);
 
   // Skip first column if it only has one child (auto-selected)
   const shouldSkipFirstColumn = path.length > 0 && path[0].children?.length === 1;
@@ -231,6 +247,8 @@ export const DatasetExplorer = ({
                     services={services}
                     // @ts-ignore custom component can have their own fetch options
                     fetchDataStructure={fetchNextDataStructure}
+                    initialSelectedItems={initialSelectedItems}
+                    autoFocus={autoFocus}
                   />
                 ) : current.multiSelect ? (
                   <DatasetTable
@@ -243,14 +261,35 @@ export const DatasetExplorer = ({
                   />
                 ) : (
                   <EuiSelectable
-                    options={(current.children || []).map((child) => ({
-                      label: child.parent ? `${child.parent.title}::${child.title}` : child.title,
-                      value: child.id,
-                      prepend: child.meta?.type === DATA_STRUCTURE_META_TYPES.TYPE &&
-                        child.meta?.icon && <EuiIcon {...child.meta.icon} />,
-                      append: appendIcon(child),
-                      checked: isChecked(child, index, path, explorerDataset),
-                    }))}
+                    options={[...(current.children || [])]
+                      .sort((a, b) => {
+                        const aLabel = (a.meta as DataStructureCustomMeta)?.displayName || a.title;
+                        const bLabel = (b.meta as DataStructureCustomMeta)?.displayName || b.title;
+                        return aLabel.localeCompare(bLabel, undefined, { sensitivity: 'base' });
+                      })
+                      .map((child) => {
+                        const childLabel =
+                          (child.meta as DataStructureCustomMeta)?.displayName || child.title;
+                        const label = child.parent
+                          ? `${child.parent.title}::${childLabel}`
+                          : childLabel;
+                        return {
+                          label,
+                          // OuiSelectableListItem defaults its title (hover tooltip) attribute to
+                          // searchableLabel || label; set it explicitly to the visible label so it
+                          // doesn't pick up the longer, title-doubled searchableLabel below.
+                          title: label,
+                          // Always allow searching by title even if displayName is shown
+                          searchableLabel: [child.parent?.title, childLabel, child.title]
+                            .filter(Boolean)
+                            .join(' '),
+                          value: child.id,
+                          prepend: child.meta?.type === DATA_STRUCTURE_META_TYPES.TYPE &&
+                            child.meta?.icon && <EuiIcon {...child.meta.icon} />,
+                          append: appendIcon(child),
+                          checked: isChecked(child, index, path, explorerDataset),
+                        };
+                      })}
                     onChange={(options) => {
                       const selected = options.find((option) => option.checked);
                       if (selected) {

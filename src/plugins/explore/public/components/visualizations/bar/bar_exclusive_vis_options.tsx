@@ -4,7 +4,7 @@
  */
 
 import { i18n } from '@osd/i18n';
-import React from 'react';
+
 import {
   EuiFlexGroup,
   EuiFlexItem,
@@ -15,8 +15,30 @@ import {
   EuiButtonGroup,
 } from '@elastic/eui';
 import { StyleAccordion } from '../style_panel/style_accordion';
-import { DebouncedFieldNumber } from '../style_panel/utils';
-import { defaultBarChartStyles } from './bar_vis_config';
+import { DebouncedFieldNumber, DebouncedFieldRange } from '../style_panel/utils';
+import {
+  defaultBarChartStyles,
+  MIN_BAR_RADIUS,
+  MAX_BAR_RADIUS,
+  DEFAULT_BAR_FILL_OPACITY,
+} from './bar_vis_config';
+import { StackModeButtonGroup, OpacityRange } from '../style_panel/share/index';
+import { StackMode } from '../types';
+
+/**
+ * Bar width conversion utilities.
+ * Previously, barWidth was stored as a decimal between 0.1-1 (e.g., 0.7 = 70%).
+ * UI now displays values between 1-100 for better user experience.
+ * These helpers convert between the stored format and the display format.
+ */
+const storedToDisplayBarWidth = (storedValue: number): number => {
+  return Math.round(storedValue * 100);
+};
+
+const displayToStoredBarWidth = (displayValue: number): number => {
+  // Convert display value (1-100) to stored value
+  return displayValue / 100;
+};
 
 interface BarExclusiveVisOptionsProps {
   type: 'bar' | 'histogram';
@@ -27,7 +49,10 @@ interface BarExclusiveVisOptionsProps {
   barBorderWidth: number;
   barBorderColor: string;
   useThresholdColor?: boolean;
-  stackMode?: 'none' | 'total';
+  stackMode?: StackMode;
+  fillOpacity?: number;
+  barRadius?: number;
+  showValues?: boolean;
   onBarSizeModeChange: (barSizeMode: 'auto' | 'manual') => void;
   onBarWidthChange: (barWidth: number) => void;
   onBarPaddingChange: (barPadding: number) => void;
@@ -35,8 +60,11 @@ interface BarExclusiveVisOptionsProps {
   onBarBorderWidthChange: (barBorderWidth: number) => void;
   onBarBorderColorChange: (barBorderColor: string) => void;
   onUseThresholdColorChange: (useThresholdColor: boolean) => void;
-  onStackModeChange: (stackMode: 'none' | 'total') => void;
-  shouldDisableUseThresholdColor?: boolean;
+  onStackModeChange: (stackMode: StackMode) => void;
+  onBarRadiusChange?: (barRadius: number) => void;
+  onShowValuesChange?: (showValues: boolean) => void;
+  onFillOpacityChange: (fillOpacity: number) => void;
+  hasColorMapping?: boolean;
 }
 
 export const BarExclusiveVisOptions = ({
@@ -49,6 +77,9 @@ export const BarExclusiveVisOptions = ({
   barBorderColor,
   useThresholdColor,
   stackMode = 'none',
+  fillOpacity = DEFAULT_BAR_FILL_OPACITY,
+  barRadius = MIN_BAR_RADIUS,
+  showValues,
   onBarSizeModeChange,
   onBarWidthChange,
   onBarPaddingChange,
@@ -57,7 +88,10 @@ export const BarExclusiveVisOptions = ({
   onBarBorderColorChange,
   onUseThresholdColorChange,
   onStackModeChange,
-  shouldDisableUseThresholdColor = false,
+  onFillOpacityChange,
+  onBarRadiusChange,
+  onShowValuesChange,
+  hasColorMapping = false,
 }: BarExclusiveVisOptionsProps) => {
   const sizeModeOptions = [
     {
@@ -74,21 +108,6 @@ export const BarExclusiveVisOptions = ({
     },
   ];
 
-  const stackModeOptions = [
-    {
-      id: 'none',
-      label: i18n.translate('explore.stylePanel.bar.stackModeNone', {
-        defaultMessage: 'None',
-      }),
-    },
-    {
-      id: 'total',
-      label: i18n.translate('explore.stylePanel.bar.stackModeStacked', {
-        defaultMessage: 'Stacked',
-      }),
-    },
-  ];
-
   const barAccordionMessage =
     type === 'bar'
       ? i18n.translate('explore.vis.barChart.exclusiveSettings', {
@@ -98,60 +117,117 @@ export const BarExclusiveVisOptions = ({
           defaultMessage: 'Histogram',
         });
 
-  return (
-    <StyleAccordion id="barSection" accordionLabel={barAccordionMessage} initialIsOpen={true}>
-      {/* {!shouldDisableUseThresholdColor && (
-        <EuiFormRow>
-          <EuiSwitch
-            compressed
-            label={i18n.translate('explore.vis.bar.useThresholdColor', {
-              defaultMessage: 'Use threshold colors',
-            })}
-            data-test-subj="useThresholdColorButton"
-            checked={useThresholdColor ?? false}
-            onChange={(e) => onUseThresholdColorChange(e.target.checked)}
-          />
-        </EuiFormRow>
-      )} */}
+  const renderManualSizeOptions = (bartype: 'bar' | 'histogram') => {
+    if (bartype === 'histogram') return null;
 
-      <EuiFormRow
-        label={i18n.translate('explore.stylePanel.bar.sizeMode', {
-          defaultMessage: 'Size',
-        })}
-      >
-        <EuiButtonGroup
-          legend={i18n.translate('explore.stylePanel.bar.sizeMode', {
-            defaultMessage: 'Size',
-          })}
-          options={sizeModeOptions}
-          idSelected={barSizeMode}
-          onChange={(id) => onBarSizeModeChange(id as 'auto' | 'manual')}
-          buttonSize="compressed"
-          isFullWidth
-          data-test-subj="barSizeModeButtonGroup"
-        />
-      </EuiFormRow>
-
-      {type === 'bar' && (
+    return (
+      <>
         <EuiFormRow
-          label={i18n.translate('explore.stylePanel.bar.stackMode', {
-            defaultMessage: 'Stack',
+          label={i18n.translate('explore.stylePanel.bar.sizeMode', {
+            defaultMessage: 'Size',
           })}
         >
           <EuiButtonGroup
-            legend={i18n.translate('explore.stylePanel.bar.stackMode', {
-              defaultMessage: 'Stack',
+            legend={i18n.translate('explore.stylePanel.bar.sizeMode', {
+              defaultMessage: 'Size',
             })}
-            options={stackModeOptions}
-            idSelected={stackMode}
-            onChange={(id) => onStackModeChange(id as 'none' | 'total')}
+            options={sizeModeOptions}
+            idSelected={barSizeMode}
+            onChange={(id) => onBarSizeModeChange(id as 'auto' | 'manual')}
             buttonSize="compressed"
             isFullWidth
-            data-test-subj="barStackModeButtonGroup"
+            data-test-subj="barSizeModeButtonGroup"
           />
         </EuiFormRow>
-      )}
+        {barSizeMode === 'manual' && (
+          <>
+            <EuiSpacer size="s" />
+            <EuiFormRow
+              label={i18n.translate('explore.stylePanel.bar.barWidth', {
+                defaultMessage: 'Width',
+              })}
+              helpText={i18n.translate('explore.stylePanel.bar.barWidthHelp', {
+                defaultMessage: 'Percentage Value between 1 and 100',
+              })}
+            >
+              <DebouncedFieldNumber
+                compressed
+                value={storedToDisplayBarWidth(barWidth)}
+                onChange={(value) =>
+                  onBarWidthChange(
+                    displayToStoredBarWidth(
+                      value ?? storedToDisplayBarWidth(defaultBarChartStyles.barWidth)
+                    )
+                  )
+                }
+                defaultValue={storedToDisplayBarWidth(defaultBarChartStyles.barWidth)}
+                min={1}
+                max={100}
+                step={10}
+                data-test-subj="barWidthInput"
+              />
+            </EuiFormRow>
 
+            <EuiSpacer size="s" />
+          </>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <StyleAccordion id="barSection" accordionLabel={barAccordionMessage} initialIsOpen={true}>
+      {type === 'bar' && (
+        <>
+          <StackModeButtonGroup
+            stackMode={stackMode}
+            onStackModeChange={onStackModeChange}
+            testsubj="barStackMode"
+          />
+          <OpacityRange
+            defaultOpacity={DEFAULT_BAR_FILL_OPACITY}
+            fillOpacity={fillOpacity}
+            onOpacityChange={onFillOpacityChange}
+            testsubj="barFillOpacity"
+          />
+        </>
+      )}
+      {renderManualSizeOptions(type)}
+      {type === 'bar' && (
+        <>
+          <EuiFormRow
+            label={i18n.translate('explore.stylePanel.bar.barRadius', {
+              defaultMessage: 'Radius',
+            })}
+            helpText={i18n.translate('explore.stylePanel.bar.barRadiusHelp', {
+              defaultMessage: 'Corner rounding in pixels',
+            })}
+          >
+            <DebouncedFieldRange
+              value={barRadius}
+              onChange={(value) => onBarRadiusChange?.(value ?? MIN_BAR_RADIUS)}
+              min={MIN_BAR_RADIUS}
+              max={MAX_BAR_RADIUS}
+              defaultValue={MIN_BAR_RADIUS}
+              step={1}
+              data-test-subj="barRadiusRange"
+            />
+          </EuiFormRow>
+          <EuiSpacer size="s" />
+        </>
+      )}
+      <EuiFormRow>
+        <EuiSwitch
+          compressed
+          label={i18n.translate('explore.stylePanel.bar.showValues', {
+            defaultMessage: 'Show values',
+          })}
+          checked={showValues ?? false}
+          onChange={(e) => onShowValuesChange?.(e.target.checked)}
+          data-test-subj="barShowValuesSwitch"
+        />
+      </EuiFormRow>
+      <EuiSpacer size="s" />
       <EuiFormRow>
         <EuiSwitch
           compressed
@@ -163,61 +239,7 @@ export const BarExclusiveVisOptions = ({
           onChange={(e) => onUseThresholdColorChange(e.target.checked)}
         />
       </EuiFormRow>
-
-      {barSizeMode === 'manual' && (
-        <>
-          <EuiSpacer size="s" />
-          <EuiFlexGroup>
-            <EuiFlexItem>
-              <EuiFormRow
-                label={i18n.translate('explore.stylePanel.bar.barWidth', {
-                  defaultMessage: 'Width',
-                })}
-                helpText={i18n.translate('explore.stylePanel.bar.barWidthHelp', {
-                  defaultMessage: 'Value between 0.1 and 1',
-                })}
-              >
-                <DebouncedFieldNumber
-                  compressed
-                  value={barWidth}
-                  onChange={(value) => onBarWidthChange(value ?? defaultBarChartStyles.barWidth)}
-                  defaultValue={defaultBarChartStyles.barWidth}
-                  min={0.1}
-                  max={1}
-                  step={0.1}
-                  data-test-subj="barWidthInput"
-                />
-              </EuiFormRow>
-            </EuiFlexItem>
-            <EuiFlexItem>
-              <EuiFormRow
-                label={i18n.translate('explore.stylePanel.bar.barPadding', {
-                  defaultMessage: 'Padding',
-                })}
-                helpText={i18n.translate('explore.stylePanel.bar.barPaddingHelp', {
-                  defaultMessage: 'Value between 0 and 0.5',
-                })}
-              >
-                <DebouncedFieldNumber
-                  compressed
-                  value={barPadding}
-                  onChange={(value) =>
-                    onBarPaddingChange(value ?? defaultBarChartStyles.barPadding)
-                  }
-                  defaultValue={defaultBarChartStyles.barPadding}
-                  min={0}
-                  max={0.5}
-                  step={0.05}
-                  data-test-subj="barPaddingInput"
-                />
-              </EuiFormRow>
-            </EuiFlexItem>
-          </EuiFlexGroup>
-        </>
-      )}
-
       <EuiSpacer size="s" />
-
       <EuiSwitch
         compressed
         label={i18n.translate('explore.stylePanel.bar.barBorder', {
@@ -227,7 +249,6 @@ export const BarExclusiveVisOptions = ({
         onChange={(e) => onShowBarBorderChange(e.target.checked)}
         data-test-subj="barBorderSwitch"
       />
-
       {showBarBorder && (
         <>
           <EuiSpacer size="s" />

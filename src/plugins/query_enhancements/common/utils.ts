@@ -7,6 +7,8 @@ import { Query } from 'src/plugins/data/common';
 import { from, timer } from 'rxjs';
 import { filter, mergeMap, take, takeWhile } from 'rxjs/operators';
 import { stringify } from '@osd/std';
+import moment from 'moment';
+import { DEFAULT_DATA, getHighlightRequest, OSD_FIELD_TYPES } from '../../data/common';
 import {
   EnhancedFetchContext,
   QueryAggConfig,
@@ -15,30 +17,17 @@ import {
 } from './types';
 import { API } from './constants';
 
-export const formatDate = (dateString: string) => {
-  const date = new Date(dateString);
-  return (
-    date.getFullYear() +
-    '-' +
-    ('0' + (date.getMonth() + 1)).slice(-2) +
-    '-' +
-    ('0' + date.getDate()).slice(-2) +
-    ' ' +
-    ('0' + date.getHours()).slice(-2) +
-    ':' +
-    ('0' + date.getMinutes()).slice(-2) +
-    ':' +
-    ('0' + date.getSeconds()).slice(-2) +
-    '.' +
-    ('00' + date.getMilliseconds()).slice(-3)
-  );
-};
-
 export const getFields = (rawResponse: any) => {
   return rawResponse.data.schema?.map((field: any, index: any) => ({
     ...field,
     values: rawResponse.data.datarows?.map((row: any) => row[index]),
   }));
+};
+
+// Date fields need special formatting in order for discover table formatter to render in the correct time zone
+export const formatFieldValue = (value: string | null | undefined, type: OSD_FIELD_TYPES) => {
+  if (type !== OSD_FIELD_TYPES.DATE || value == null) return value;
+  return moment.utc(value).format('YYYY-MM-DDTHH:mm:ss.SSSZ');
 };
 
 export const removeKeyword = (queryString: string | undefined) => {
@@ -70,11 +59,25 @@ export const throwFacetError = (response: any) => {
 
 export const fetch = (context: EnhancedFetchContext, query: Query, aggConfig?: QueryAggConfig) => {
   const { http, path, signal } = context;
+  // Only request highlight for dataset types backed by OpenSearch indices
+  const datasetType = query.dataset?.type;
+  const supportsHighlight =
+    !datasetType ||
+    datasetType === DEFAULT_DATA.SET_TYPES.INDEX_PATTERN ||
+    datasetType === DEFAULT_DATA.SET_TYPES.INDEX;
+  const highlight =
+    isPPLSearchQuery(query) && supportsHighlight
+      ? getHighlightRequest(query.query, true)
+      : undefined;
   const body = stringify({
     query: { ...query, format: 'jdbc' },
     aggConfig,
     pollQueryResultsParams: context.body?.pollQueryResultsParams,
     timeRange: context.body?.timeRange,
+    ...(context.body?.options && { options: context.body.options }),
+    ...(highlight && { highlight }),
+    ...(context.body?.queryId && { queryId: context.body.queryId }),
+    ...(context.body?.fetchSize && { fetchSize: context.body.fetchSize }),
   });
 
   return from(
@@ -86,20 +89,38 @@ export const fetch = (context: EnhancedFetchContext, query: Query, aggConfig?: Q
         signal,
       })
       .catch(async (error) => {
-        if (error.name === 'AbortError' && context.body?.pollQueryResultsParams?.queryId) {
-          // Cancel job
-          try {
-            await http.fetch({
-              method: 'DELETE',
-              path: API.DATA_SOURCE.ASYNC_JOBS,
-              query: {
-                id: query.dataset?.dataSource?.id,
-                queryId: context.body?.pollQueryResultsParams.queryId,
-              },
-            });
-          } catch (cancelError) {
-            // eslint-disable-next-line no-console
-            console.error('Failed to cancel query:', cancelError);
+        if (error.name === 'AbortError') {
+          if (context.body?.pollQueryResultsParams?.queryId) {
+            // Cancel async job
+            try {
+              await http.fetch({
+                method: 'DELETE',
+                path: API.DATA_SOURCE.ASYNC_JOBS,
+                query: {
+                  id: query.dataset?.dataSource?.id,
+                  queryId: context.body?.pollQueryResultsParams.queryId,
+                },
+              });
+            } catch (cancelError) {
+              // eslint-disable-next-line no-console
+              console.error('Failed to cancel async query:', cancelError);
+            }
+          } else if (context.body?.queryId) {
+            // Fire-and-forget: notify backend to cancel the PPL task.
+            // No need to await — the UI should move on immediately.
+            http
+              .fetch({
+                method: 'POST',
+                path: API.PPL_CANCEL,
+                body: JSON.stringify({
+                  queryId: context.body.queryId,
+                  dataSourceId: query.dataset?.dataSource?.id,
+                }),
+              })
+              .catch((cancelError) => {
+                // eslint-disable-next-line no-console
+                console.error('Failed to cancel PPL query:', cancelError);
+              });
           }
         }
         throw error;
@@ -138,6 +159,53 @@ export const buildQueryStatusConfig = (response: any) => {
     queryId: response.data.queryId,
     sessionId: response.data.sessionId,
   } as QueryStatusConfig;
+};
+
+/**
+ * Detects whether a PPL query ends with a `head` command in the main query,
+ * ignoring any trailing `| where ...` clauses (appended time-range filters)
+ * and any `head` commands inside subquery brackets [...].
+ */
+export const queryEndsWithHead = (queryString: string): boolean => {
+  const masked = queryString.replace(/\[.*?\]/g, (match) => '\0'.repeat(match.length));
+  return /\|\s*head\b(\s+\d+)?(\s+from\s+\d+)?\s*(\|\s*where\b.*)?\s*$/i.test(masked);
+};
+
+/**
+ * PPL commands that collapse rows into aggregate buckets, so their output row count is a bucket
+ * count rather than a document count. Row-preserving commands that merely append fields or a summary
+ * row (e.g. `eventstats`, `addtotals`, `addcoltotals`) are intentionally excluded: they return
+ * roughly one row per source document, so the document sample size is the correct bound for them.
+ */
+const PPL_AGGREGATING_COMMANDS = [
+  'stats',
+  'timechart',
+  'chart',
+  'top',
+  'rare',
+  'transpose',
+  'xyseries',
+  'timewrap',
+  // `patterns` only aggregates in `mode=aggregation`; its default mode comes from a cluster
+  // setting the front end cannot see, so the mode is not knowable from the query text. Listed
+  // unconditionally: skipping the cap on a row-preserving `patterns` shows some extra rows,
+  // whereas capping an aggregating one silently deletes buckets.
+  'patterns',
+];
+
+/**
+ * Detects whether a PPL query aggregates, i.e. its result rows are buckets rather than documents.
+ *
+ * A row limit such as `discover:sampleSize` is a document sample, so applying it to an aggregating
+ * query silently drops whole buckets. Bucket counts also scale with the selected time range when a
+ * `span()` grouping key is present, so no fixed limit is safe here.
+ *
+ * Subquery brackets `[...]` are masked out (mirroring the masking in {@link queryEndsWithHead}) so
+ * an aggregating command nested in a subquery does not count toward the outer query.
+ */
+export const isPPLAggregationQuery = (queryString: string): boolean => {
+  const masked = queryString.replace(/\[.*?\]/g, (match) => '\0'.repeat(match.length));
+  return new RegExp(`\\|\\s*(${PPL_AGGREGATING_COMMANDS.join('|')})\\b`, 'i').test(masked);
 };
 
 /**

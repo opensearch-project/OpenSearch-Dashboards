@@ -57,6 +57,10 @@ interface TypeSelectionProps {
   stateTransfer?: EmbeddableStateTransfer;
   originatingApp?: string;
   data: DataPublicPluginStart;
+  containerInfo?: {
+    containerId: string;
+    containerName: string;
+  };
 }
 
 interface TypeSelectionState {
@@ -76,8 +80,7 @@ class NewVisModal extends React.Component<TypeSelectionProps, TypeSelectionState
 
   private readonly isLabsEnabled: boolean;
   private readonly trackUiMetric:
-    | ((type: UiStatsMetricType, eventNames: string | string[], count?: number) => void)
-    | undefined;
+    ((type: UiStatsMetricType, eventNames: string | string[], count?: number) => void) | undefined;
 
   constructor(props: TypeSelectionProps) {
     super(props);
@@ -102,7 +105,7 @@ class NewVisModal extends React.Component<TypeSelectionProps, TypeSelectionState
       'visualizations.newVisWizard.helpTextAriaLabel',
       {
         defaultMessage:
-          'Start creating your visualization by selecting a type for that visualization. Hit escape to close this modal. Hit Tab key to go further.',
+          'Create a visualization. Hit escape to close this modal. Hit Tab key to move through the available options.',
       }
     );
 
@@ -181,7 +184,7 @@ class NewVisModal extends React.Component<TypeSelectionProps, TypeSelectionState
     if (this.props.outsideVisualizeApp) {
       this.navigate('visualize', `#${basePath}${params.join('&')}`);
     } else {
-      location.assign(this.props.addBasePath(`${baseUrl}${params.join('&')}`));
+      window.location.assign(this.props.addBasePath(`${baseUrl}${params.join('&')}`));
     }
   }
 
@@ -191,6 +194,7 @@ class NewVisModal extends React.Component<TypeSelectionProps, TypeSelectionState
         path: params,
         state: {
           originatingApp: this.props.originatingApp,
+          containerInfo: this.props.containerInfo,
         },
       });
     } else {

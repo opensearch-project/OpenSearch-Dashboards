@@ -12,18 +12,19 @@ permissions:
   issues: write
 
 env:
+  OSD_OPTIMIZER_THEMES: v8light
   NODE_OPTIONS: '--max-old-space-size=6144 --dns-result-order=ipv4first'
-  LATEST_VERSION: '2.17.0'
+  LATEST_VERSION: '3.4.0'
 
 jobs:
   lighthouse:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
@@ -36,8 +37,14 @@ jobs:
       - name: Run bootstrap
         run: yarn osd bootstrap
 
+      - name: Setup Java
+        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
       - name: Download OpenSearch
-        uses: suisei-cn/actions-download-file@v1.4.0
+        uses: suisei-cn/actions-download-file@15306412d2c75df56b46844362b86b65235b7db1 # v1.4.0
         with:
           url: https://artifacts.opensearch.org/releases/bundle/opensearch/${{ env.LATEST_VERSION }}/opensearch-${{ env.LATEST_VERSION }}-linux-x64.tar.gz
 
@@ -47,8 +54,12 @@ jobs:
           rm -f opensearch-*.tar.gz
         shell: bash
 
-      - name: Remove security plugin
+      - name: Remove security plugin and dependent plugins
         run: |
+          /bin/bash -c "yes | ./opensearch-${{ env.LATEST_VERSION }}/bin/opensearch-plugin remove opensearch-skills"
+          /bin/bash -c "yes | ./opensearch-${{ env.LATEST_VERSION }}/bin/opensearch-plugin remove opensearch-ml"
+          /bin/bash -c "yes | ./opensearch-${{ env.LATEST_VERSION }}/bin/opensearch-plugin remove opensearch-anomaly-detection"
+          /bin/bash -c "yes | ./opensearch-${{ env.LATEST_VERSION }}/bin/opensearch-plugin remove opensearch-flow-framework"
           /bin/bash -c "yes | ./opensearch-${{ env.LATEST_VERSION }}/bin/opensearch-plugin remove opensearch-security"
         shell: bash
 
@@ -117,19 +128,29 @@ jobs:
 
       - name: Upload Lighthouse Results Artifact
         if: steps.verify_lighthouse.outputs.should_continue == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: lighthouse-results
           path: artifacts/assertion-results.json
 
-      - name: Fail CI if Lighthouse assertion results indicate failures
+      - name: Check Lighthouse assertion results
         if: steps.verify_lighthouse.outputs.should_continue == 'true'
         run: |
-          if jq -e '[.[] | select(.passed==false)] | length > 0' .lighthouseci/assertion-results.json > /dev/null; then
-            echo "❌ Lighthouse CI detected performance issues. Failing the job."
+          echo "=== Lighthouse Assertion Results ==="
+          # Print a summary of all assertions
+          jq -r '.[] | "\(if .passed then "✅ PASS" else "❌ FAIL" end) [\(.level)] \(.auditTitle) on \(.url)\n   Threshold: \(.operator) \(.expected)  Actual: \(.actual)"' .lighthouseci/assertion-results.json
+          echo ""
+          # Only fail on error-level assertions, not warnings
+          errors=$(jq '[.[] | select(.passed==false and .level=="error")] | length' .lighthouseci/assertion-results.json)
+          warnings=$(jq '[.[] | select(.passed==false and .level=="warn")] | length' .lighthouseci/assertion-results.json)
+          if [ "$warnings" -gt 0 ]; then
+            echo "⚠️  $warnings warning(s) exceeded threshold (non-blocking)"
+          fi
+          if [ "$errors" -gt 0 ]; then
+            echo "❌ $errors error(s) exceeded threshold. Failing the job."
             exit 1
           else
-            echo "✅ All Lighthouse metrics passed."
+            echo "✅ All Lighthouse error-level assertions passed."
           fi
 
       - name: Cleanup

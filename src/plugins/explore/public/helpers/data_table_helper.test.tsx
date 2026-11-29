@@ -73,10 +73,10 @@ describe('data_table_helper', () => {
   });
 
   describe('getLegacyDisplayedColumns', () => {
-    const mockIndexPattern = ({
+    const mockIndexPattern = {
       getFieldByName: jest.fn(),
       timeFieldName: '@timestamp',
-    } as unknown) as IndexPattern;
+    } as unknown as IndexPattern;
 
     beforeEach(() => {
       (mockIndexPattern.getFieldByName as jest.Mock).mockReturnValue({
@@ -153,6 +153,27 @@ describe('data_table_helper', () => {
       expect(
         result.find((col) => col.name === '@timestamp' && col.displayName === 'Time')
       ).toBeUndefined();
+    });
+
+    it('should drop the time column when timeFieldPresent is false (lookup / arbitrary source=)', () => {
+      const columns = ['field1'];
+
+      // hideTimeField=false, but the time field is absent from the result set.
+      const result = getLegacyDisplayedColumns(columns, mockIndexPattern, false, false, false);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].name).toBe('field1');
+      expect(result.find((col) => col.displayName === 'Time')).toBeUndefined();
+    });
+
+    it('should include the time column when timeFieldPresent defaults to true', () => {
+      const columns = ['field1'];
+
+      // Omitting the arg preserves legacy behavior: the time column is prepended.
+      const result = getLegacyDisplayedColumns(columns, mockIndexPattern, false, false);
+
+      expect(result[0].name).toBe('@timestamp');
+      expect(result[0].displayName).toBe('Time');
     });
 
     it('should use shortenDottedString when isShortDots is true', () => {

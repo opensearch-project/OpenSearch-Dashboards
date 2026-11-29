@@ -29,7 +29,7 @@
  */
 
 import './no_results.scss';
-import React, { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { I18nProvider } from '@osd/i18n/react';
 
 import {
@@ -47,15 +47,23 @@ import {
   SavedQuery,
   SavedQueryService,
 } from '../../../../../data/public/';
+import { AskErrorButton } from '../ask_error_button/ask_error_button';
 
 interface Props {
   queryString: QueryStringContract;
   savedQuery: SavedQueryService;
   query: Query | undefined;
   timeFieldName?: string;
+  getQueryError?: () => string | undefined;
 }
 
-export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldName }: Props) => {
+export const DiscoverNoResults = ({
+  queryString,
+  query,
+  savedQuery,
+  timeFieldName,
+  getQueryError,
+}: Props) => {
   // Commented out due to no usage in code
   // See: https://github.com/opensearch-project/OpenSearch-Dashboards/issues/8149
   //
@@ -178,10 +186,14 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
 
   useEffect(() => {
     const fetchSavedQueries = async () => {
-      const { queries: savedQueryItems } = await savedQuery.findSavedQueries('', 1000);
-      setSavedQueries(
-        savedQueryItems.filter((sq) => query?.language === sq.attributes.query.language)
-      );
+      try {
+        const { queries: savedQueryItems } = await savedQuery.findSavedQueries('', 1000);
+        setSavedQueries(
+          savedQueryItems.filter((sq) => query?.language === sq.attributes.query.language)
+        );
+      } catch {
+        setSavedQueries([]);
+      }
     };
 
     fetchSavedQueries();
@@ -191,8 +203,9 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
     // Samples for the language
     const newSampleQueries: any = [];
     if (query?.language) {
-      const languageSampleQueries = queryString.getLanguageService()?.getLanguage(query.language)
-        ?.sampleQueries;
+      const languageSampleQueries = queryString
+        .getLanguageService()
+        ?.getLanguage(query.language)?.sampleQueries;
       if (Array.isArray(languageSampleQueries)) {
         newSampleQueries.push(...languageSampleQueries);
       }
@@ -262,9 +275,12 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
               content: (
                 <Fragment>
                   <EuiSpacer />
-                  {savedQueries.map((sq) =>
-                    buildSampleQueryBlock(sq.id, sq.attributes.query.query as string)
-                  )}
+                  {savedQueries.map((sq) => {
+                    const queryValue = sq.attributes.query.query;
+                    const queryStr =
+                      typeof queryValue === 'string' ? queryValue : JSON.stringify(queryValue);
+                    return buildSampleQueryBlock(sq.id, queryStr);
+                  })}
                 </Fragment>
               ),
             },
@@ -295,7 +311,11 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
                 {i18n.translate('discover.emptyPrompt.body', {
                   defaultMessage:
                     'Try selecting a different data source, expanding your time range or modifying the query & filters.',
-                })}
+                })}{' '}
+                <AskErrorButton
+                  getError={getQueryError}
+                  testSource="discoverNoResultsAskAiForHelp"
+                />
               </p>
             </EuiText>
           }

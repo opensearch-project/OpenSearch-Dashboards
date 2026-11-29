@@ -15,12 +15,7 @@ import {
   TabState,
   UIState,
 } from '../slices';
-import {
-  Dataset,
-  DataStructure,
-  DEFAULT_DATA,
-  CORE_SIGNAL_TYPES,
-} from '../../../../../../data/common';
+import { Dataset, DataStructure, CORE_SIGNAL_TYPES } from '../../../../../../data/common';
 import { DatasetTypeConfig, IDataPluginServices } from '../../../../../../data/public';
 import {
   DEFAULT_COLUMNS_SETTING,
@@ -29,18 +24,20 @@ import {
   ExploreFlavor,
   EXPLORE_DEFAULT_LANGUAGE,
 } from '../../../../../common';
-import { getPromptModeIsAvailable } from '../../get_prompt_mode_is_available';
-import { getSummaryAgentIsAvailable } from '../../get_summary_agent_is_available';
 import { DEFAULT_EDITOR_MODE } from '../constants';
 
 /**
  * Persists Redux state to URL
  */
-export const persistReduxState = (state: RootState, services: ExploreServices) => {
+export const persistReduxState = (
+  state: RootState,
+  services: ExploreServices,
+  { replace = true }: { replace?: boolean } = {}
+) => {
   if (!services.osdUrlStateStorage) return;
   try {
     // Sync up _q (Query state) to URL state
-    services.osdUrlStateStorage.set('_q', state.query, { replace: true });
+    services.osdUrlStateStorage.set('_q', state.query, { replace });
 
     // Sync up _a (Application state) to URL state
     services.osdUrlStateStorage.set(
@@ -50,9 +47,9 @@ export const persistReduxState = (state: RootState, services: ExploreServices) =
         tab: state.tab,
         legacy: state.legacy,
       },
-      { replace: true }
+      { replace }
     );
-  } catch (err) {
+  } catch {
     return;
   }
 };
@@ -78,6 +75,7 @@ export const loadReduxState = async (services: ExploreServices): Promise<RootSta
       urlDataset = {
         id: queryState.dataset.id,
         title: queryState.dataset.title,
+        displayName: queryState.dataset.displayName,
         type: queryState.dataset.type,
         language: queryState.dataset.language,
         timeFieldName: queryState.dataset.timeFieldName,
@@ -110,9 +108,12 @@ export const loadReduxState = async (services: ExploreServices): Promise<RootSta
     }
 
     // Only run preload functions for missing sections
-    const finalUIState = appState?.ui || getPreloadedUIState(services);
+    // URL sections may be partial (e.g. a deep link setting only `ui.metricsPageMode`), so they are
+    // merged over the defaults rather than replacing them: an empty `tab` would otherwise leave
+    // `tab.patterns` undefined and crash the patterns selectors.
+    const finalUIState = { ...getPreloadedUIState(services), ...(appState?.ui ?? {}) };
     const finalResultsState = appState?.results || getPreloadedResultsState(services);
-    const finalTabState = appState?.tab || getPreloadedTabState(services);
+    const finalTabState = mergeTabState(getPreloadedTabState(services), appState?.tab);
 
     // Handle legacy state with special logic for columns
     let finalLegacyState = appState?.legacy;
@@ -142,7 +143,7 @@ export const loadReduxState = async (services: ExploreServices): Promise<RootSta
       queryEditor: finalQueryEditorState,
       meta: finalMetaState,
     };
-  } catch (err) {
+  } catch {
     return await getPreloadedState(services); // Fallback to full preload
   }
 };
@@ -173,7 +174,7 @@ export const getPreloadedState = async (services: ExploreServices): Promise<Root
 /**
  * Fetches the first available dataset using the data plugin's dataset service
  */
-const fetchFirstAvailableDataset = async (
+export const fetchFirstAvailableDataset = async (
   services: ExploreServices,
   flavor: ExploreFlavor | null,
   requiredSignalType?: string
@@ -205,43 +206,28 @@ const fetchFirstAvailableDataset = async (
         typeConfig.toDataset([pattern])
       ) ?? [];
 
-    // Filter by SignalType compatibility
-    if (fetchedDatasets.length > 0) {
-      for (const dataset of fetchedDatasets) {
-        try {
-          const dataView = await services.data?.dataViews?.get(
-            dataset.id,
-            dataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN
-          );
+    // Filter by SignalType compatibility. toDataset populates each dataset's signalType
+    // (from the index-pattern saved object, or set directly for Prometheus), so a
+    // compatible dataset can be selected without any per-dataset lookup.
+    for (const dataset of fetchedDatasets) {
+      const effectiveSignalType = dataset.signalType;
 
-          // Get effective signal type from dataView or dataset (for Prometheus which sets signalType directly)
-          const effectiveSignalType = dataView?.signalType || dataset.signalType;
-
-          // If requiredSignalType is specified, dataset must match it
-          if (requiredSignalType) {
-            if (effectiveSignalType === requiredSignalType) {
-              return dataset;
-            }
-          } else {
-            // If requiredSignalType is not specified (i.e., Logs flavor),
-            // dataset should not have signalType equal to Traces or Metrics
-            if (
-              effectiveSignalType !== CORE_SIGNAL_TYPES.TRACES &&
-              effectiveSignalType !== CORE_SIGNAL_TYPES.METRICS
-            ) {
-              return dataset;
-            }
-          }
-        } catch (error) {
-          // Continue to next dataset if this one fails
-          continue;
+      if (requiredSignalType) {
+        // Traces/Metrics flavors require an exact signal-type match.
+        if (effectiveSignalType === requiredSignalType) {
+          return dataset;
         }
+      } else if (
+        // Logs flavor accepts any dataset that is not a Traces or Metrics signal type.
+        effectiveSignalType !== CORE_SIGNAL_TYPES.TRACES &&
+        effectiveSignalType !== CORE_SIGNAL_TYPES.METRICS
+      ) {
+        return dataset;
       }
-      return undefined; // No compatible dataset found
     }
 
-    return undefined;
-  } catch (error) {
+    return undefined; // No compatible dataset found
+  } catch {
     return undefined;
   }
 };
@@ -259,27 +245,28 @@ const resolveDataset = async (
     flavorFromAppId === ExploreFlavor.Traces
       ? CORE_SIGNAL_TYPES.TRACES
       : flavorFromAppId === ExploreFlavor.Metrics
-      ? CORE_SIGNAL_TYPES.METRICS
-      : undefined;
+        ? CORE_SIGNAL_TYPES.METRICS
+        : undefined;
 
-  // Get existing dataset from QueryStringManager or use preferred dataset
+  // Prefer URL/application query state before resolving the configured default.
   const queryStringQuery = services.data?.query?.queryString?.getQuery();
-  const defaultQuery =
-    flavorFromAppId === ExploreFlavor.Metrics
-      ? undefined
-      : services.data?.query?.queryString?.getDefaultQuery();
-  const existingDataset = preferredDataset || queryStringQuery?.dataset || defaultQuery?.dataset;
+  let existingDataset = preferredDataset || queryStringQuery?.dataset;
+
+  if (!existingDataset && flavorFromAppId !== ExploreFlavor.Metrics) {
+    try {
+      // Explore explicitly opts in to the configured default only when URL and current query state
+      // did not select a dataset. QueryStringManager no longer resolves this implicitly.
+      existingDataset = await services.data.query.getDefaultDataset();
+    } catch {
+      // A default-dataset lookup failure should still allow the first compatible dataset fallback.
+    }
+  }
 
   // If we have an existing dataset, validate SignalType compatibility
   if (existingDataset) {
     try {
-      const dataView = await services.data?.dataViews?.get(
-        existingDataset.id,
-        existingDataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN
-      );
-
-      // Get effective signal type from dataView or preferredDataset (for Prometheus which sets signalType directly)
-      const effectiveSignalType = dataView?.signalType || preferredDataset?.signalType;
+      // Read signalType directly from the Dataset.
+      const effectiveSignalType = existingDataset.signalType || preferredDataset?.signalType;
 
       // If requiredSignalType is specified, dataset must match it
       if (requiredSignalType) {
@@ -296,7 +283,7 @@ const resolveDataset = async (
           return existingDataset;
         }
       }
-    } catch (error) {
+    } catch {
       // Silently continue to fetch a new dataset if validation fails
       // This is expected behavior when datasets are incompatible with current flavor
     }
@@ -326,6 +313,7 @@ const getPreloadedQueryState = async (
       minimalDataset = {
         id: selectedDataset.id,
         title: selectedDataset.title,
+        displayName: selectedDataset.displayName,
         type: selectedDataset.type,
         language: selectedDataset.language,
         timeFieldName: selectedDataset.timeFieldName,
@@ -361,9 +349,11 @@ const getPreloadedQueryState = async (
  * Get preloaded UI state
  */
 const getPreloadedUIState = (services: ExploreServices): UIState => {
+  // @ts-expect-error TS2741 TODO(ts-error): fixme
   return {
     activeTabId: '',
     showHistogram: true,
+    hideEmptyFields: false,
   };
 };
 
@@ -374,18 +364,7 @@ const getPreloadedQueryEditorState = async (
   services: ExploreServices,
   queryState?: QueryState
 ): Promise<QueryEditorSliceState> => {
-  let promptModeIsAvailable = false;
-  let summaryAgentIsAvailable = false;
-  if (queryState?.dataset) {
-    const results = await Promise.allSettled([
-      getPromptModeIsAvailable(services),
-      getSummaryAgentIsAvailable(services, queryState.dataset.dataSource?.id ?? ''),
-    ]);
-
-    promptModeIsAvailable = results[0].status === 'fulfilled' ? Boolean(results[0].value) : false;
-    summaryAgentIsAvailable = results[1].status === 'fulfilled' ? Boolean(results[1].value) : false;
-  }
-
+  // @ts-expect-error TS2741 TODO(ts-error): fixme
   return {
     queryStatusMap: {},
     overallQueryStatus: {
@@ -394,11 +373,12 @@ const getPreloadedQueryEditorState = async (
       startTime: undefined,
       error: undefined,
     },
-    promptModeIsAvailable,
+    // The AI availability probes run in the background after the store is created.
+    promptModeIsAvailable: false,
     promptToQueryIsLoading: false,
     editorMode: DEFAULT_EDITOR_MODE,
     lastExecutedTranslatedQuery: '',
-    summaryAgentIsAvailable,
+    summaryAgentIsAvailable: false,
     lastExecutedPrompt: '',
     queryExecutionButtonStatus: 'REFRESH',
     isQueryEditorDirty: false,
@@ -415,6 +395,17 @@ const getPreloadedResultsState = (services: ExploreServices): ResultsState => {
 /**
  * Get preloaded tab state
  */
+/**
+ * Tab state from the URL merged over the defaults, one level deep, so a partial or empty `tab`
+ * section keeps every default sub-state (`logs`, `patterns`).
+ */
+const mergeTabState = (defaults: TabState, fromUrl?: Partial<TabState>): TabState => ({
+  ...defaults,
+  ...(fromUrl ?? {}),
+  logs: { ...defaults.logs, ...(fromUrl?.logs ?? {}) },
+  patterns: { ...defaults.patterns, ...(fromUrl?.patterns ?? {}) },
+});
+
 const getPreloadedTabState = (services: ExploreServices): TabState => {
   return {
     logs: {},
@@ -437,8 +428,8 @@ export const getPreloadedLegacyState = async (services: ExploreServices): Promis
     flavorFromAppId === ExploreFlavor.Traces
       ? services.uiSettings?.get(DEFAULT_TRACE_COLUMNS_SETTING)
       : flavorFromAppId === ExploreFlavor.Logs
-      ? services.uiSettings?.get(DEFAULT_LOGS_COLUMNS_SETTING)
-      : services.uiSettings?.get(DEFAULT_COLUMNS_SETTING);
+        ? services.uiSettings?.get(DEFAULT_LOGS_COLUMNS_SETTING)
+        : services.uiSettings?.get(DEFAULT_COLUMNS_SETTING);
 
   return {
     // Fields that exist in data_explorer + discover
@@ -485,7 +476,7 @@ const getColumnsForDataset = async (
     ];
 
     return isTracesFlavor ? tracesDefaultColumns : logsDefaultColumns;
-  } catch (error) {
+  } catch {
     return null;
   }
 };

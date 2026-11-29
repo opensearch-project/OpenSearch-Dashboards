@@ -4,9 +4,14 @@
  */
 import { i18n } from '@osd/i18n';
 import { BehaviorSubject, Subscription } from 'rxjs';
-import moment from 'moment';
 import { CoreSetup, CoreStart, Plugin, PluginInitializerContext } from '../../../core/public';
-import { DataStorage, OSD_FIELD_TYPES } from '../../data/common';
+import { DataStorage, getDataSourceEngineCapabilities, UI_SETTINGS } from '../../data/common';
+// Type-only: DataSourceEngineType is an enum (runtime value); we use its string value directly to
+// avoid a cross-plugin runtime value-import. Keep in sync with the enum.
+import type { DataSourceEngineType } from '../../data_source/common/data_sources';
+
+const ELASTICSEARCH_ENGINE: DataSourceEngineType.Elasticsearch =
+  'Elasticsearch' as DataSourceEngineType.Elasticsearch;
 import {
   createEditor,
   DefaultInput,
@@ -15,6 +20,7 @@ import {
   SingleLineInput,
 } from '../../data/public';
 import { ConfigSchema } from '../common/config';
+import { formatFieldValue } from '../common/utils';
 import { s3TypeConfig } from './datasets';
 import { prometheusTypeConfig } from './datasets/prometheus_type';
 import { createQueryAssistExtension } from './query_assist';
@@ -27,19 +33,18 @@ import {
   QueryEnhancementsPluginStart,
   QueryEnhancementsPluginStartDependencies,
 } from './types';
-import { PPLFilterUtils } from './search/filters';
+import { PPLFilterUtils, SQLFilterUtils } from './search/filters';
 import { NaturalLanguageFilterUtils } from './search/filters/natural_language_filter_utils';
 import { PromQLSearchInterceptor } from './search/promql_search_interceptor';
 import { PrometheusResourceClient } from './resources';
+import { registerPplLint } from './ppl_lint/register_ppl_lint';
 
-export class QueryEnhancementsPlugin
-  implements
-    Plugin<
-      QueryEnhancementsPluginSetup,
-      QueryEnhancementsPluginStart,
-      QueryEnhancementsPluginSetupDependencies,
-      QueryEnhancementsPluginStartDependencies
-    > {
+export class QueryEnhancementsPlugin implements Plugin<
+  QueryEnhancementsPluginSetup,
+  QueryEnhancementsPluginStart,
+  QueryEnhancementsPluginSetupDependencies,
+  QueryEnhancementsPluginStartDependencies
+> {
   private readonly storage: DataStorage;
   private readonly config: ConfigSchema;
   private isQuerySummaryCollapsed$ = new BehaviorSubject<boolean>(false);
@@ -47,6 +52,7 @@ export class QueryEnhancementsPlugin
   private isSummaryAgentAvailable$ = new BehaviorSubject<boolean>(false);
   private currentAppId$ = new BehaviorSubject<string | undefined>(undefined);
   private appIdSubscription?: Subscription;
+  private unregisterPplLintBridge?: () => void;
 
   constructor(initializerContext: PluginInitializerContext) {
     this.config = initializerContext.config.get<ConfigSchema>();
@@ -59,6 +65,21 @@ export class QueryEnhancementsPlugin
   ): QueryEnhancementsPluginSetup {
     const { queryString } = data.query;
     const { currentAppId$ } = this;
+
+    // When legacy Elasticsearch compatibility is enabled, declare per-engine minimum versions so
+    // SQL/PPL are gated per selected dataset (and routed to Open Distro server-side). When disabled
+    // (default), these stay undefined so the language service evaluator fail-opens — behavior is
+    // unchanged. The minimum versions come from the centralized engine-capabilities descriptor.
+    const legacyEsCompatEnabled = this.config.legacyElasticsearchCompatibility?.enabled;
+    const esMinVersions = getDataSourceEngineCapabilities(ELASTICSEARCH_ENGINE).minLanguageVersions;
+    const pplSupportedDataSources =
+      legacyEsCompatEnabled && esMinVersions?.PPL
+        ? { minVersionByEngine: { [ELASTICSEARCH_ENGINE]: esMinVersions.PPL } }
+        : undefined;
+    const sqlSupportedDataSources =
+      legacyEsCompatEnabled && esMinVersions?.SQL
+        ? { minVersionByEngine: { [ELASTICSEARCH_ENGINE]: esMinVersions.SQL } }
+        : undefined;
 
     // Define controls once for each language and register language configurations outside of `getUpdates$`
     const pplControls = [pplLanguageReference('PPL')];
@@ -89,15 +110,7 @@ export class QueryEnhancementsPlugin
           return false;
         },
         visualizable: false,
-        formatter: (value: string, type: OSD_FIELD_TYPES) => {
-          switch (type) {
-            case OSD_FIELD_TYPES.DATE:
-              return moment.utc(value).format('YYYY-MM-DDTHH:mm:ss.SSSZ'); // PPL date fields need special formatting in order for discover table formatter to render in the correct time zone
-
-            default:
-              return value;
-          }
-        },
+        formatter: formatFieldValue,
       },
       docLink: {
         title: i18n.translate('queryEnhancements.pplLanguage.docLink', {
@@ -107,8 +120,16 @@ export class QueryEnhancementsPlugin
       },
       showDocLinks: false,
       editor: createEditor(SingleLineInput, null, pplControls, DefaultInput),
-      editorSupportedAppNames: ['discover', 'explore'],
-      supportedAppNames: ['discover', 'data-explorer', 'explore', 'dataset_management'],
+      editorSupportedAppNames: ['discover', 'explore', 'agentTraces'],
+      supportedAppNames: [
+        'discover',
+        'data-explorer',
+        'explore',
+        'dataset_management',
+        'agentTraces',
+        'dashboard',
+      ],
+      supportedDataSources: pplSupportedDataSources,
       sampleQueries: [
         {
           title: i18n.translate('queryEnhancements.sampleQuery.titleContainsWind', {
@@ -151,10 +172,12 @@ export class QueryEnhancementsPlugin
     };
     queryString.getLanguageService().registerLanguage(pplLanguageConfig);
 
-    // Register SQL language configuration
+    // Register SQL language configuration. Per-dataset engine/version gating (e.g. legacy
+    // Elasticsearch below SQL's minimum) is declared via `supportedDataSources` below and applied
+    // by the language service evaluator.
     const sqlLanguageConfig: LanguageConfig = {
       id: 'SQL',
-      title: 'OpenSearch SQL',
+      title: 'SQL',
       search: new SQLSearchInterceptor({
         toasts: core.notifications.toasts,
         http: core.http,
@@ -164,7 +187,19 @@ export class QueryEnhancementsPlugin
       }),
       getQueryString: (currentQuery: Query) =>
         `SELECT * FROM ${currentQuery.dataset?.title} LIMIT 10`,
-      fields: { sortable: false, filterable: false, visualizable: false },
+      addFiltersToQuery: SQLFilterUtils.addFiltersToQuery,
+      fields: {
+        sortable: false,
+        get filterable() {
+          const currentAppId = currentAppId$.getValue();
+          // SQL filters are supported in explore and dashboards. Return undefined
+          // to use the `filterable` value from field definitions.
+          if (currentAppId?.startsWith('explore/') || currentAppId === 'dashboards')
+            return undefined;
+          return false;
+        },
+        visualizable: false,
+      },
       docLink: {
         title: i18n.translate('queryEnhancements.sqlLanguage.docLink', {
           defaultMessage: 'SQL documentation',
@@ -173,8 +208,10 @@ export class QueryEnhancementsPlugin
       },
       showDocLinks: false,
       editor: createEditor(SingleLineInput, null, sqlControls, DefaultInput),
-      editorSupportedAppNames: ['discover'],
-      supportedAppNames: ['discover', 'data-explorer'],
+      // 'explore' is added by the explore plugin only when explore.sqlSupport.enabled is on.
+      editorSupportedAppNames: ['discover', 'agentTraces'],
+      supportedAppNames: ['discover', 'data-explorer', 'agentTraces'],
+      supportedDataSources: sqlSupportedDataSources,
       hideDatePicker: true,
       sampleQueries: [
         {
@@ -248,15 +285,7 @@ export class QueryEnhancementsPlugin
         sortable: false,
         filterable: false,
         visualizable: false,
-        formatter: (value: string, type: OSD_FIELD_TYPES) => {
-          switch (type) {
-            case OSD_FIELD_TYPES.DATE:
-              return moment.utc(value).format('YYYY-MM-DDTHH:mm:ss.SSSZ'); // Date fields need special formatting in order for discover table formatter to render in the correct time zone
-
-            default:
-              return value;
-          }
-        },
+        formatter: formatFieldValue,
       },
       docLink: {
         title: i18n.translate('queryEnhancements.promqlLanguage.docLink', {
@@ -313,10 +342,33 @@ export class QueryEnhancementsPlugin
       this.currentAppId$.next(appId);
     });
 
+    // PPL lint — gated by the queryEnhancements.pplLint dynamic app config
+    // capability (disabled by default). The bridge lints against the runtime
+    // grammar, so it is only registered when the runtime grammar is enabled;
+    // otherwise the editor's worker lints against the compiled grammar.
+    //
+    // Feature-usage telemetry is forwarded through core.telemetry: the recorder
+    // auto-stamps the queryEnhancements source and no-ops in public OSS (no
+    // provider is registered there), lighting up only where one is.
+    const lintEnabled = !!core.application.capabilities.queryEnhancements?.pplLint;
+    const runtimeGrammarEnabled =
+      core.uiSettings.get(UI_SETTINGS.QUERY_ENHANCEMENTS_RUNTIME_PPL_GRAMMAR, true) !== false;
+    const telemetryRecorder = core.telemetry?.getPluginRecorder();
+    this.unregisterPplLintBridge = registerPplLint(lintEnabled, runtimeGrammarEnabled, {
+      data,
+      uiSettings: core.uiSettings,
+      getAppId: () => this.currentAppId$.getValue(),
+      telemetrySink: telemetryRecorder
+        ? (event) => telemetryRecorder.recordEvent(event)
+        : undefined,
+    });
+
     return {};
   }
 
   public stop() {
+    this.unregisterPplLintBridge?.();
+    this.unregisterPplLintBridge = undefined;
     if (this.appIdSubscription) {
       this.appIdSubscription.unsubscribe();
     }

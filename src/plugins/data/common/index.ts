@@ -29,6 +29,7 @@
  */
 
 export * from './constants';
+export * from './data_source_engine_capabilities';
 export * from './opensearch_query';
 export * from './data_views';
 export * from './data_frames';
@@ -37,6 +38,7 @@ export * from './field_formats';
 export * from './field_mapping';
 export * from './index_patterns';
 export * from './osd_field_types';
+export * from './ppl';
 export * from './query';
 export * from './search';
 export * from './types';

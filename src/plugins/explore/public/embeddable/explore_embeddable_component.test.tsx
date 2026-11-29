@@ -3,35 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { ExploreEmbeddableComponent } from './explore_embeddable_component';
 import { SearchProps } from './explore_embeddable';
 
-// Mock the services
+// Settings the panel reads; tests override entries and `beforeEach` resets them.
+const mockUiSettings: Record<string, unknown> = {};
+
+// One services object, as the real getServices returns, so a memo on it behaves as in the app.
+const mockServices = {
+  uiSettings: {
+    get: jest.fn((key: string) => {
+      if (key === 'discover:sampleSize') return 500;
+      return key in mockUiSettings ? mockUiSettings[key] : false;
+    }),
+  },
+};
+
 jest.mock('../application/legacy/discover/opensearch_dashboards_services', () => ({
   getDocViewsRegistry: jest.fn(() => ({
     getDocViewsSorted: jest.fn(() => []),
   })),
-  getServices: jest.fn(() => ({
-    uiSettings: {
-      get: jest.fn((key) => {
-        if (key === 'discover:sampleSize') return 500;
-        return false;
-      }),
-    },
-    expressions: {
-      ReactExpressionRenderer: jest.fn(({ expression, searchContext }) => (
-        <div data-test-subj="mockExpressionRenderer">
-          <div data-test-subj="mockExpression">{expression}</div>
-          <div data-test-subj="mockSearchContext">{JSON.stringify(searchContext)}</div>
-        </div>
-      )),
-    },
-  })),
+  getServices: jest.fn(() => mockServices),
 }));
 
-// Mock the DataTable component
 jest.mock('../components/data_table/data_table', () => ({
   DataTable: jest.fn((props) => (
     <div data-test-subj="mockDataGridTable">
@@ -41,7 +36,6 @@ jest.mock('../components/data_table/data_table', () => ({
   )),
 }));
 
-// Mock the helper functions
 jest.mock('../helpers/data_table_helper', () => ({
   getLegacyDisplayedColumns: jest.fn((columns) =>
     columns.map((col: string, idx: number) => ({
@@ -55,14 +49,15 @@ jest.mock('../helpers/data_table_helper', () => ({
   ),
 }));
 
-// Mock TableVis component
 jest.mock('../components/visualizations/table/table_vis', () => ({
   TableVis: jest.fn(() => <div data-test-subj="mockTableVis">Table Visualization</div>),
 }));
 
-// Mock the VisualizationNoResults component
 jest.mock('../../../visualizations/public', () => ({
   VisualizationNoResults: jest.fn(() => <div data-test-subj="mockNoResults">No results</div>),
+  VisualizationRequestError: jest.fn(({ error }) => (
+    <div data-test-subj="mockRequestError">{error}</div>
+  )),
 }));
 
 describe('ExploreEmbeddableComponent', () => {
@@ -81,7 +76,6 @@ describe('ExploreEmbeddableComponent', () => {
       { _id: '2', _source: { field1: 'value2' } },
     ],
     sort: [['column1', 'asc']],
-    displayTimeColumn: true,
     services: {} as any,
     hits: 2,
     title: 'Test Explore',
@@ -91,35 +85,27 @@ describe('ExploreEmbeddableComponent', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    Object.keys(mockUiSettings).forEach((key) => delete mockUiSettings[key]);
   });
 
   test('renders data grid table when activeTab is logs and rows exist', () => {
     render(<ExploreEmbeddableComponent searchProps={mockSearchProps} />);
 
-    // Check if the data grid table is rendered
     expect(screen.getByTestId('mockDataGridTable')).toBeInTheDocument();
     expect(screen.getByTestId('mockColumns')).toHaveTextContent('column1');
     expect(screen.getByTestId('mockColumns')).toHaveTextContent('column2');
   });
 
-  test('renders visualization when activeTab is not logs and rows exist', () => {
-    const visualizationProps = {
+  test('renders chartRender output when activeTab is visualization and chartRender is provided', () => {
+    const visualizationProps: SearchProps = {
       ...mockSearchProps,
       activeTab: 'visualization',
-      expression: 'test expression',
-      searchContext: {
-        query: { query: 'test', language: 'kuery' },
-        filters: [],
-        timeRange: { from: 'now-15m', to: 'now' },
-      },
+      chartRender: () => <div data-test-subj="mockChartRender">Chart Render</div>,
     };
 
     render(<ExploreEmbeddableComponent searchProps={visualizationProps} />);
 
-    // Check if the expression renderer is rendered
-    expect(screen.getByTestId('mockExpressionRenderer')).toBeInTheDocument();
-    expect(screen.getByTestId('mockExpression')).toHaveTextContent('test expression');
-    expect(screen.getByTestId('mockSearchContext')).toHaveTextContent('test');
+    expect(screen.getByTestId('mockChartRender')).toBeInTheDocument();
   });
 
   test('renders no results when rows are empty', () => {
@@ -130,42 +116,240 @@ describe('ExploreEmbeddableComponent', () => {
 
     render(<ExploreEmbeddableComponent searchProps={noResultsProps} />);
 
-    // Check if the no results component is rendered
     expect(screen.getByTestId('mockNoResults')).toBeInTheDocument();
   });
 
-  test('renders wreith the correct data-test-subj attributes', () => {
+  test('renders with the correct data-test-subj attributes', () => {
     render(<ExploreEmbeddableComponent searchProps={mockSearchProps} />);
 
-    // Check if the container has the correct data-test-subj
     expect(screen.getByTestId('embeddedSavedExplore')).toBeInTheDocument();
     expect(screen.getByTestId('osdExploreContainer')).toBeInTheDocument();
   });
 
-  test('renders expression renderer with empty expression', () => {
-    const emptyExpProps = {
+  test('renders TableVis when chartType is table', () => {
+    const tableProps: SearchProps = {
       ...mockSearchProps,
       activeTab: 'visualization',
-      expression: '',
-      searchContext: {
-        query: { query: 'test', language: 'kuery' },
-        filters: [],
-        timeRange: { from: 'now-15m', to: 'now' },
+      chartType: 'table' as any,
+      tableData: {
+        rows: [{ col1: 'val1' }],
+        columns: [],
       },
     };
-    render(<ExploreEmbeddableComponent searchProps={emptyExpProps} />);
-    expect(screen.getByTestId('mockExpressionRenderer')).toBeInTheDocument();
-    expect(screen.getByTestId('mockExpression')).toHaveTextContent('');
+
+    render(<ExploreEmbeddableComponent searchProps={tableProps} />);
+
+    expect(screen.getByTestId('mockTableVis')).toBeInTheDocument();
+  });
+
+  test('passes dashboard variables to the table visualization', () => {
+    const { TableVis } = jest.requireMock('../components/visualizations/table/table_vis');
+    (TableVis as jest.Mock).mockClear();
+    const variables = [{ name: 'service', value: 'checkout' }];
+
+    render(
+      <ExploreEmbeddableComponent
+        searchProps={{
+          ...mockSearchProps,
+          activeTab: 'visualization',
+          chartType: 'table' as any,
+          tableData: { rows: [{ col1: 'val1' }], columns: [] },
+          variables,
+        }}
+      />
+    );
+
+    expect((TableVis as jest.Mock).mock.calls[0][0].variables).toBe(variables);
   });
 
   test('renders gracefully with missing optional fields in searchProps', () => {
     const minimalProps = {
       services: {} as any,
-      displayTimeColumn: true,
       title: 'Minimal',
       rows: [{ _id: '1' }],
     };
+
     render(<ExploreEmbeddableComponent searchProps={minimalProps as any} />);
+
     expect(screen.getByTestId('osdExploreContainer')).toBeInTheDocument();
+  });
+
+  test('renders error message when searchProps.error is present', () => {
+    const errorProps: SearchProps = {
+      ...mockSearchProps,
+      error: {
+        name: 'QueryError',
+        message: 'PPL query failed: syntax error',
+      },
+    };
+
+    render(<ExploreEmbeddableComponent searchProps={errorProps} />);
+
+    expect(screen.getByTestId('mockRequestError')).toBeInTheDocument();
+    expect(screen.getByTestId('mockRequestError')).toHaveTextContent(
+      'PPL query failed: syntax error'
+    );
+  });
+
+  test('shows error instead of old data when error occurs', () => {
+    const errorPropsWithOldData: SearchProps = {
+      ...mockSearchProps,
+      error: {
+        name: 'Error',
+        message: 'Failed to execute query',
+      },
+      rows: [{ _id: '1', _source: { field1: 'value1' } }],
+      tableData: {
+        rows: [{ col1: 'val1' }],
+        columns: [],
+      },
+    };
+
+    render(<ExploreEmbeddableComponent searchProps={errorPropsWithOldData} />);
+
+    // Should show error, not the table or old data
+    expect(screen.getByTestId('mockRequestError')).toBeInTheDocument();
+    expect(screen.queryByTestId('mockDataGridTable')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mockTableVis')).not.toBeInTheDocument();
+  });
+
+  describe('logs table columns', () => {
+    // A dataset whose mapping knows only the time field, like one that isn't an index pattern
+    // and learns its fields from the results.
+    const createDataset = (fieldNames: string[] = ['@timestamp']) =>
+      ({
+        id: 'logs-dataset',
+        timeFieldName: '@timestamp',
+        fields: {
+          getAll: () => fieldNames.map((name) => ({ name })),
+          getByName: (name: string) => (fieldNames.includes(name) ? { name } : undefined),
+        },
+        getFieldByName: (name: string) => (fieldNames.includes(name) ? { name } : undefined),
+        flattenHit: (hit: any) => ({ ...hit._source }),
+      }) as any;
+
+    const logRows = [
+      { _id: '1', _source: { '@timestamp': '2026-01-01T00:00:00Z', '@message': 'first' } },
+      { _id: '2', _source: { '@timestamp': '2026-01-01T00:01:00Z', '@message': 'second' } },
+    ];
+
+    const renderedColumnNames = () =>
+      JSON.parse(screen.getByTestId('mockColumns').textContent || '[]').map(
+        (column: { name: string }) => column.name
+      );
+
+    beforeEach(() => {
+      mockUiSettings.defaultColumns = ['_source'];
+      mockUiSettings['discover:modifyColumnsOnSwitch'] = true;
+    });
+
+    test('falls back to _source when no saved column is in the dataset or the results', () => {
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            indexPattern: createDataset(),
+            columns: ['body', 'severityText', 'resource.attributes.service.name'],
+            rows: logRows,
+          }}
+        />
+      );
+
+      expect(renderedColumnNames()).toEqual(['_source']);
+    });
+
+    test('keeps a saved column that the results carry, even if the dataset does not map it', () => {
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            indexPattern: createDataset(),
+            columns: ['body', '@message'],
+            rows: logRows,
+          }}
+        />
+      );
+
+      expect(renderedColumnNames()).toEqual(['@message']);
+    });
+
+    test('keeps saved columns that the dataset maps', () => {
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            indexPattern: createDataset(['@timestamp', 'level', 'service']),
+            columns: ['level', 'service'],
+            rows: [{ _id: '1', _source: { '@timestamp': '2026-01-01T00:00:00Z', level: 'ERROR' } }],
+          }}
+        />
+      );
+
+      expect(renderedColumnNames()).toEqual(['level', 'service']);
+    });
+
+    test('keeps every saved column when columns are not adjusted to the dataset', () => {
+      mockUiSettings['discover:modifyColumnsOnSwitch'] = false;
+
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            indexPattern: createDataset(),
+            columns: ['body', 'severityText'],
+            rows: logRows,
+          }}
+        />
+      );
+
+      expect(renderedColumnNames()).toEqual(['body', 'severityText']);
+    });
+
+    test('follows rows and columns set on the same searchProps object, as the embeddable does', () => {
+      // The embeddable renders while loading (no rows yet), then writes the rows, and a column
+      // change, onto the one searchProps object it renders again.
+      const rows = [
+        {
+          _id: '1',
+          _source: { '@timestamp': '2026-01-01T00:00:00Z', '@message': 'a', level: 'E' },
+        },
+      ];
+      const searchProps: SearchProps = {
+        ...mockSearchProps,
+        indexPattern: createDataset(),
+        columns: ['body', '@message'],
+        rows: [],
+      };
+      const { rerender } = render(<ExploreEmbeddableComponent searchProps={searchProps} />);
+
+      searchProps.rows = rows;
+      rerender(<ExploreEmbeddableComponent searchProps={searchProps} />);
+      expect(renderedColumnNames()).toEqual(['@message']);
+
+      searchProps.columns = ['@message', 'level'];
+      rerender(<ExploreEmbeddableComponent searchProps={searchProps} />);
+      expect(renderedColumnNames()).toEqual(['@message', 'level']);
+
+      searchProps.columns = ['level'];
+      rerender(<ExploreEmbeddableComponent searchProps={searchProps} />);
+      expect(renderedColumnNames()).toEqual(['level']);
+    });
+
+    test('honours the hide-time-column and short-dots settings', () => {
+      const { getLegacyDisplayedColumns } = jest.requireMock('../helpers/data_table_helper');
+      mockUiSettings['doc_table:hideTimeColumn'] = true;
+      mockUiSettings['shortDots:enable'] = false;
+
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{ ...mockSearchProps, indexPattern: createDataset(), rows: logRows }}
+        />
+      );
+
+      const [, , isShortDots, hideTimeField] = (getLegacyDisplayedColumns as jest.Mock).mock
+        .calls[0];
+      expect(isShortDots).toBe(false);
+      expect(hideTimeField).toBe(true);
+    });
   });
 });

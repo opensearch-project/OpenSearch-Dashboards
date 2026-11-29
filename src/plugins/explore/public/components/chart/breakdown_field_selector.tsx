@@ -10,6 +10,7 @@ import { i18n } from '@osd/i18n';
 import { DataViewField } from '../../../../data/common';
 import { useDatasetContext } from '../../application/context/dataset_context/dataset_context';
 import { RootState } from '../../application/utils/state_management/store';
+import { supersedeStreamingQuery } from '../../application/utils/streaming/streaming_abort_registry';
 import { setBreakdownField } from '../../application/utils/state_management/slices/query_editor';
 import {
   clearResultsByKey,
@@ -46,7 +47,7 @@ export const BreakdownFieldSelector: React.FC<BreakdownFieldSelectorProps> = ({ 
       ? breakdownQueryStatus.error.message.details || 'Breakdown query failed'
       : undefined;
 
-  const availableFields = ((dataset?.fields?.getAll() || []) as unknown) as DataViewField[];
+  const availableFields = (dataset?.fields?.getAll() || []) as unknown as DataViewField[];
   const stringFields = availableFields.filter(
     (field) =>
       field.type === 'string' &&
@@ -66,6 +67,11 @@ export const BreakdownFieldSelector: React.FC<BreakdownFieldSelectorProps> = ({ 
 
   const handleFieldChange = (selected: Array<{ label: string; value?: string }>) => {
     const newField = selected.length > 0 && selected[0].value ? selected[0].value : undefined;
+    // Otherwise a streamed histogram for the old setting keeps writing into the chart.
+    const streamedHistogramKey = prepareHistogramCacheKey(query);
+    if (supersedeStreamingQuery(streamedHistogramKey)) {
+      dispatch(clearQueryStatusMapByKey(streamedHistogramKey));
+    }
     dispatch(setBreakdownField(newField));
 
     const histogramCacheKey = prepareHistogramCacheKey(query, !!newField);
@@ -73,6 +79,7 @@ export const BreakdownFieldSelector: React.FC<BreakdownFieldSelectorProps> = ({ 
     dispatch(clearResultsByKey(histogramCacheKey));
     dispatch(clearQueryStatusMapByKey(histogramCacheKey));
     dispatch(
+      // @ts-expect-error TS2345 TODO(ts-error): fixme
       executeHistogramQuery({
         services,
         cacheKey: histogramCacheKey,

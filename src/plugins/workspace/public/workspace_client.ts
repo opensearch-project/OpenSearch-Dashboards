@@ -9,15 +9,21 @@ import {
   HttpFetchOptions,
   HttpSetup,
   WorkspaceAttribute,
+  WorkspaceCreateAttributes,
+  WorkspaceCreateResult,
   WorkspacesSetup,
   IWorkspaceClient,
   IWorkspaceResponse as IResponse,
   SavedObjectsImportResponse,
   WorkspaceFindOptions,
   WorkspacePermissionMode,
+  PermissionModeId,
 } from '../../../core/public';
 import { SavedObjectPermissions, WorkspaceAttributeWithPermission } from '../../../core/types';
+import { WorkspaceAssociateResult } from '../common/types';
 import { DataSourceAssociation } from './components/data_source_association/data_source_association';
+import { MAXIMUM_WORKSPACES_PER_PAGE } from '../common/constants';
+import { DataSourceAssociationFilters } from './services/data_source_association_filters';
 
 const WORKSPACES_API_BASE_URL = '/api/workspaces';
 
@@ -36,10 +42,29 @@ const join = (...uriComponents: Array<string | undefined>) =>
 export class WorkspaceClient implements IWorkspaceClient {
   private http: HttpSetup;
   private workspaces: WorkspacesSetup;
+  private isPermissionEnabled: boolean = false;
+  private readonly dataSourceAssociationFilters: DataSourceAssociationFilters;
 
-  constructor(http: HttpSetup, workspaces: WorkspacesSetup) {
+  constructor(
+    http: HttpSetup,
+    workspaces: WorkspacesSetup,
+    dataSourceAssociationFilters: DataSourceAssociationFilters = new DataSourceAssociationFilters()
+  ) {
     this.http = http;
     this.workspaces = workspaces;
+    this.dataSourceAssociationFilters = dataSourceAssociationFilters;
+  }
+
+  /**
+   * The data source association filters registered with the workspace plugin, read by the
+   * "Associate data sources" modal wherever it is rendered.
+   */
+  public getDataSourceAssociationFilters() {
+    return this.dataSourceAssociationFilters;
+  }
+
+  public setPermissionEnabled(enabled: boolean) {
+    this.isPermissionEnabled = enabled;
   }
 
   /**
@@ -100,18 +125,21 @@ export class WorkspaceClient implements IWorkspaceClient {
    * Fetch latest list of workspaces and update workspaceList$ to notify subscriptions
    */
   private async updateWorkspaceList(): Promise<void> {
+    // Request the `maximum_workspaces` page size so the server pages by
+    // `workspace.maximum_workspaces`, ensuring every workspace a user is allowed to
+    // create can also be listed.
     const result = await this.list({
-      perPage: 999,
+      perPage: MAXIMUM_WORKSPACES_PER_PAGE,
     });
 
     if (result?.success) {
       const [resultWithWritePermission, resultWithOwnerPermission] = await Promise.all([
         this.list({
-          perPage: 999,
+          perPage: MAXIMUM_WORKSPACES_PER_PAGE,
           permissionModes: [WorkspacePermissionMode.LibraryWrite],
         }),
         this.list({
-          perPage: 999,
+          perPage: MAXIMUM_WORKSPACES_PER_PAGE,
           permissionModes: [WorkspacePermissionMode.Write],
         }),
       ]);
@@ -194,19 +222,19 @@ export class WorkspaceClient implements IWorkspaceClient {
    * Create a workspace
    *
    * @param attributes
-   * @returns {Promise<IResponse<Pick<WorkspaceAttribute, 'id'>>>} id of the new created workspace
+   * @returns {Promise<IResponse<WorkspaceCreateResult>>} result of the workspace creation
    */
   public async create(
-    attributes: Omit<WorkspaceAttribute, 'id'>,
+    attributes: WorkspaceCreateAttributes,
     settings: {
       dataSources?: string[];
       permissions?: SavedObjectPermissions;
       dataConnections?: string[];
     }
-  ): Promise<IResponse<Pick<WorkspaceAttributeWithPermission, 'id'>>> {
+  ): Promise<IResponse<WorkspaceCreateResult>> {
     const path = this.getPath();
 
-    const result = await this.safeFetch<WorkspaceAttributeWithPermission>(path, {
+    const result = await this.safeFetch<WorkspaceCreateResult>(path, {
       method: 'POST',
       body: JSON.stringify({
         attributes,
@@ -264,7 +292,7 @@ export class WorkspaceClient implements IWorkspaceClient {
           result.fail += 1;
           result.failedIds.push(id);
         }
-      } catch (error) {
+      } catch {
         result.fail += 1;
         result.failedIds.push(id);
       }
@@ -289,9 +317,7 @@ export class WorkspaceClient implements IWorkspaceClient {
    * @property {string array} permissionModes
    * @returns A find result with workspaces matching the specified search.
    */
-  public list(
-    options?: WorkspaceFindOptions
-  ): Promise<
+  public list(options?: WorkspaceFindOptions): Promise<
     IResponse<{
       workspaces: WorkspaceAttributeWithPermission[];
       total: number;
@@ -387,7 +413,7 @@ export class WorkspaceClient implements IWorkspaceClient {
       savedObjects,
       workspaceId,
     };
-    const result = await this.safeFetch<Array<{ id: string; type: string }>>(path, {
+    const result = await this.safeFetch<WorkspaceAssociateResult[]>(path, {
       method: 'POST',
       body: JSON.stringify(body),
     });
@@ -413,6 +439,33 @@ export class WorkspaceClient implements IWorkspaceClient {
     return {
       DataSourceAssociation,
     };
+  }
+
+  /**
+   * Refresh a workspace by fetching the latest data from the server
+   * and updating it in the workspace list, including readonly/owner flags.
+   */
+  public async refreshWorkspace(id: string): Promise<IResponse<WorkspaceAttributeWithPermission>> {
+    const resp = await this.get(id);
+    if (resp.success) {
+      const { permissionMode, ...workspaceAttributes } = resp.result;
+      const workspaceList = this.workspaces.workspaceList$.getValue();
+      this.workspaces.workspaceList$.next(
+        workspaceList.map((ws) =>
+          ws.id === id
+            ? {
+                ...ws,
+                ...workspaceAttributes,
+                readonly: this.isPermissionEnabled
+                  ? permissionMode === PermissionModeId.Read
+                  : false,
+                owner: this.isPermissionEnabled ? permissionMode === PermissionModeId.Owner : true,
+              }
+            : ws
+        )
+      );
+    }
+    return resp;
   }
 
   public stop() {

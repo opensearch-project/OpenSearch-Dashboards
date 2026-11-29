@@ -8,11 +8,9 @@ import { isEmpty } from 'lodash';
 import { i18n } from '@osd/i18n';
 import { EuiFlexGroup, EuiFlexItem, EuiFormRow, EuiSwitch, EuiSpacer } from '@elastic/eui';
 import { GaugeChartStyle } from './gauge_vis_config';
-import { AxisRole } from '../types';
 import { ThresholdPanel } from '../style_panel/threshold/threshold_panel';
 import { StyleControlsProps } from '../utils/use_visualization_types';
 import { StyleAccordion } from '../style_panel/style_accordion';
-import { AxesSelectPanel } from '../style_panel/axes/axes_selector';
 import { DebouncedFieldText } from '../style_panel/utils';
 import { ValueCalculationSelector } from '../style_panel/value/value_calculation_selector';
 import { StandardOptionsPanel } from '../style_panel/standard_options/standard_options_panel';
@@ -25,8 +23,6 @@ export const GaugeVisStyleControls: React.FC<GaugeVisStyleControlsProps> = ({
   numericalColumns = [],
   categoricalColumns = [],
   dateColumns = [],
-  availableChartTypes = [],
-  selectedChartType,
   axisColumnMappings,
   updateVisualization,
 }) => {
@@ -43,16 +39,6 @@ export const GaugeVisStyleControls: React.FC<GaugeVisStyleControlsProps> = ({
 
   return (
     <EuiFlexGroup direction="column" gutterSize="none">
-      <EuiFlexItem grow={false}>
-        <AxesSelectPanel
-          numericalColumns={numericalColumns}
-          categoricalColumns={categoricalColumns}
-          dateColumns={dateColumns}
-          currentMapping={axisColumnMappings}
-          updateVisualization={updateVisualization}
-          chartType="gauge"
-        />
-      </EuiFlexItem>
       {hasMappingSelected && (
         <>
           <EuiFlexItem grow={false}>
@@ -91,9 +77,9 @@ export const GaugeVisStyleControls: React.FC<GaugeVisStyleControlsProps> = ({
               {styleOptions.showTitle && (
                 <EuiFormRow>
                   <DebouncedFieldText
-                    value={styleOptions.title || axisColumnMappings[AxisRole.Value]?.name || ''}
+                    value={styleOptions.title}
                     placeholder={i18n.translate('explore.vis.gauge.title', {
-                      defaultMessage: 'Title',
+                      defaultMessage: 'Auto',
                     })}
                     onChange={(text) => updateStyleOption('title', text)}
                   />
@@ -137,6 +123,10 @@ export const GaugeVisStyleControls: React.FC<GaugeVisStyleControlsProps> = ({
               onMaxChange={(value) => updateStyleOption('max', value)}
               unit={styleOptions.unitId}
               onUnitChange={(value) => updateStyleOption('unitId', value)}
+              decimals={styleOptions.decimals}
+              onDecimalsChange={(value) => updateStyleOption('decimals', value)}
+              unitSuffix={styleOptions.unitSuffix}
+              onUnitSuffixChange={(value) => updateStyleOption('unitSuffix', value)}
             />
           </EuiFlexItem>
         </>

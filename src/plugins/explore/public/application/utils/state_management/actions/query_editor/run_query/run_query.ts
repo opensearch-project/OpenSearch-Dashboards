@@ -7,33 +7,45 @@ import { AppDispatch, RootState } from '../../../store';
 import {
   clearResults,
   setQueryStringWithHistory,
-  setActiveTab,
   setQueryExecutionButtonStatus,
 } from '../../../slices';
 import {
   clearQueryStatusMap,
   setIsQueryEditorDirty,
 } from '../../../slices/query_editor/query_editor_slice';
-import { executeQueries } from '../../query_actions';
+import { executeQueries, shouldSkipQueryExecution } from '../../query_actions';
 import { ExploreServices } from '../../../../../../types';
 import { detectAndSetOptimalTab } from '../../detect_optimal_tab';
 
 /**
- * This is called when you want to run the query
+ * This is called when you want to run the query. It always runs: an automatic caller (not a
+ * user's Run) must check `datasetRequiresExplicitRun` before dispatching it.
  */
-export const runQueryActionCreator = (services: ExploreServices, query?: string) => async (
-  dispatch: AppDispatch,
-  getState: () => RootState
-) => {
-  if (typeof query === 'string') {
-    dispatch(setQueryStringWithHistory(query));
-  }
-  dispatch(clearResults());
-  dispatch(clearQueryStatusMap());
-  dispatch(setIsQueryEditorDirty(false));
+export const runQueryActionCreator =
+  (services: ExploreServices, query?: string) =>
+  async (dispatch: AppDispatch, getState: () => RootState) => {
+    const previousQuery = getState().query.query;
+    // No tab chosen yet: the page loaded without running (e.g. a link to a dataset that needs an
+    // explicit Run) and without a tab in the URL, so this first Run picks it.
+    const hasActiveTab = !!getState().ui?.activeTabId;
 
-  await dispatch(executeQueries({ services }));
+    if (typeof query === 'string') {
+      dispatch(setQueryStringWithHistory(query));
+    }
+    dispatch(clearResults());
+    dispatch(clearQueryStatusMap());
+    dispatch(setIsQueryEditorDirty(false));
 
-  await dispatch(detectAndSetOptimalTab({ services }));
-  dispatch(setQueryExecutionButtonStatus('REFRESH'));
-};
+    // Only re-detect the optimal tab when the query text actually changed, or when no tab has
+    // been chosen yet. Time-only refreshes (same query) should preserve the current tab choice.
+    if (query !== previousQuery || !hasActiveTab) {
+      await dispatch(detectAndSetOptimalTab({ services }));
+    }
+
+    const state = getState();
+    if (!shouldSkipQueryExecution(state.query)) {
+      await dispatch(executeQueries({ services }));
+    }
+
+    dispatch(setQueryExecutionButtonStatus('REFRESH'));
+  };

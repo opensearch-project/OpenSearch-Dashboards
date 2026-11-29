@@ -2,7 +2,7 @@
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
  */
-import React from 'react';
+
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MetricVisStyleControls, MetricVisStyleControlsProps } from './metric_vis_options';
 import { VisFieldType } from '../types';
@@ -37,14 +37,14 @@ jest.mock('../style_panel/standard_options/standard_options_panel', () => ({
 describe('MetricVisStyleControls', () => {
   const mockProps: MetricVisStyleControlsProps = {
     axisColumnMappings: {
-      value: {
-        id: 1,
-        name: 'value',
-        schema: VisFieldType.Numerical,
-        column: 'field-1',
-        validValuesCount: 1,
-        uniqueValuesCount: 1,
-      },
+      value: [
+        {
+          id: 1,
+          name: 'value',
+          schema: VisFieldType.Numerical,
+          column: 'field-1',
+        },
+      ],
     },
     updateVisualization: jest.fn(),
     styleOptions: defaultMetricChartStyles,
@@ -55,8 +55,6 @@ describe('MetricVisStyleControls', () => {
         name: 'value',
         schema: VisFieldType.Numerical,
         column: 'field-1',
-        validValuesCount: 1,
-        uniqueValuesCount: 1,
       },
     ],
     categoricalColumns: [],
@@ -73,37 +71,35 @@ describe('MetricVisStyleControls', () => {
     expect(screen.getByText('Metric')).toBeInTheDocument();
   });
 
-  it('renders the show title switch', () => {
+  it('renders metric name input when text display includes the name', () => {
     render(<MetricVisStyleControls {...mockProps} />);
-    expect(screen.getByTestId('showTitleSwitch')).toBeInTheDocument();
+
+    const nameInput = screen.getByTestId('metricNameInput');
+    expect(nameInput).toBeInTheDocument();
+    expect(nameInput).toHaveValue('');
+    expect(nameInput).toHaveAttribute('placeholder', 'Auto');
   });
 
-  it('calls onStyleChange when show title switch is toggled', () => {
+  it('does not render metric name input when text display excludes the name', () => {
+    const propsWithoutName = {
+      ...mockProps,
+      styleOptions: { ...defaultMetricChartStyles, textMode: 'value' as const },
+    };
+    render(<MetricVisStyleControls {...propsWithoutName} />);
+
+    expect(screen.queryByTestId('metricNameInput')).not.toBeInTheDocument();
+  });
+
+  it('calls onStyleChange when metric name is changed', async () => {
     render(<MetricVisStyleControls {...mockProps} />);
-    const switchButton = screen.getByTestId('showTitleSwitch');
-    fireEvent.click(switchButton);
 
-    expect(mockProps.onStyleChange).toHaveBeenCalledWith({ showTitle: false });
-  });
+    fireEvent.change(screen.getByTestId('metricNameInput'), {
+      target: { value: 'Total requests' },
+    });
 
-  it('renders title input when showTitle is true', () => {
-    const propsWithTitle = {
-      ...mockProps,
-      styleOptions: { ...defaultMetricChartStyles, showTitle: true },
-    };
-    render(<MetricVisStyleControls {...propsWithTitle} />);
-
-    expect(screen.getByPlaceholderText('Title')).toBeInTheDocument();
-  });
-
-  it('does not render title input when showTitle is false', () => {
-    const propsWithoutTitle = {
-      ...mockProps,
-      styleOptions: { ...defaultMetricChartStyles, showTitle: false },
-    };
-    render(<MetricVisStyleControls {...propsWithoutTitle} />);
-
-    expect(screen.queryByPlaceholderText('Title')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockProps.onStyleChange).toHaveBeenCalledWith({ title: 'Total requests' });
+    });
   });
 
   it('renders font size range slider', () => {
@@ -144,43 +140,6 @@ describe('MetricVisStyleControls', () => {
     await waitFor(() => {
       expect(mockProps.onStyleChange).toHaveBeenCalledWith({ fontSize: 80 });
     });
-  });
-
-  it('calls onStyleChange when title text is changed', async () => {
-    const propsWithTitle = {
-      ...mockProps,
-      styleOptions: { ...defaultMetricChartStyles, showTitle: true },
-    };
-    render(<MetricVisStyleControls {...propsWithTitle} />);
-    const titleInput = screen.getByPlaceholderText('Title');
-    fireEvent.change(titleInput, { target: { value: 'New Title' } });
-
-    await waitFor(() => {
-      expect(mockProps.onStyleChange).toHaveBeenCalledWith({ title: 'New Title' });
-    });
-  });
-
-  it('uses numerical column name as default title when no title is set', () => {
-    const propsWithTitle = {
-      ...mockProps,
-      styleOptions: { ...defaultMetricChartStyles, showTitle: true, title: '' },
-    };
-    render(<MetricVisStyleControls {...propsWithTitle} />);
-    const titleInput = screen.getByDisplayValue('value');
-
-    expect(titleInput).toBeInTheDocument();
-  });
-
-  it('uses empty string as default title when no title and no value axis mapping is set', () => {
-    const propsWithEmptyTitle = {
-      ...mockProps,
-      styleOptions: { ...defaultMetricChartStyles, showTitle: true, title: '' },
-      axisColumnMappings: { value: undefined },
-    };
-    render(<MetricVisStyleControls {...propsWithEmptyTitle} />);
-    const titleInput = screen.getByPlaceholderText('Title');
-
-    expect(titleInput).toHaveValue('');
   });
 
   it('renders standard panel', () => {

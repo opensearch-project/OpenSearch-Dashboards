@@ -28,7 +28,6 @@
  * under the License.
  */
 
-import React from 'react';
 import { ExitFullScreenButton } from './exit_full_screen_button';
 import { keys } from '@elastic/eui';
 import { shallow } from 'enzyme';
@@ -103,6 +102,21 @@ describe('onExitFullScreenMode', () => {
     const escapeKeyEvent = new KeyboardEvent('keydown', { key: keys.ESCAPE } as any);
     document.dispatchEvent(escapeKeyEvent);
 
+    expect(props.onExitFullScreenMode).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not called for an ESC key pressed during IME composition', () => {
+    const props = {
+      ...mockProps(),
+    };
+    shallow(<ExitFullScreenButton {...props} />);
+
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: keys.ESCAPE, isComposing: true } as any)
+    );
+    expect(props.onExitFullScreenMode).not.toHaveBeenCalled();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: keys.ESCAPE } as any));
     expect(props.onExitFullScreenMode).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,12 +11,11 @@ import { StyleControlsProps } from '../utils/use_visualization_types';
 import { LegendOptionsWrapper } from '../style_panel/legend/legend_options_wrapper';
 import { BarExclusiveVisOptions } from './bar_exclusive_vis_options';
 import { TooltipOptionsPanel } from '../style_panel/tooltip/tooltip';
-import { AxesSelectPanel } from '../style_panel/axes/axes_selector';
 import { AllAxesOptions } from '../style_panel/axes/standard_axes_options';
-import { TitleOptionsPanel } from '../style_panel/title/title';
 import { AxisRole, VisFieldType } from '../types';
 import { BucketOptionsPanel } from './bucket_options';
 import { ThresholdPanel } from '../style_panel/threshold/threshold_panel';
+import { StandardOptionsPanel } from '../style_panel/standard_options/standard_options_panel';
 
 export type BarVisStyleControlsProps = StyleControlsProps<BarChartStyle>;
 
@@ -26,8 +25,6 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
   numericalColumns = [],
   categoricalColumns = [],
   dateColumns = [],
-  availableChartTypes = [],
-  selectedChartType,
   axisColumnMappings,
   updateVisualization,
 }) => {
@@ -38,7 +35,10 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
     onStyleChange({ [key]: value });
   };
 
-  const axes = [axisColumnMappings[AxisRole.X], axisColumnMappings[AxisRole.Y]];
+  const axes = [
+    ...(axisColumnMappings[AxisRole.X] ?? []),
+    ...(axisColumnMappings[AxisRole.Y] ?? []),
+  ];
   const hasDate = axes.some((axis) => axis?.schema === VisFieldType.Date);
 
   // 3 bucket types for bar chart:
@@ -54,18 +54,6 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
   const hasColorMapping = !!axisColumnMappings?.[AxisRole.COLOR];
   return (
     <EuiFlexGroup direction="column" gutterSize="none">
-      <EuiFlexItem>
-        <AxesSelectPanel
-          numericalColumns={numericalColumns}
-          categoricalColumns={categoricalColumns}
-          dateColumns={dateColumns}
-          currentMapping={axisColumnMappings}
-          updateVisualization={updateVisualization}
-          chartType="bar"
-          onSwitchAxes={(v) => updateStyleOption('switchAxes', v)}
-          switchAxes={styleOptions.switchAxes}
-        />
-      </EuiFlexItem>
       {hasMappingSelected && (
         <>
           <EuiFlexItem grow={false}>
@@ -79,6 +67,9 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
               barBorderColor={styleOptions.barBorderColor}
               useThresholdColor={styleOptions?.useThresholdColor}
               stackMode={styleOptions.stackMode}
+              fillOpacity={styleOptions.fillOpacity}
+              barRadius={styleOptions.barRadius}
+              showValues={styleOptions.showValues}
               onBarSizeModeChange={(barSizeMode) => updateStyleOption('barSizeMode', barSizeMode)}
               onBarWidthChange={(barWidth) => updateStyleOption('barWidth', barWidth)}
               onBarPaddingChange={(barPadding) => updateStyleOption('barPadding', barPadding)}
@@ -95,7 +86,10 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
                 updateStyleOption('useThresholdColor', useThresholdColor)
               }
               onStackModeChange={(stackMode) => updateStyleOption('stackMode', stackMode)}
-              shouldDisableUseThresholdColor={hasColorMapping}
+              onFillOpacityChange={(fillOpacity) => updateStyleOption('fillOpacity', fillOpacity)}
+              onBarRadiusChange={(barRadius) => updateStyleOption('barRadius', barRadius)}
+              onShowValuesChange={(showValues) => updateStyleOption('showValues', showValues)}
+              hasColorMapping={hasColorMapping}
             />
           </EuiFlexItem>
 
@@ -113,6 +107,20 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
               showThresholdStyle={true}
             />
           </EuiFlexItem>
+          <EuiFlexItem>
+            <StandardOptionsPanel
+              min={styleOptions.min}
+              max={styleOptions.max}
+              onMinChange={(value) => updateStyleOption('min', value)}
+              onMaxChange={(value) => updateStyleOption('max', value)}
+              unit={styleOptions.unitId}
+              onUnitChange={(value) => updateStyleOption('unitId', value)}
+              decimals={styleOptions.decimals}
+              onDecimalsChange={(value) => updateStyleOption('decimals', value)}
+              unitSuffix={styleOptions.unitSuffix}
+              onUnitSuffixChange={(value) => updateStyleOption('unitSuffix', value)}
+            />
+          </EuiFlexItem>
           <EuiFlexItem grow={false}>
             <AllAxesOptions
               axisColumnMappings={axisColumnMappings}
@@ -120,7 +128,6 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
               onStandardAxesChange={(standardAxes) =>
                 updateStyleOption('standardAxes', standardAxes)
               }
-              switchAxes={styleOptions.switchAxes}
               showFullTimeRange={styleOptions.showFullTimeRange}
               onShowFullTimeRangeChange={(showFullTimeRange) =>
                 updateStyleOption('showFullTimeRange', showFullTimeRange)
@@ -134,17 +141,6 @@ export const BarVisStyleControls: React.FC<BarVisStyleControlsProps> = ({
             shouldShow={hasColorMapping}
           />
 
-          <EuiFlexItem grow={false}>
-            <TitleOptionsPanel
-              titleOptions={styleOptions.titleOptions}
-              onShowTitleChange={(titleOptions) => {
-                updateStyleOption('titleOptions', {
-                  ...styleOptions.titleOptions,
-                  ...titleOptions,
-                });
-              }}
-            />
-          </EuiFlexItem>
           <EuiFlexItem grow={false}>
             <TooltipOptionsPanel
               tooltipOptions={styleOptions.tooltipOptions}

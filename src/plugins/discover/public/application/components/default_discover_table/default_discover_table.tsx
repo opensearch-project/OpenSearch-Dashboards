@@ -83,20 +83,12 @@ const DefaultDiscoverTableUI = ({
    *   * The lazy-loading is mindful of the performance by monitoring the fps of the browser.
    *   *`renderedRowCount` and `desiredRowCount` are only used in this method.
    *
-   * PAGINATED_PAGE_SIZE
-   * Paginated, the view is broken into pages of 50 rows.
-   *   * `displayedRows` and `currentRowCounts` are only used in this method.
+   * Paginated views derive their visible rows from the current results and selected page size.
    */
   const [renderedRowCount, setRenderedRowCount] = useState(INFINITE_SCROLLED_PAGE_SIZE);
   const [desiredRowCount, setDesiredRowCount] = useState(
     Math.min(rows.length, DESIRED_ROWS_LOOKAHEAD)
   );
-  const [displayedRows, setDisplayedRows] = useState(rows.slice(0, DEFAULT_PAGE_SIZE));
-  const [currentRowCounts, setCurrentRowCounts] = useState({
-    startRow: 0,
-    endRow: rows.length < DEFAULT_PAGE_SIZE ? rows.length : DEFAULT_PAGE_SIZE,
-  });
-
   const [expandedDoc, setExpandedDoc] = useState<OpenSearchSearchHit | null>(null);
   const handleToggleExpand = useCallback((row: OpenSearchSearchHit) => {
     setExpandedDoc((prev: OpenSearchSearchHit | null) => (prev?._id === row._id ? null : row));
@@ -107,6 +99,7 @@ const DefaultDiscoverTableUI = ({
   const [sentinelElement, setSentinelElement] = useState<HTMLDivElement>();
   // `tableElement` is used for first auto-sizing and then fixing column widths
   const [tableElement, setTableElement] = useState<HTMLTableElement>();
+  const [tableContainerWidth, setTableContainerWidth] = useState<number>();
   // Both need callback refs since the elements aren't set on the first render.
   const sentinelRef = useCallback((node: HTMLDivElement | null) => {
     if (node !== null) {
@@ -118,6 +111,27 @@ const DefaultDiscoverTableUI = ({
       setTableElement(el);
     }
   }, []);
+
+  useEffect(() => {
+    const tableContainer = tableElement?.parentElement;
+
+    if (!tableContainer || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    setTableContainerWidth(Math.round(tableContainer.getBoundingClientRect().width));
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) {
+        setTableContainerWidth(Math.round(entry.contentRect.width));
+      }
+    });
+
+    resizeObserver.observe(tableContainer);
+
+    return () => resizeObserver.disconnect();
+  }, [tableElement]);
 
   useEffect(() => {
     if (sentinelElement && !showPagination) {
@@ -149,32 +163,21 @@ const DefaultDiscoverTableUI = ({
   }, [sentinelElement, showPagination]);
 
   // Page management when using a paginated table
-  const [activePage, setActivePage] = useState(0);
+  const [pageSelection, setPageSelection] = useState({ rows, page: 0 });
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const activePage = pageSelection.rows === rows ? pageSelection.page : 0;
   const pageCount = Math.ceil(rows.length / rowsPerPage);
+  const startRow = activePage * rowsPerPage;
+  const endRow = Math.min(rows.length, startRow + rowsPerPage);
+  const displayedRows = showPagination ? rows.slice(startRow, endRow) : [];
 
   const goToPage = (pageNumber: number) => {
-    const startRow = pageNumber * rowsPerPage;
-    const endRow =
-      rows.length < pageNumber * rowsPerPage + rowsPerPage
-        ? rows.length
-        : pageNumber * rowsPerPage + rowsPerPage;
-    setCurrentRowCounts({
-      startRow,
-      endRow,
-    });
-    setDisplayedRows(rows.slice(startRow, endRow));
-    setActivePage(pageNumber);
+    setPageSelection({ rows, page: pageNumber });
   };
 
   const onChangeRowsPerPage = (newRowsPerPage: number) => {
     setRowsPerPage(newRowsPerPage);
-    // Reset to first page when changing rows per page
-    const startRow = 0;
-    const endRow = Math.min(newRowsPerPage, rows.length);
-    setCurrentRowCounts({ startRow, endRow });
-    setDisplayedRows(rows.slice(startRow, endRow));
-    setActivePage(0);
+    goToPage(0);
   };
 
   // Lazy-loader of rows
@@ -248,7 +251,7 @@ const DefaultDiscoverTableUI = ({
     }
 
     return () => cancelAnimationFrame(tableLayoutRequestFrameRef.current);
-  }, [columns, tableElement, indexOfRenderedData, timeFromFirstRow]);
+  }, [columns, tableElement, indexOfRenderedData, tableContainerWidth, timeFromFirstRow]);
 
   return (
     indexPattern && (
@@ -321,8 +324,8 @@ const DefaultDiscoverTableUI = ({
               pageCount={pageCount}
               activePage={activePage}
               goToPage={goToPage}
-              startItem={currentRowCounts.startRow + 1}
-              endItem={currentRowCounts.endRow}
+              startItem={startRow + 1}
+              endItem={endRow}
               totalItems={hits}
               sampleSize={sampleSize}
               rowsPerPage={rowsPerPage}

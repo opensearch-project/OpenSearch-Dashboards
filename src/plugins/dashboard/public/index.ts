@@ -59,6 +59,31 @@ export { SavedDashboardPanel } from './types';
 export { AttributeService, ATTRIBUTE_SERVICE_KEY } from './attribute_service';
 export { DASHBOARD_ADD_PANEL_TRIGGER } from './ui_triggers';
 
+export { VariablesBar, VariablesBarProps } from './application/components/dashboard_variables';
+export { VariableService } from './variables/variable_service';
+export { normalizePersistedVariables } from './variables/variable_query_utils';
+export {
+  VariableInterpolationService,
+  IVariableInterpolationService,
+  createNoOpVariableInterpolationService,
+  VariableValue,
+} from './variables/variable_interpolation_service';
+export {
+  Variable,
+  VariableType,
+  VariableSortOrder,
+  PromQLResourceQuery,
+  QueryResultBaseParams,
+  QueryVariable,
+  CustomVariable,
+  VariableOption,
+  NormalizedVariableOption,
+  VariableWithState,
+  VariableState,
+  ALL_OPTION_VALUE,
+  hasLoadingVariables,
+} from './variables/types';
+
 export function plugin(initializerContext: PluginInitializerContext) {
   return new DashboardPlugin(initializerContext);
 }

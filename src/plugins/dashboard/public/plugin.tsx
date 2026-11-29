@@ -58,7 +58,11 @@ import {
   EmbeddableInput,
   PANEL_NOTIFICATION_TRIGGER,
 } from '../../embeddable/public';
-import { DataPublicPluginSetup, DataPublicPluginStart, opensearchFilters } from '../../data/public';
+import {
+  DataPublicPluginSetup,
+  DataPublicPluginStart,
+  getGlobalQueryUrlState,
+} from '../../data/public';
 import { SharePluginSetup, SharePluginStart, UrlGeneratorContract } from '../../share/public';
 import { UiActionsSetup, UiActionsStart } from '../../ui_actions/public';
 
@@ -110,6 +114,9 @@ import {
   ACTION_LIBRARY_NOTIFICATION,
   LibraryNotificationActionContext,
   LibraryNotificationAction,
+  ACTION_MOVE_PANEL_TO_SECTION,
+  MovePanelToSectionAction,
+  MovePanelToSectionActionContext,
 } from './application';
 import {
   createDashboardUrlGenerator,
@@ -128,6 +135,10 @@ import {
 } from './attribute_service/attribute_service';
 import { DashboardProvider, DashboardServices } from './types';
 import { bootstrap } from './ui_triggers';
+import { VariablesBar } from './application/components/dashboard_variables';
+import { dashboardNavPopover } from './dashboard_nav_popover';
+import { StarterSuggestionsPluginSetup } from '../../starter_suggestions/public';
+import { registerDashboardStarterSuggestions } from './starter_suggestions';
 
 declare module '../../share/public' {
   export interface UrlGeneratorStateMapping {
@@ -139,6 +150,8 @@ export type DashboardUrlGenerator = UrlGeneratorContract<typeof DASHBOARD_APP_UR
 
 export interface DashboardFeatureFlagConfig {
   allowByValueEmbeddables: boolean;
+  allowDashboardSections: boolean;
+  variables: { enabled: boolean };
 }
 
 interface SetupDependencies {
@@ -150,6 +163,7 @@ interface SetupDependencies {
   share?: SharePluginSetup;
   uiActions: UiActionsSetup;
   usageCollection?: UsageCollectionSetup;
+  starterSuggestions?: StarterSuggestionsPluginSetup;
 }
 
 interface StartDependencies {
@@ -177,6 +191,7 @@ export interface DashboardStart {
     embeddableId: string;
     embeddableType: string;
   }) => void | undefined;
+  VariablesBar: typeof VariablesBar;
   dashboardUrlGenerator?: DashboardUrlGenerator;
   dashboardFeatureFlagConfig: DashboardFeatureFlagConfig;
   DashboardContainerByValueRenderer: ReturnType<typeof createDashboardContainerByValueRenderer>;
@@ -185,7 +200,7 @@ export interface DashboardStart {
     V extends EmbeddableInput & { [ATTRIBUTE_SERVICE_KEY]: A } = EmbeddableInput & {
       [ATTRIBUTE_SERVICE_KEY]: A;
     },
-    R extends SavedObjectEmbeddableInput = SavedObjectEmbeddableInput
+    R extends SavedObjectEmbeddableInput = SavedObjectEmbeddableInput,
   >(
     type: string,
     options: AttributeServiceOptions<A>
@@ -200,11 +215,16 @@ declare module '../../../plugins/ui_actions/public' {
     [ACTION_ADD_TO_LIBRARY]: AddToLibraryActionContext;
     [ACTION_UNLINK_FROM_LIBRARY]: UnlinkFromLibraryActionContext;
     [ACTION_LIBRARY_NOTIFICATION]: LibraryNotificationActionContext;
+    [ACTION_MOVE_PANEL_TO_SECTION]: MovePanelToSectionActionContext;
   }
 }
 
-export class DashboardPlugin
-  implements Plugin<DashboardSetup, DashboardStart, SetupDependencies, StartDependencies> {
+export class DashboardPlugin implements Plugin<
+  DashboardSetup,
+  DashboardStart,
+  SetupDependencies,
+  StartDependencies
+> {
   constructor(private initializerContext: PluginInitializerContext) {}
 
   private appStateUpdater = new BehaviorSubject<AppUpdater>(() => ({}));
@@ -215,17 +235,30 @@ export class DashboardPlugin
 
   private dashboardProviders: { [key: string]: DashboardProvider } = {};
   private dashboardUrlGenerator?: DashboardUrlGenerator;
+  private starterSuggestions?: ReturnType<typeof registerDashboardStarterSuggestions>;
 
   public setup(
     core: CoreSetup<StartDependencies, DashboardStart>,
-    { share, uiActions, embeddable, home, urlForwarding, data, usageCollection }: SetupDependencies
+    {
+      share,
+      uiActions,
+      embeddable,
+      home,
+      urlForwarding,
+      data,
+      usageCollection,
+      starterSuggestions,
+    }: SetupDependencies
   ): DashboardSetup {
     // bootstrap UI Actions
     bootstrap(uiActions);
 
-    this.dashboardFeatureFlagConfig = this.initializerContext.config.get<
-      DashboardFeatureFlagConfig
-    >();
+    if (starterSuggestions) {
+      this.starterSuggestions = registerDashboardStarterSuggestions(starterSuggestions);
+    }
+
+    this.dashboardFeatureFlagConfig =
+      this.initializerContext.config.get<DashboardFeatureFlagConfig>();
     const expandPanelAction = new ExpandPanelAction();
     uiActions.registerAction(expandPanelAction);
     uiActions.attachAction(CONTEXT_MENU_TRIGGER, expandPanelAction.id);
@@ -273,6 +306,7 @@ export class DashboardPlugin
         capabilities: coreStart.application.capabilities,
         application: coreStart.application,
         chrome: coreStart.chrome,
+        savedObjects: coreStart.savedObjects,
         notifications: coreStart.notifications,
         overlays: coreStart.overlays,
         embeddable: deps.embeddable,
@@ -280,6 +314,9 @@ export class DashboardPlugin
         SavedObjectFinder: getSavedObjectFinder(coreStart.savedObjects, coreStart.uiSettings),
         ExitFullScreenButton,
         uiActions: deps.uiActions,
+        data: deps.data,
+        telemetry: coreStart.telemetry,
+        allowDashboardSections: this.dashboardFeatureFlagConfig?.allowDashboardSections ?? false,
       };
     };
 
@@ -311,10 +348,7 @@ export class DashboardPlugin
             filter(
               ({ changes }) => !!(changes.globalFilters || changes.time || changes.refreshInterval)
             ),
-            map(({ state }) => ({
-              ...state,
-              filters: state.filters?.filter(opensearchFilters.isFilterPinned),
-            }))
+            map(({ state }) => getGlobalQueryUrlState(state))
           ),
         },
       ],
@@ -418,6 +452,7 @@ export class DashboardPlugin
           }),
           core: coreStart,
           dashboardConfig,
+          allowDashboardSections: this.dashboardFeatureFlagConfig?.allowDashboardSections ?? false,
           navigateToDefaultApp,
           navigateToLegacyOpenSearchDashboardsUrl,
           navigation,
@@ -449,9 +484,11 @@ export class DashboardPlugin
         await dataStart.indexPatterns.clearCache();
         params.element.classList.add('dshAppContainer');
         const { renderApp } = await import('./application');
+        this.starterSuggestions?.setHistory(history);
         const unmount = renderApp(params, services);
         return () => {
           params.element.classList.remove('dshAppContainer');
+          this.starterSuggestions?.clearHistory();
           unlistenParentHistory();
           unmount();
           appUnMounted();
@@ -461,11 +498,17 @@ export class DashboardPlugin
 
     core.application.register(app);
 
+    const isIconSideNavEnabled = core.chrome.getIsIconSideNavEnabled();
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.observability, [
       {
         id: app.id,
-        order: 400,
+        order: isIconSideNavEnabled ? 100 : 400,
         category: undefined,
+        euiIconType: isIconSideNavEnabled ? 'navDashboards' : 'dashboard',
+        // In the icon side nav, hovering Dashboards reveals quick actions
+        // (create / view all) and recently accessed dashboards. Direct click
+        // still navigates to the Dashboards app.
+        ...(isIconSideNavEnabled ? { navPopover: dashboardNavPopover } : {}),
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS['security-analytics'], [
@@ -473,6 +516,7 @@ export class DashboardPlugin
         id: app.id,
         order: 400,
         category: undefined,
+        euiIconType: 'dashboard',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.essentials, [
@@ -480,6 +524,7 @@ export class DashboardPlugin
         id: app.id,
         order: 300,
         category: undefined,
+        euiIconType: 'dashboard',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.search, [
@@ -487,6 +532,7 @@ export class DashboardPlugin
         id: app.id,
         order: 300,
         category: undefined,
+        euiIconType: 'dashboard',
       },
     ]);
     core.chrome.navGroup.addNavLinksToGroup(DEFAULT_NAV_GROUPS.all, [
@@ -494,6 +540,7 @@ export class DashboardPlugin
         id: app.id,
         order: 300,
         category: undefined,
+        euiIconType: 'dashboard',
       },
     ]);
 
@@ -619,6 +666,12 @@ export class DashboardPlugin
     uiActions.registerAction(clonePanelAction);
     uiActions.attachAction(CONTEXT_MENU_TRIGGER, clonePanelAction.id);
 
+    if (this.dashboardFeatureFlagConfig?.allowDashboardSections) {
+      const movePanelToSectionAction = new MovePanelToSectionAction(core);
+      uiActions.registerAction(movePanelToSectionAction);
+      uiActions.attachAction(CONTEXT_MENU_TRIGGER, movePanelToSectionAction.id);
+    }
+
     if (this.dashboardFeatureFlagConfig?.allowByValueEmbeddables) {
       const addToLibraryAction = new AddToLibraryAction();
       uiActions.registerAction(addToLibraryAction);
@@ -646,6 +699,7 @@ export class DashboardPlugin
     return {
       getSavedDashboardLoader: () => savedDashboardLoader,
       addEmbeddableToDashboard: this.addEmbeddableToDashboard.bind(this, core),
+      VariablesBar,
       dashboardUrlGenerator: this.dashboardUrlGenerator,
       dashboardFeatureFlagConfig: this.dashboardFeatureFlagConfig!,
       DashboardContainerByValueRenderer: createDashboardContainerByValueRenderer({
@@ -667,5 +721,6 @@ export class DashboardPlugin
     if (this.stopUrlTracking) {
       this.stopUrlTracking();
     }
+    this.starterSuggestions?.registration.unregister();
   }
 }

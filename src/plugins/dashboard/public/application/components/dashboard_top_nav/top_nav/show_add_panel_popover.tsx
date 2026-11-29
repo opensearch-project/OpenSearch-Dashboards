@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { i18n } from '@osd/i18n';
 import { I18nProvider } from '@osd/i18n/react';
@@ -11,6 +11,11 @@ import { useAsync } from 'react-use';
 import { EuiButton, EuiWrappingPopover, EuiSpacer, EuiContextMenu } from '@elastic/eui';
 import { buildContextMenuForActions, UiActionsStart } from '../../../../../../ui_actions/public';
 import { dashboardAddPanelTrigger, DASHBOARD_ADD_PANEL_TRIGGER } from '../../../../ui_triggers';
+
+interface ContainerInfo {
+  containerName?: string;
+  containerId?: string;
+}
 
 let isMount = false;
 let root: Root | null = null;
@@ -24,30 +29,68 @@ const unmount = () => {
   }
   isMount = false;
 };
-const triggerContext = {
-  trigger: dashboardAddPanelTrigger,
-};
 
 const PanelPopover = ({
   onClose,
   button,
   onAddExistingPanelFlyout,
+  onAddSection,
   uiActions,
+  containerInfo,
 }: {
   onClose: () => void;
   button: HTMLElement;
   onAddExistingPanelFlyout: () => void;
+  onAddSection?: () => void;
   uiActions: UiActionsStart;
+  containerInfo?: ContainerInfo;
 }) => {
+  const triggerContext = {
+    trigger: dashboardAddPanelTrigger,
+    containerInfo,
+  };
   const actionsRef = useRef(uiActions.getTriggerActions(DASHBOARD_ADD_PANEL_TRIGGER));
 
   const panels = useAsync(() => {
-    return buildContextMenuForActions({
-      actions: actionsRef.current.map((action) => ({
-        action,
+    const actions = actionsRef.current.map((action) => ({
+      action,
+      context: triggerContext,
+      trigger: DASHBOARD_ADD_PANEL_TRIGGER as any,
+    }));
+
+    // Keep Section immediately after Metrics without assuming fixed action orders.
+    const metricsAction = actionsRef.current.find(
+      (a) => a.id === 'add_vis_action_MetricsVisualization'
+    );
+    const existingOrders = actionsRef.current.map((a) => a.order ?? 0);
+    const sectionOrder = metricsAction
+      ? (metricsAction.order ?? 0) - 1
+      : (existingOrders.length ? Math.min(...existingOrders) : 0) - 1;
+    if (onAddSection) {
+      const addSectionAction = {
+        id: 'addDashboardSection',
+        order: sectionOrder,
+        type: 'addDashboardSection',
+        getDisplayName: () =>
+          i18n.translate('dashboard.addPanel.addSectionMenuItem', {
+            defaultMessage: 'Section',
+          }),
+        getIconType: () => 'list',
+        isCompatible: async () => true,
+        execute: async () => {
+          onAddSection();
+          onClose();
+        },
+      };
+      actions.push({
+        action: addSectionAction as any,
         context: triggerContext,
         trigger: DASHBOARD_ADD_PANEL_TRIGGER as any,
-      })),
+      });
+    }
+
+    return buildContextMenuForActions({
+      actions,
       closeMenu: onClose,
       title: '',
       autoWrapItems: false,
@@ -84,11 +127,15 @@ const PanelPopover = ({
 export function showAddPanelPopover({
   anchorElement,
   onAddExistingPanelFlyout,
+  onAddSection,
   uiActions,
+  containerInfo,
 }: {
   anchorElement: HTMLElement;
   onAddExistingPanelFlyout: () => void;
+  onAddSection?: () => void;
   uiActions: UiActionsStart;
+  containerInfo?: ContainerInfo;
 }) {
   if (isMount) {
     unmount();
@@ -102,9 +149,11 @@ export function showAddPanelPopover({
   root.render(
     <PanelPopover
       onAddExistingPanelFlyout={onAddExistingPanelFlyout}
+      onAddSection={onAddSection}
       button={anchorElement}
       onClose={unmount}
       uiActions={uiActions}
+      containerInfo={containerInfo}
     />
   );
 }

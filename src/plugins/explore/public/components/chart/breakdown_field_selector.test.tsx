@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -45,12 +44,18 @@ jest.mock('../../application/utils/state_management/actions/query_actions', () =
   ),
 }));
 
+import { prepareHistogramCacheKey } from '../../application/utils/state_management/actions/query_actions';
+import {
+  isCurrentStreamingRun,
+  registerStreamingAbort,
+} from '../../application/utils/streaming/streaming_abort_registry';
+
 describe('BreakdownFieldSelector', () => {
-  const mockServices = ({
+  const mockServices = {
     uiSettings: {
       get: jest.fn(),
     },
-  } as unknown) as ExploreServices;
+  } as unknown as ExploreServices;
 
   const createMockStore = (breakdownField?: string, queryStatusMap = {}) => {
     return configureStore({
@@ -71,6 +76,7 @@ describe('BreakdownFieldSelector', () => {
           isDirty: false,
           lineCount: undefined,
         },
+        // @ts-expect-error TS2741 TODO(ts-error): fixme
         ui: {
           activeTabId: 'logs',
           showHistogram: true,
@@ -84,6 +90,7 @@ describe('BreakdownFieldSelector', () => {
             type: 'INDEX_PATTERN',
           },
         },
+        // @ts-expect-error TS2741 TODO(ts-error): fixme
         queryEditor: {
           breakdownField,
           queryStatusMap,
@@ -185,6 +192,30 @@ describe('BreakdownFieldSelector', () => {
     );
   });
 
+  // A streamed histogram for the old breakdown would keep writing into the plain histogram key.
+  it('stops a streamed histogram, and clears its status, when the field changes', () => {
+    const store = createMockStore();
+    const key = prepareHistogramCacheKey(store.getState().query, false);
+    const abort = jest.fn();
+    const token = {};
+    registerStreamingAbort(key, abort, token);
+    const dispatchSpy = jest.spyOn(store, 'dispatch');
+
+    render(
+      <Provider store={store}>
+        <BreakdownFieldSelector services={mockServices} />
+      </Provider>
+    );
+    fireEvent.click(screen.getByTestId('comboBoxSearchInput'));
+    fireEvent.click(screen.getByText('Field 1'));
+
+    expect(abort).toHaveBeenCalledTimes(1);
+    expect(isCurrentStreamingRun(key, token)).toBe(false);
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'queryEditor/clearQueryStatusMapByKey', payload: key })
+    );
+  });
+
   it('dispatches actions when selection is cleared', () => {
     const store = createMockStore('field1');
     const dispatchSpy = jest.spyOn(store, 'dispatch');
@@ -270,6 +301,7 @@ describe('BreakdownFieldSelector', () => {
   it('shows loading state when isLoading is true', () => {
     (useDatasetContext as jest.MockedFunction<typeof useDatasetContext>).mockReturnValueOnce({
       dataset: {
+        // @ts-expect-error TS2322 TODO(ts-error): fixme
         fields: {
           getAll: jest.fn(() => []),
         },
@@ -288,6 +320,7 @@ describe('BreakdownFieldSelector', () => {
     (useDatasetContext as jest.MockedFunction<typeof useDatasetContext>).mockReturnValueOnce({
       dataset: {
         fields: {
+          // @ts-expect-error TS2322 TODO(ts-error): fixme
           getAll: jest.fn(() => [
             { name: 'numericField', displayName: 'Numeric Field', type: 'number', scripted: false },
           ]),

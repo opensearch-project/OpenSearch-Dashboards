@@ -28,7 +28,13 @@
  * under the License.
  */
 
-import { EuiModalBody, EuiModalHeader, EuiModalHeaderTitle } from '@elastic/eui';
+import {
+  EuiCallOut,
+  EuiModalBody,
+  EuiModalHeader,
+  EuiModalHeaderTitle,
+  EuiSpacer,
+} from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import { FormattedMessage } from '@osd/i18n/react';
 import React from 'react';
@@ -37,6 +43,7 @@ import { ApplicationStart, IUiSettingsClient, SavedObjectsStart } from '../../..
 
 import { SavedObjectFinderUi } from '../../../../saved_objects/public';
 import { VisType } from '../../vis_types';
+import { DEFAULT_DATA, UNSUPPORTED_ENGINE_TYPES } from '../../../../data/common';
 
 interface SearchSelectionProps {
   onSearchSelected: (searchId: string, searchType: string) => void;
@@ -47,8 +54,37 @@ interface SearchSelectionProps {
   application: ApplicationStart;
 }
 
-export class SearchSelection extends React.Component<SearchSelectionProps> {
+interface SearchSelectionState {
+  indexPatternIds: Set<string>;
+  hasUnsupportedSources: boolean;
+}
+
+export class SearchSelection extends React.Component<SearchSelectionProps, SearchSelectionState> {
   private fixedPageSize: number = 8;
+
+  constructor(props: SearchSelectionProps) {
+    super(props);
+    this.state = {
+      indexPatternIds: new Set(),
+      hasUnsupportedSources: false,
+    };
+  }
+
+  async componentDidMount() {
+    const allIndexPatterns = await this.props.data.indexPatterns.getCache();
+    const legacyCompatibleIndexPatterns = await this.props.data.indexPatterns.getCache({
+      excludeEngineTypes: UNSUPPORTED_ENGINE_TYPES,
+      excludeDatasetTypes: [DEFAULT_DATA.SET_TYPES.INDEX],
+    });
+
+    this.setState({
+      indexPatternIds: new Set(
+        legacyCompatibleIndexPatterns?.map((indexPattern) => indexPattern.id)
+      ),
+      hasUnsupportedSources:
+        (allIndexPatterns?.length ?? 0) > (legacyCompatibleIndexPatterns?.length ?? 0),
+    });
+  }
 
   public render() {
     return (
@@ -68,6 +104,22 @@ export class SearchSelection extends React.Component<SearchSelectionProps> {
           </EuiModalHeaderTitle>
         </EuiModalHeader>
         <EuiModalBody>
+          {this.state.hasUnsupportedSources && (
+            <>
+              <EuiCallOut
+                size="s"
+                iconType="iInCircle"
+                title={i18n.translate(
+                  'visualizations.newVisWizard.searchSelection.unsupportedSources',
+                  {
+                    defaultMessage:
+                      "Legacy visualizations support only DSL queries. Optimized engine (AnalyticEngine) index patterns and PPL/SQL-only index datasets, including their saved searches, aren't supported and are hidden from the list below.",
+                  }
+                )}
+              />
+              <EuiSpacer size="s" />
+            </>
+          )}
           <SavedObjectFinderUi
             key="searchSavedObjectFinder"
             onChoose={this.props.onSearchSelected}
@@ -89,6 +141,15 @@ export class SearchSelection extends React.Component<SearchSelectionProps> {
                   }
                 ),
                 includeFields: ['kibanaSavedObjectMeta'],
+                showSavedObject: (savedSearch) => {
+                  const indexPatternRef = savedSearch.references?.find(
+                    (ref: any) => ref.type === 'index-pattern'
+                  );
+                  if (!indexPatternRef) {
+                    return true;
+                  }
+                  return this.state.indexPatternIds.has(indexPatternRef.id);
+                },
               },
               {
                 type: 'index-pattern',
@@ -99,6 +160,9 @@ export class SearchSelection extends React.Component<SearchSelectionProps> {
                     defaultMessage: 'Index pattern',
                   }
                 ),
+                showSavedObject: (index) => {
+                  return this.state.indexPatternIds.has(index.id);
+                },
               },
             ]}
             fixedPageSize={this.fixedPageSize}

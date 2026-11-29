@@ -4,23 +4,36 @@
  */
 
 import React, { useState } from 'react';
-import { EuiPanel, EuiIcon, EuiButtonIcon } from '@elastic/eui';
+import { EuiPanel, EuiButtonIcon } from '@elastic/eui';
+import { euiThemeVars } from '@osd/ui-shared-deps/theme';
+import { i18n } from '@osd/i18n';
 import { Markdown } from '../../../opensearch_dashboards_react/public';
-import type { Message } from '../../common/types';
+import type { Message, AssistantMessage } from '../../common/types';
+import { stripAdditionalTextFromResponse } from '../../common/strip_inline_response';
+import { getImageSrc } from '../utils/user_message_input';
+import { ShareModal } from './share_modal';
 import './message_row.scss';
 
 interface MessageRowProps {
   message: Message;
   isStreaming?: boolean;
   onResend?: (message: Message) => void;
+  timeline?: Message[];
+  threadId?: string;
+  /** Original assistant message for ShareModal when rendering synthetic array content messages */
+  shareTargetMessage?: AssistantMessage;
 }
 
 export const MessageRow: React.FC<MessageRowProps> = ({
   message,
   isStreaming = false,
   onResend,
+  timeline,
+  threadId,
+  shareTargetMessage,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   const handleResend = () => {
     if (onResend) {
@@ -39,10 +52,16 @@ export const MessageRow: React.FC<MessageRowProps> = ({
 
   // Handle multimodal content (text + images) or simple string content
   const renderContent = () => {
-    const content =
+    const rawContent =
       message.role === 'user' && 'rawMessage' in message && message.rawMessage
         ? message.rawMessage
         : message.content || '';
+
+    // Strip inline control lines (suggestions, title) from assistant messages before display
+    const content =
+      typeof rawContent === 'string' && message.role === 'assistant'
+        ? stripAdditionalTextFromResponse(rawContent)
+        : rawContent;
 
     // If content is a string, render as markdown
     if (typeof content === 'string') {
@@ -53,28 +72,33 @@ export const MessageRow: React.FC<MessageRowProps> = ({
     if (Array.isArray(content)) {
       return (
         <>
-          {content.map((block: any, index: number) => {
-            // Render binary content (images)
-            if (block.type === 'binary' && block.data) {
-              return (
-                <img
-                  key={index}
-                  src={`data:${block.mimeType || 'image/jpeg'};base64,${block.data}`}
-                  alt={block.filename || 'Visualization'}
-                  style={{ maxWidth: '100%', marginBottom: '8px', borderRadius: '4px' }}
-                />
-              );
-            }
-            // Render text content as markdown
-            if (block.type === 'text' && block.text) {
-              return <Markdown key={index} markdown={block.text} openLinksInNewTab={true} />;
-            }
-            // Handle plain text blocks (for backward compatibility)
-            if (block.text) {
-              return <Markdown key={index} markdown={block.text} openLinksInNewTab={true} />;
-            }
-            return null;
-          })}
+          {content
+            // Named blocks (e.g. visualization_context) are context for the agent, not for the
+            // user bubble; skip them here. getImageSrc resolves both the legacy `binary` shape
+            // and the `image` shape, so images survive a reload either way.
+            .filter((block: any) => !block.name)
+            .map((block: any, index: number) => {
+              const imageSrc = getImageSrc(block);
+              if (imageSrc) {
+                return (
+                  <img
+                    key={index}
+                    src={imageSrc}
+                    alt={block.filename || 'Visualization'}
+                    style={{ maxWidth: '100%', marginBottom: '8px', borderRadius: '4px' }}
+                  />
+                );
+              }
+              // Render text content as markdown
+              if (block.type === 'text' && block.text) {
+                return <Markdown key={index} markdown={block.text} openLinksInNewTab={true} />;
+              }
+              // Handle plain text blocks (for backward compatibility)
+              if (block.text) {
+                return <Markdown key={index} markdown={block.text} openLinksInNewTab={true} />;
+              }
+              return null;
+            })}
         </>
       );
     }
@@ -89,15 +113,16 @@ export const MessageRow: React.FC<MessageRowProps> = ({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <div className="messageRow__icon">
-        <EuiIcon
-          type={message.role === 'user' ? 'user' : isStreaming ? 'discuss' : 'generate'}
-          size="m"
-          color={message.role === 'user' ? 'primary' : 'success'}
-        />
-      </div>
       <div className="messageRow__content">
-        <EuiPanel paddingSize="s" color={message.role === 'user' ? 'primary' : 'plain'}>
+        <EuiPanel
+          paddingSize="s"
+          color={message.role === 'user' ? 'subdued' : 'plain'}
+          hasBorder={false}
+          hasShadow={false}
+          style={
+            message.role === 'user' ? { backgroundColor: euiThemeVars.euiColorLightestShade } : {}
+          }
+        >
           <div className="messageRow__markdown">
             {renderContent()}
             {isStreaming && <span className="messageRow__cursor">|</span>}
@@ -117,7 +142,41 @@ export const MessageRow: React.FC<MessageRowProps> = ({
             />
           </div>
         )}
+
+        {/* Share action for assistant messages — appears on hover */}
+        {message.role === 'assistant' &&
+          message.content &&
+          timeline &&
+          (() => {
+            const shareLabel = i18n.translate('chat.messageRow.shareInvestigation', {
+              defaultMessage: 'Share',
+            });
+            return (
+              <div
+                className={`messageRow__actions ${isHovered ? 'messageRow__actions--visible' : ''}`}
+              >
+                <EuiButtonIcon
+                  iconType="share"
+                  color="primary"
+                  size="s"
+                  display="base"
+                  onClick={() => setShowShareModal(true)}
+                  aria-label={shareLabel}
+                  title={shareLabel}
+                />
+              </div>
+            );
+          })()}
       </div>
+
+      {showShareModal && message.role === 'assistant' && timeline && (
+        <ShareModal
+          onClose={() => setShowShareModal(false)}
+          timeline={timeline}
+          targetMessage={(shareTargetMessage || message) as AssistantMessage}
+          threadId={threadId}
+        />
+      )}
     </div>
   );
 };

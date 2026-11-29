@@ -31,7 +31,7 @@
 import { SavedObjectMigrationContext } from 'opensearch-dashboards/server';
 import { indexPatternSavedObjectTypeMigrations } from './index_pattern_migrations';
 
-const savedObjectMigrationContext = (null as unknown) as SavedObjectMigrationContext;
+const savedObjectMigrationContext = null as unknown as SavedObjectMigrationContext;
 
 describe('migration index-pattern', () => {
   describe('6.5.0', () => {
@@ -91,6 +91,49 @@ Object {
           title: 'test',
           fields:
             '[{"name":"customer_name","type":"string","esTypes":["text"],"count":0,"scripted":false,"searchable":true,"aggregatable":false,"readFromDocValues":false},{"name":"customer_name.keyword","type":"string","esTypes":["keyword"],"count":0,"scripted":false,"searchable":true,"aggregatable":true,"readFromDocValues":true,"subType":"multi","parent":"customer_name"}]',
+        },
+      };
+      const expected = {
+        type: 'index-pattern',
+        attributes: {
+          title: 'test',
+          fields:
+            '[{"name":"customer_name","type":"string","esTypes":["text"],"count":0,"scripted":false,"searchable":true,"aggregatable":false,"readFromDocValues":false},{"name":"customer_name.keyword","type":"string","esTypes":["keyword"],"count":0,"scripted":false,"searchable":true,"aggregatable":true,"readFromDocValues":true,"subType":{"multi":{"parent":"customer_name"}}}]',
+        },
+      };
+
+      expect(migrationFn(input, savedObjectMigrationContext)).toEqual(expected);
+    });
+
+    test('should handle fields already stored as an array', () => {
+      const input = {
+        type: 'index-pattern',
+        attributes: {
+          title: 'test',
+          fields: [
+            {
+              name: 'customer_name',
+              type: 'string',
+              esTypes: ['text'],
+              count: 0,
+              scripted: false,
+              searchable: true,
+              aggregatable: false,
+              readFromDocValues: false,
+            },
+            {
+              name: 'customer_name.keyword',
+              type: 'string',
+              esTypes: ['keyword'],
+              count: 0,
+              scripted: false,
+              searchable: true,
+              aggregatable: true,
+              readFromDocValues: true,
+              subType: 'multi',
+              parent: 'customer_name',
+            },
+          ],
         },
       };
       const expected = {

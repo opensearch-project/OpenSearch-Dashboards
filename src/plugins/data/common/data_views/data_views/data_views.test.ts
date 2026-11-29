@@ -22,14 +22,14 @@ const createFieldsFetcher = jest.fn().mockImplementation(() => ({
 const fieldFormats = fieldFormatsMock;
 let object: any = {};
 
-const indexPatternsMock = ({
+const indexPatternsMock = {
   clearCache: jest.fn(),
   get: jest.fn().mockImplementation((id, onlyCheckCache) => {
     return onlyCheckCache ? null : Promise.resolve(null);
   }),
   getByTitle: jest.fn(),
   saveToCache: jest.fn(),
-} as unknown) as IndexPatternsService;
+} as unknown as IndexPatternsService;
 
 function setDocsourcePayload(id: string | null, providedPayload: any) {
   object = defaults(providedPayload || {}, stubbedSavedObjectIndexPattern(id));
@@ -76,11 +76,11 @@ describe('DataViews', () => {
 
     dataViews = new DataViewsService({
       patterns: indexPatternsMock,
-      uiSettings: ({
+      uiSettings: {
         get: uiSettingsGet,
         getAll: () => {},
-      } as any) as DataViewUiSettingsCommon,
-      savedObjectsClient: (savedObjectsClient as unknown) as DataViewSavedObjectsClientCommon,
+      } as any as DataViewUiSettingsCommon,
+      savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
       apiClient: createFieldsFetcher(),
       fieldFormats,
       onNotification: () => {},
@@ -144,23 +144,20 @@ describe('DataViews', () => {
       },
     });
 
-    // Create a normal index patterns
+    // get() is read-only and does not trigger a save
     const pattern = await dataViews.get('foo');
-
-    expect(pattern.version).toBe('fooa');
+    expect(pattern.version).toBe('foo');
     dataViews.clearCache();
 
-    // Create the same one - we're going to handle concurrency
     const samePattern = await dataViews.get('foo');
+    expect(samePattern.version).toBe('foo');
 
-    expect(samePattern.version).toBe('fooaa');
-
-    // This will conflict because samePattern did a save (from refreshFields)
-    // but the resave should work fine
+    // First save succeeds and bumps the version
     pattern.title = 'foo2';
     await dataViews.updateSavedObject(pattern);
+    expect(pattern.version).toBe('fooa');
 
-    // This should not be able to recover
+    // Second save conflicts because samePattern still has the old version
     samePattern.title = 'foo3';
 
     let result;
@@ -180,10 +177,10 @@ describe('DataViews', () => {
     const indexPattern = await dataViews.create({ title }, true);
     expect(indexPattern).toBeInstanceOf(DataView);
     expect(indexPattern.title).toBe(title);
-    expect(dataViews.refreshFields).not.toBeCalled();
+    expect(dataViews.refreshFields).not.toHaveBeenCalled();
 
     await dataViews.create({ title });
-    expect(dataViews.refreshFields).toBeCalled();
+    expect(dataViews.refreshFields).toHaveBeenCalled();
   });
 
   test('createAndSave', async () => {
@@ -191,8 +188,38 @@ describe('DataViews', () => {
     dataViews.createSavedObject = jest.fn();
     dataViews.setDefault = jest.fn();
     await dataViews.createAndSave({ title });
-    expect(dataViews.createSavedObject).toBeCalled();
-    expect(dataViews.setDefault).toBeCalled();
+    expect(dataViews.createSavedObject).toHaveBeenCalled();
+    expect(dataViews.setDefault).toHaveBeenCalled();
+  });
+
+  test('updateSavedObject shows a payload-too-large toast on HTTP 413 and rethrows', async () => {
+    const onNotification = jest.fn();
+    const service = new DataViewsService({
+      patterns: indexPatternsMock,
+      uiSettings: {
+        get: uiSettingsGet,
+        getAll: () => {},
+      } as any as DataViewUiSettingsCommon,
+      savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+      apiClient: createFieldsFetcher(),
+      fieldFormats,
+      onNotification,
+      onError: () => {},
+      onRedirectNoDataView: () => {},
+      onUnsupportedTimePattern: () => {},
+    });
+    setDocsourcePayload(null, { id: 'foo', version: 'foo', attributes: { title: 'big-*' } });
+    const dataView = await service.get('foo');
+    const payloadTooLarge = { res: { status: 413 } };
+    savedObjectsClient.update = jest.fn().mockRejectedValue(payloadTooLarge);
+
+    await expect(service.updateSavedObject(dataView)).rejects.toBe(payloadTooLarge);
+    expect(onNotification).toHaveBeenCalledTimes(1);
+    expect(onNotification.mock.calls[0][0].title).toContain(dataView.title);
+
+    onNotification.mockClear();
+    await expect(service.updateSavedObject(dataView, 0, true)).rejects.toBe(payloadTooLarge);
+    expect(onNotification).not.toHaveBeenCalled();
   });
 
   test('savedObjectToSpec', () => {
@@ -253,6 +280,20 @@ describe('DataViews', () => {
   });
 
   describe('createSavedObject error handling', () => {
+    test('reuseExisting returns the existing data view instead of throwing on duplicate', async () => {
+      const title = 'reuse-pattern-*';
+      const existing = { id: 'existing-id', attributes: { title }, references: [] };
+      savedObjectsClient.find = jest.fn().mockResolvedValue([existing]);
+      const existingView = { id: 'existing-id', title } as any;
+      dataViews.get = jest.fn().mockResolvedValue(existingView);
+
+      const dataView = await dataViews.create({ title }, true);
+      const result = await dataViews.createSavedObject(dataView, false, true);
+
+      expect(dataViews.get).toHaveBeenCalledWith('existing-id');
+      expect(result).toBe(existingView);
+    });
+
     test('throws DuplicateDataViewError on 409 conflict with statusCode', async () => {
       const title = 'test-pattern-*';
       // Mock findByTitle to return nothing (no dupe check)
@@ -351,6 +392,320 @@ describe('DataViews', () => {
 
       expect(result).toBe(dataView);
       expect(result.id).toBe('test-id');
+    });
+  });
+
+  describe('plain IndexPattern cache poisoning', () => {
+    // DatasetService.fetchDefaultDataset() calls IndexPatternsService.get() during plugin
+    // start(), which caches a plain IndexPattern (no toDataset, no initializeDataSourceRef)
+    // into the shared indexPatternCache. DataViewsService.get() and getMultiple() must
+    // treat such entries as cache misses so they re-fetch and create a proper DataView,
+    // ensuring dataSource.title is populated from the saved object rather than the raw
+    // saved-object reference name "dataSource".
+
+    const plainIndexPattern = { id: 'test-id', title: 'test-*' }; // no toDataset
+
+    const properDataView = {
+      id: 'test-id',
+      title: 'test-*',
+      toDataset: jest.fn(),
+    } as unknown as DataView;
+
+    test('get() bypasses cache when cached entry is a plain IndexPattern', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(plainIndexPattern),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      setDocsourcePayload('test-id', {
+        id: 'test-id',
+        version: '1',
+        attributes: { title: 'test-*' },
+      });
+
+      const result = await localDataViews.get('test-id');
+
+      // Should have fetched from savedObjects, not returned the plain IndexPattern
+      expect(savedObjectsClient.get).toHaveBeenCalled();
+      expect(result).toBeInstanceOf(DataView);
+    });
+
+    test('get() with onlyCheckCache returns undefined when cached entry is a plain IndexPattern', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(plainIndexPattern),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      const result = await localDataViews.get('test-id', true);
+
+      expect(result).toBeUndefined();
+      expect(savedObjectsClient.get).not.toHaveBeenCalled();
+    });
+
+    test('get() uses cache when entry is a proper DataView', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(properDataView),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      const result = await localDataViews.get('test-id');
+
+      expect(result).toBe(properDataView);
+      expect(savedObjectsClient.get).not.toHaveBeenCalled();
+    });
+
+    test('getMultiple() bypasses cache when cached entry is a plain IndexPattern', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(plainIndexPattern),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      setDocsourcePayload('test-id', {
+        id: 'test-id',
+        version: '1',
+        attributes: { title: 'test-*' },
+      });
+      savedObjectsClient.bulkGet = jest.fn().mockResolvedValue({
+        savedObjects: [
+          { id: 'test-id', version: '1', attributes: { title: 'test-*' }, references: [] },
+        ],
+      });
+
+      const results = await localDataViews.getMultiple(['test-id']);
+
+      // Should have gone to bulkGet, not used the plain IndexPattern from cache
+      expect(savedObjectsClient.bulkGet).toHaveBeenCalled();
+      expect(results).toHaveLength(1);
+      expect(results[0]).toBeInstanceOf(DataView);
+    });
+
+    test('getMultiple() uses cache when entry is a proper DataView', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(properDataView),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      savedObjectsClient.bulkGet = jest.fn();
+
+      const results = await localDataViews.getMultiple(['test-id']);
+
+      expect(savedObjectsClient.bulkGet).not.toHaveBeenCalled();
+      expect(results[0]).toBe(properDataView);
+    });
+
+    test('getMultiple() skips not-found saved objects instead of throwing', async () => {
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(undefined),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: () => {},
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      setDocsourcePayload('valid-id', {
+        id: 'valid-id',
+        version: '1',
+        attributes: { title: 'valid-*' },
+      });
+
+      savedObjectsClient.bulkGet = jest.fn().mockResolvedValue({
+        savedObjects: [
+          { id: 'valid-id', version: '1', attributes: { title: 'valid-*' }, references: [] },
+          {
+            id: 'orphaned-id',
+            attributes: {},
+            type: 'index-pattern',
+            error: { statusCode: 404, message: 'Not found' },
+            references: [],
+          },
+        ],
+      });
+
+      const results = await localDataViews.getMultiple(['valid-id', 'orphaned-id']);
+
+      expect(results).toHaveLength(1);
+      expect(results[0]).toBeInstanceOf(DataView);
+      expect(results[0].id).toBe('valid-id');
+    });
+
+    test('getMultiple() skips objects that throw during processing without breaking others', async () => {
+      const onErrorMock = jest.fn();
+      const localPatternsMock = {
+        clearCache: jest.fn(),
+        get: jest.fn().mockResolvedValue(undefined),
+        getByTitle: jest.fn(),
+        saveToCache: jest.fn(),
+      } as unknown as IndexPatternsService;
+
+      const localDataViews = new DataViewsService({
+        patterns: localPatternsMock,
+        uiSettings: { get: jest.fn().mockResolvedValue(false), getAll: () => {} } as any,
+        savedObjectsClient: savedObjectsClient as unknown as DataViewSavedObjectsClientCommon,
+        apiClient: createFieldsFetcher(),
+        fieldFormats,
+        onNotification: () => {},
+        onError: onErrorMock,
+        onRedirectNoDataView: () => {},
+        onUnsupportedTimePattern: () => {},
+      });
+
+      setDocsourcePayload('valid-id', {
+        id: 'valid-id',
+        version: '1',
+        attributes: { title: 'valid-*' },
+      });
+
+      savedObjectsClient.bulkGet = jest.fn().mockResolvedValue({
+        savedObjects: [
+          { id: 'valid-id', version: '1', attributes: { title: 'valid-*' }, references: [] },
+          {
+            id: 'corrupt-id',
+            version: '1',
+            attributes: { title: 'corrupt-*', fieldFormatMap: '{invalid json' },
+            references: [],
+          },
+        ],
+      });
+
+      const results = await localDataViews.getMultiple(['valid-id', 'corrupt-id']);
+
+      expect(results).toHaveLength(1);
+      expect(results[0]).toBeInstanceOf(DataView);
+      expect(results[0].id).toBe('valid-id');
+      expect(onErrorMock).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ title: 'Failed to load data view "corrupt-id"' })
+      );
+    });
+  });
+
+  describe('convertToDataset', () => {
+    // A plain IndexPattern (no `toDataset` method) whose `dataSourceRef` is the raw saved-object
+    // reference: `type` is the saved-object type ('data-source'), not the engine type, and there is
+    // no version. This mirrors what `IndexPatternsService.get()` returns.
+    const indexPatternWithRawRef = {
+      id: 'ip-1',
+      title: 'kibana_sample_data_ecommerce*',
+      type: undefined,
+      timeFieldName: 'order_date',
+      dataSourceRef: { id: 'ds-1', type: 'data-source', name: 'dataSource' },
+    } as any;
+
+    it('resolves the real engine type and version by fetching the data-source saved object', async () => {
+      savedObjectsClient.get = jest.fn().mockResolvedValue({
+        id: 'ds-1',
+        attributes: {
+          title: 'escluster-710',
+          dataSourceEngineType: 'Elasticsearch',
+          dataSourceVersion: '7.10.2',
+        },
+      });
+
+      const dataset = await dataViews.convertToDataset(indexPatternWithRawRef);
+
+      expect(savedObjectsClient.get).toHaveBeenCalledWith('data-source', 'ds-1');
+      expect(dataset.dataSource).toEqual({
+        id: 'ds-1',
+        title: 'escluster-710',
+        type: 'Elasticsearch',
+        version: '7.10.2',
+      });
+    });
+
+    it('falls back to the reference values when the data-source fetch fails', async () => {
+      savedObjectsClient.get = jest.fn().mockRejectedValue(new Error('not found'));
+
+      const dataset = await dataViews.convertToDataset(indexPatternWithRawRef);
+
+      expect(dataset.dataSource).toEqual({
+        id: 'ds-1',
+        title: 'dataSource',
+        // The reference type is the registered SO type 'data-source', not an engine type, so the
+        // fetch-failure fallback must not echo it as the engine type — it defaults to OpenSearch.
+        type: 'OpenSearch',
+        version: '',
+      });
     });
   });
 });

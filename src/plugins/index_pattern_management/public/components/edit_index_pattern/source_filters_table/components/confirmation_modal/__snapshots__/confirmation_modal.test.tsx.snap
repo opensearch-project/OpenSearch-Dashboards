@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://goo.gl/fbAQLP
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
 exports[`Header should render normally 1`] = `
 <EuiConfirmModal
@@ -10,6 +10,7 @@ exports[`Header should render normally 1`] = `
       values={Object {}}
     />
   }
+  confirmButtonDisabled={false}
   confirmButtonText={
     <FormattedMessage
       defaultMessage="Delete"

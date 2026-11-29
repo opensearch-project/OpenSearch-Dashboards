@@ -4,6 +4,7 @@
  */
 
 import { IWorkspaceClient } from 'opensearch-dashboards/public';
+import { DataSourceAssociationFilters } from './services/data_source_association_filters';
 
 type IResponse<T> =
   | {
@@ -16,7 +17,13 @@ type IResponse<T> =
     };
 
 export const createMockWorkspaceClient = (): jest.Mocked<
-  IWorkspaceClient & { enterWorkspace: (id: string) => Promise<IResponse<null>>; init: () => {} }
+  IWorkspaceClient & {
+    enterWorkspace: (id: string) => Promise<IResponse<null>>;
+    init: () => {};
+    refreshWorkspace: (id: string) => Promise<IResponse<any>>;
+    setPermissionEnabled: (enabled: boolean) => void;
+    getDataSourceAssociationFilters: () => DataSourceAssociationFilters;
+  }
 > => ({
   getCurrentWorkspaceId: jest.fn(),
   getCurrentWorkspace: jest.fn(),
@@ -32,6 +39,9 @@ export const createMockWorkspaceClient = (): jest.Mocked<
   enterWorkspace: jest.fn(),
   init: jest.fn(),
   batchDelete: jest.fn(),
+  refreshWorkspace: jest.fn(),
+  setPermissionEnabled: jest.fn(),
+  getDataSourceAssociationFilters: jest.fn(() => new DataSourceAssociationFilters()),
 });
 
 export const workspaceClientMock = createMockWorkspaceClient();

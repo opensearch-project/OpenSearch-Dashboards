@@ -31,7 +31,7 @@
 import { i18n } from '@osd/i18n';
 import { combineLatest } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
-import { CoreStart, IUiSettingsClient } from 'opensearch-dashboards/public';
+import { CoreSetup, CoreStart, IUiSettingsClient } from 'opensearch-dashboards/public';
 import { SavedObjectsClientContract } from 'src/core/public';
 import { DataSourceAttributes } from 'src/plugins/data_source/common/data_sources';
 import {
@@ -40,10 +40,13 @@ import {
   DataPublicPluginStart,
   IOpenSearchSearchResponse,
   IOpenSearchSearchRequest,
+  AnalyticEngineError,
 } from '../../../data/public';
 import { search as dataPluginSearch } from '../../../data/public';
 import { VegaInspectorAdapters } from '../vega_inspector';
 import { RequestResponder, RequestStatistics } from '../../../inspector/public';
+import { UNSUPPORTED_ENGINE_TYPES } from '../../../data/common';
+import { PromQLHttpResponse } from './types';
 
 interface RawPPLStrategySearchResponse {
   rawResponse: {
@@ -61,6 +64,7 @@ export interface SearchAPIDependencies {
   search: DataPublicPluginStart['search'];
   dataSourceEnabled: boolean;
   savedObjectsClient: SavedObjectsClientContract;
+  http: CoreSetup['http'];
 }
 
 export class SearchAPI {
@@ -73,13 +77,16 @@ export class SearchAPI {
   async search(searchRequests: SearchRequest[], options?: { strategy?: string }) {
     const { search } = this.dependencies.search;
     const requestResponders: any = {};
+    // PPL queries (strategy 'pplraw') are valid against AnalyticEngine data sources, so the
+    // AnalyticEngine guard only applies to DSL queries.
+    const isPPLQuery = options?.strategy === 'pplraw';
 
     return combineLatest(
       await Promise.all(
         searchRequests.map(async (request) => {
           const requestId = request.name;
           const dataSourceId = !!request.data_source_name
-            ? await this.findDataSourceIdbyName(request.data_source_name)
+            ? await this.findDataSourceIdbyName(request.data_source_name, isPPLQuery)
             : undefined;
 
           const params = getSearchParamsFromRequest(request, {
@@ -117,7 +124,7 @@ export class SearchAPI {
     );
   }
 
-  async findDataSourceIdbyName(dataSourceName: string) {
+  async findDataSourceIdbyName(dataSourceName: string, isPPLQuery: boolean = false) {
     if (!this.dependencies.dataSourceEnabled) {
       throw new Error('data_source_name cannot be used because data_source.enabled is false');
     }
@@ -134,7 +141,17 @@ export class SearchAPI {
       );
     }
 
-    return possibleDataSourceIds.pop()?.id;
+    const dataSource = possibleDataSourceIds[0];
+    // AnalyticEngine only supports PPL, so only block it for DSL queries.
+    if (
+      !isPPLQuery &&
+      dataSource?.attributes?.dataSourceEngineType &&
+      UNSUPPORTED_ENGINE_TYPES.includes(dataSource?.attributes?.dataSourceEngineType)
+    ) {
+      throw new AnalyticEngineError();
+    }
+
+    return dataSource.id;
   }
 
   async dataSourceFindQuery(dataSourceName: string) {
@@ -143,8 +160,30 @@ export class SearchAPI {
       perPage: 10,
       search: `"${dataSourceName}"`,
       searchFields: ['title'],
-      fields: ['id', 'title'],
+      fields: ['id', 'title', 'dataSourceEngineType'],
     });
+  }
+
+  async searchPromQL(name: string, requestBody: object): Promise<PromQLHttpResponse> {
+    let requestResponder: RequestResponder | undefined;
+    if (this.inspectorAdapters) {
+      requestResponder = this.inspectorAdapters.requests.start(name, { name });
+      requestResponder.json(requestBody);
+    }
+    try {
+      const response = await this.dependencies.http.post<PromQLHttpResponse>(
+        '/api/enhancements/search/promql',
+        {
+          body: JSON.stringify(requestBody),
+          signal: this.abortSignal,
+        }
+      );
+      requestResponder?.ok({ json: response });
+      return response;
+    } catch (error) {
+      requestResponder?.error({ json: { error } });
+      throw error;
+    }
   }
 
   public resetSearchStats() {

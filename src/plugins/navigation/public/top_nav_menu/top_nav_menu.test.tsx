@@ -28,7 +28,6 @@
  * under the License.
  */
 
-import React from 'react';
 import { ReactWrapper } from 'enzyme';
 import { act } from 'react';
 import { MountPoint } from 'opensearch-dashboards/public';
@@ -40,6 +39,7 @@ import {
   uiSettingsServiceMock,
   coreMock,
 } from '../../../../core/public/mocks';
+import { SCREEN_TITLE_ATTRIBUTE } from '../../../../core/public';
 import * as testUtils from '../../../data_source_management/public/components/utils';
 import { DataSourceSelectionService } from '../../../data_source_management/public/service/data_source_selection_service';
 
@@ -127,11 +127,11 @@ describe('TopNavMenu', () => {
   });
 
   it('mounts the data source menu if showDataSourceMenu is true', async () => {
-    spyOn(testUtils, 'getApplication').and.returnValue({ id: 'test2' });
-    spyOn(testUtils, 'getUiSettings').and.returnValue({ id: 'test2' });
-    spyOn(testUtils, 'getHideLocalCluster').and.returnValue(true);
-    spyOn(testUtils, 'getDataSourceSelection').and.returnValue(dataSourceSelection);
-    spyOn(testUtils, 'getWorkspaces').and.returnValue(mockWorkspaces);
+    jest.spyOn(testUtils, 'getApplication').mockReturnValue({ id: 'test2' });
+    jest.spyOn(testUtils, 'getUiSettings').mockReturnValue({ id: 'test2' });
+    jest.spyOn(testUtils, 'getHideLocalCluster').mockReturnValue(true);
+    jest.spyOn(testUtils, 'getDataSourceSelection').mockReturnValue(dataSourceSelection);
+    jest.spyOn(testUtils, 'getWorkspaces').mockReturnValue(mockWorkspaces);
     const component = shallowWithIntl(
       <TopNavMenu
         appName={'test'}
@@ -153,11 +153,11 @@ describe('TopNavMenu', () => {
   });
 
   it('mounts the data source menu as well as top nav menu', async () => {
-    spyOn(testUtils, 'getApplication').and.returnValue({ id: 'test2' });
-    spyOn(testUtils, 'getUiSettings').and.returnValue({ id: 'test2' });
-    spyOn(testUtils, 'getHideLocalCluster').and.returnValue(true);
-    spyOn(testUtils, 'getWorkspaces').and.returnValue(mockWorkspaces);
-    spyOn(testUtils, 'getDataSourceSelection').and.returnValue(dataSourceSelection);
+    jest.spyOn(testUtils, 'getApplication').mockReturnValue({ id: 'test2' });
+    jest.spyOn(testUtils, 'getUiSettings').mockReturnValue({ id: 'test2' });
+    jest.spyOn(testUtils, 'getHideLocalCluster').mockReturnValue(true);
+    jest.spyOn(testUtils, 'getWorkspaces').mockReturnValue(mockWorkspaces);
+    jest.spyOn(testUtils, 'getDataSourceSelection').mockReturnValue(dataSourceSelection);
 
     const component = shallowWithIntl(
       <TopNavMenu
@@ -189,11 +189,13 @@ describe('TopNavMenu', () => {
 
     const refresh = () => {
       new Promise(async (resolve) => {
+        // @ts-expect-error TS2454 TODO(ts-upgrade): fixme
         if (dom) {
           act(() => {
             dom.update();
           });
         }
+        // @ts-expect-error TS2454 TODO(ts-upgrade): fixme
         setImmediate(() => resolve(dom)); // flushes any pending promises
       });
     };
@@ -233,14 +235,45 @@ describe('TopNavMenu', () => {
       expect(component.find(TOP_NAV_ITEM_SELECTOR).length).toBe(0);
     });
 
+    describe.each([
+      ['search bar in the portal', TopNavMenuItemRenderType.IN_PORTAL],
+      ['search bar in place', TopNavMenuItemRenderType.IN_PLACE],
+      ['search bar omitted', TopNavMenuItemRenderType.OMITTED],
+    ])('with group actions and the %s', (_name, showSearchBar) => {
+      it('marks the screen title for the application header', async () => {
+        mountWithIntl(
+          <TopNavMenu
+            appName={'test'}
+            config={menuItems}
+            data={dataShim as any}
+            showSearchBar={showSearchBar}
+            groupActions={true}
+            screenTitle="My dashboard"
+            setMenuMountPoint={setMountPoint}
+          />
+        );
+
+        await act(async () => {
+          mountPoint(portalTarget);
+          await new Promise((resolve) => setImmediate(resolve));
+        });
+
+        // The header reads the title from the DOM it is mounted into.
+        const titles = portalTarget.querySelectorAll(`[${SCREEN_TITLE_ATTRIBUTE}]`);
+        expect(titles).toHaveLength(1);
+        expect(titles[0].tagName).toBe('H1');
+        expect(titles[0].textContent).toBe('My dashboard');
+      });
+    });
+
     it('mounts the data source menu with group actions enabled', async () => {
-      spyOn(testUtils, 'getApplication').and.returnValue(applicationServiceMock);
-      spyOn(testUtils, 'getUiSettings').and.returnValue(
-        uiSettingsServiceMock.createStartContract()
-      );
-      spyOn(testUtils, 'getWorkspaces').and.returnValue(mockWorkspaces);
-      spyOn(testUtils, 'getHideLocalCluster').and.returnValue(true);
-      spyOn(testUtils, 'getDataSourceSelection').and.returnValue(dataSourceSelection);
+      jest.spyOn(testUtils, 'getApplication').mockReturnValue(applicationServiceMock);
+      jest
+        .spyOn(testUtils, 'getUiSettings')
+        .mockReturnValue(uiSettingsServiceMock.createStartContract());
+      jest.spyOn(testUtils, 'getWorkspaces').mockReturnValue(mockWorkspaces);
+      jest.spyOn(testUtils, 'getHideLocalCluster').mockReturnValue(true);
+      jest.spyOn(testUtils, 'getDataSourceSelection').mockReturnValue(dataSourceSelection);
 
       const component = mountWithIntl(
         <TopNavMenu
@@ -272,13 +305,13 @@ describe('TopNavMenu', () => {
     });
 
     it('mounts without data source menu with group actions enabled and showSearchBar in portal', async () => {
-      spyOn(testUtils, 'getApplication').and.returnValue(applicationServiceMock);
-      spyOn(testUtils, 'getUiSettings').and.returnValue(
-        uiSettingsServiceMock.createStartContract()
-      );
-      spyOn(testUtils, 'getWorkspaces').and.returnValue(mockWorkspaces);
-      spyOn(testUtils, 'getHideLocalCluster').and.returnValue(false);
-      spyOn(testUtils, 'getDataSourceSelection').and.returnValue(dataSourceSelection);
+      jest.spyOn(testUtils, 'getApplication').mockReturnValue(applicationServiceMock);
+      jest
+        .spyOn(testUtils, 'getUiSettings')
+        .mockReturnValue(uiSettingsServiceMock.createStartContract());
+      jest.spyOn(testUtils, 'getWorkspaces').mockReturnValue(mockWorkspaces);
+      jest.spyOn(testUtils, 'getHideLocalCluster').mockReturnValue(false);
+      jest.spyOn(testUtils, 'getDataSourceSelection').mockReturnValue(dataSourceSelection);
 
       const component = mountWithIntl(
         <TopNavMenu
@@ -304,13 +337,13 @@ describe('TopNavMenu', () => {
     });
 
     it('mounts without data source menu with group actions enabled and showSearchBar in place', async () => {
-      spyOn(testUtils, 'getApplication').and.returnValue(applicationServiceMock);
-      spyOn(testUtils, 'getUiSettings').and.returnValue(
-        uiSettingsServiceMock.createStartContract()
-      );
-      spyOn(testUtils, 'getWorkspaces').and.returnValue(mockWorkspaces);
-      spyOn(testUtils, 'getHideLocalCluster').and.returnValue(false);
-      spyOn(testUtils, 'getDataSourceSelection').and.returnValue(dataSourceSelection);
+      jest.spyOn(testUtils, 'getApplication').mockReturnValue(applicationServiceMock);
+      jest
+        .spyOn(testUtils, 'getUiSettings')
+        .mockReturnValue(uiSettingsServiceMock.createStartContract());
+      jest.spyOn(testUtils, 'getWorkspaces').mockReturnValue(mockWorkspaces);
+      jest.spyOn(testUtils, 'getHideLocalCluster').mockReturnValue(false);
+      jest.spyOn(testUtils, 'getDataSourceSelection').mockReturnValue(dataSourceSelection);
 
       const component = mountWithIntl(
         <TopNavMenu
@@ -335,6 +368,64 @@ describe('TopNavMenu', () => {
         expect(component.find('.osdTopNavMenuScreenTitle').exists()).toBeTruthy();
         expect(component.find('.globalDatePicker').exists()).toBeTruthy();
       });
+    });
+
+    // The grouped layout is rendered through a MountPointPortal into `portalTarget`, which is
+    // outside the enzyme tree — so these assert against the real DOM node.
+    const mountGrouped = async (extraProps = {}) => {
+      mountWithIntl(
+        <TopNavMenu
+          appName={'test'}
+          config={menuItems}
+          showSearchBar={TopNavMenuItemRenderType.IN_PLACE}
+          groupActions={true}
+          setMenuMountPoint={setMountPoint}
+          {...extraProps}
+        />
+      );
+
+      act(() => {
+        mountPoint(portalTarget);
+      });
+
+      await refresh();
+    };
+
+    it('does not add the actionsBeforeDatePicker modifier by default', async () => {
+      await mountGrouped();
+
+      expect(portalTarget.querySelector('.osdTopNavMenuGroup')).not.toBeNull();
+      // Legacy apps (discover / dashboard / visualize) must keep today's layout, so neither the
+      // modifier nor the extra wrapper element may appear.
+      expect(portalTarget.querySelector('.osdTopNavMenuGroup--actionsBeforeDatePicker')).toBeNull();
+      expect(portalTarget.querySelector('.osdTopNavMenuGroup__actionRow')).toBeNull();
+      // The icons and the picker stay direct children of the group.
+      expect(portalTarget.querySelector('.osdTopNavMenuGroup > .osdTopNavMenu')).not.toBeNull();
+      expect(portalTarget.querySelector('.osdTopNavMenuGroup > .globalDatePicker')).not.toBeNull();
+    });
+
+    it('adds the actionsBeforeDatePicker modifier when opted in', async () => {
+      await mountGrouped({ groupedActionsBeforeDatePicker: true });
+
+      expect(
+        portalTarget.querySelector('.osdTopNavMenuGroup--actionsBeforeDatePicker')
+      ).not.toBeNull();
+      // The modifier is purely presentational — the date picker slot must still render.
+      expect(portalTarget.querySelector('.globalDatePicker')).not.toBeNull();
+      // The icons and the picker share one box so the narrow layout can give the pair a row of
+      // its own; a `flex-basis: 100%` on either one alone would strand the other.
+      const actionRow = portalTarget.querySelector(
+        '.osdTopNavMenuGroup--actionsBeforeDatePicker > .osdTopNavMenuGroup__actionRow'
+      );
+      expect(actionRow).not.toBeNull();
+      expect(actionRow!.querySelector(':scope > .osdTopNavMenu')).not.toBeNull();
+      expect(actionRow!.querySelector(':scope > .globalDatePicker')).not.toBeNull();
+      // The screen title stays outside it, on the breadcrumb row.
+      expect(
+        portalTarget.querySelector(
+          '.osdTopNavMenuGroup--actionsBeforeDatePicker > .osdTopNavMenuScreenTitle'
+        )
+      ).not.toBeNull();
     });
   });
 

@@ -17,8 +17,8 @@ import { useInitialQueryExecution } from '../../utils/hooks/use_initial_query_ex
 import { useUrlStateSync } from '../../utils/hooks/use_url_state_sync';
 import { useTimefilterSubscription } from '../../utils/hooks/use_timefilter_subscription';
 import { useHeaderVariants } from '../../utils/hooks/use_header_variants';
-import { NewExperienceBanner } from '../../../components/experience_banners/new_experience_banner';
 import { BottomContainer } from '../../../components/container/bottom_container';
+import { ResizableQueryContainer } from '../../../components/container/resizable_query_container';
 import { TopNav } from '../../../components/top_nav/top_nav';
 import { useInitPage } from '../../../application/utils/hooks/use_page_initialization';
 import { EXPLORE_PATTERNS_TAB_ID, EXPLORE_VISUALIZATION_TAB_ID } from '../../../../common';
@@ -75,14 +75,11 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
           <EuiPage className="explore-layout" paddingSize="none" grow={false}>
             <EuiPageBody className="explore-layout__page-body">
               <TopNav setHeaderActionMenu={setHeaderActionMenu} savedExplore={savedExplore} />
-              <NewExperienceBanner />
 
-              <div className="dscCanvas__queryPanel">
-                <QueryPanel />
-              </div>
-
-              {/* Main content area with resizable panels under QueryPanel */}
-              <BottomContainer />
+              <ResizableQueryContainer queryPanel={<QueryPanel />}>
+                {/* Main content area with resizable panels under QueryPanel */}
+                <BottomContainer />
+              </ResizableQueryContainer>
             </EuiPageBody>
           </EuiPage>
         </div>

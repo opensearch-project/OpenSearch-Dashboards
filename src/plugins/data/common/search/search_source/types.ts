@@ -29,7 +29,7 @@
  */
 
 import { NameList } from 'elasticsearch';
-import { Filter, IDataFrame, DataView, IndexPattern, Query } from '../..';
+import { Filter, IDataFrame, DataView, IndexPattern, Query, TimeRange } from '../..';
 import { SearchSource } from './search_source';
 
 /**
@@ -105,6 +105,19 @@ export interface SearchSourceFields {
   terminate_after?: number;
   df?: IDataFrame;
   skipTimeFilter?: boolean;
+  skipFilters?: boolean;
+  /**
+   * An explicit time range for languages that inject a time filter
+   * into the query. When set, it overrides the global timefilter, letting a
+   * caller pin the query to a fixed (absolute) window.
+   */
+  timeRange?: TimeRange;
+  /**
+   * A row limit requested by the caller. Only the query_enhancements PPL interceptor reads it; when
+   * absent the server uses its own default. Do not set it on DSL searches, since the unknown key
+   * would be sent to OpenSearch in the request body.
+   */
+  fetchSize?: number;
 }
 
 export interface SearchSourceOptions {

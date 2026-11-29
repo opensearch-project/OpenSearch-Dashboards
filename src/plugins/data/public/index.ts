@@ -302,6 +302,8 @@ export { DuplicateDataViewError } from '../common/data_views/errors';
 
 import { isNestedField, isFilterable, setOverrides, getOverrides } from '../common';
 
+export { isPayloadTooLargeError } from '../common';
+
 import {
   ILLEGAL_CHARACTERS_KEY,
   CONTAINS_SPACES_KEY,
@@ -367,6 +369,7 @@ export {
   QuerySuggestionGetFnArgs,
   QuerySuggestionBasic,
   QuerySuggestionField,
+  MonacoCompatibleQuerySuggestion,
   AutocompleteStart,
 } from './autocomplete';
 
@@ -463,6 +466,7 @@ export {
   SearchError,
   SearchTimeoutError,
   PainlessError,
+  AnalyticEngineError,
 } from './search';
 
 export type { SearchSource } from './search';
@@ -526,6 +530,9 @@ export {
   useQueryStringManager,
   getEffectiveLanguageForAutoComplete,
   useCancelButtonTiming,
+  PPLAnalyzePanel,
+  runPPLAnalyzeInBackground,
+  cancelPPLAnalyze,
 } from './ui';
 
 /**
@@ -541,12 +548,14 @@ export {
   connectToQueryState,
   syncQueryStateWithUrl,
   useSyncQueryStateWithUrl,
+  getGlobalQueryUrlState,
   QueryState,
   getDefaultQuery,
   FilterManager,
   QueryStringContract,
   QueryStringManager,
   DatasetTypeConfig,
+  datasetTypeRequiresExplicitRun,
   DatasetService,
   DatasetServiceContract,
   LanguageConfig,
@@ -570,6 +579,14 @@ export {
   LanguageReference,
   DatasetIndexedViewsService,
   validateTimeRange,
+  getPPLAnalyzeResult$,
+  getPPLAnalyzeLoading$,
+  setPPLAnalyzeResult,
+  setPPLAnalyzeLoading,
+  setPPLAnalyzeOpen,
+  clearPPLAnalyzeResult,
+  isPPLAnalyzeOpen,
+  PPLAnalyzeResult,
 } from './query';
 
 export { useSavedQuery } from './ui/search_bar';
@@ -644,3 +661,95 @@ export {
 } from './ui/dataset_selector/configurator/schema_config';
 
 export { BaseResourceClient, ResourceClientFactory, ResourceClientCreator } from './resources';
+
+export {
+  attachPPLValidationContext,
+  attachPPLGrammarRefresh,
+  syncPPLValidationContext,
+} from './ui/query_editor/validation_context';
+export {
+  syncPPLLintContext,
+  attachPPLContexts,
+  cleanupPPLContexts,
+  PPLDetachRefs,
+} from './ui/query_editor/lint_context';
+export {
+  buildPPLLintContext,
+  extractFieldNames,
+  extractFieldMetadata,
+} from './ppl_lint/lint_context_builder';
+export { calciteSettingsCache } from './ppl_lint/calcite_settings_cache';
+export { patternsModeCache } from './ppl_settings/patterns_mode_cache';
+export { explainQueryPreparer } from './ppl_lint/explain_query_preparer';
+// Host metadata probes for the context-fed lint rules; both editor hosts call
+// them from their loadFields effect.
+export { fetchDisabledObjectFields } from './ppl_lint/disabled_object_fields';
+export { fetchVisibleIndices } from './ppl_lint/visible_indices';
+export type { LintFieldsCache } from './ppl_lint/lint_context_builder';
+export { lintRuntimePPLQuery } from './antlr/opensearch_ppl/runtime_lint';
+export { pplGrammarCache, shouldUseRuntimeGrammar } from './antlr/opensearch_ppl/ppl_grammar_cache';
+export { getAiAgentAvailableForDataSource } from './ppl_lint/ai_agent_availability';
+export { verifyPerformanceFixOutcome } from './ppl_lint/verify_performance_fix_outcome';
+
+// AI lint-fix flow, shared by every editor host. A host supplies a PPLLintFixHost
+// descriptor and an apply handler; the session store, candidate evaluator, silent
+// test tool, and approve card are common.
+export {
+  armPPLLintFixRequest,
+  cleanupPPLLintFixRequest,
+  clearPPLLintFixSession,
+  getPPLLintFixOutcome,
+  getPPLLintFixSession,
+  isPPLLintFixFlowActive,
+  markPPLLintFixApplied,
+  markPPLLintFixDismissed,
+  markPPLLintFixFailed,
+  storePPLLintFixSession,
+  subscribePPLLintFixOutcome,
+} from './chat_tools/ppl_lint_fix_session';
+export type {
+  PPLLintFixOutcome,
+  PPLLintFixSession,
+  RemovePPLLintFixContextById,
+} from './chat_tools/ppl_lint_fix_session';
+export {
+  buildApplyToolDescription,
+  buildRetryContractMessage,
+  buildTestToolDescription,
+  PERFORMANCE_RULE_IDS,
+  PPL_LINT_FIX_APPLY_PARAMETERS,
+  PPL_LINT_FIX_TEST_PARAMETERS,
+} from './chat_tools/ppl_lint_fix_host';
+export type { PPLLintFixHost } from './chat_tools/ppl_lint_fix_host';
+export {
+  evaluatePPLLintFixCandidate,
+  runPPLLintFixTestTool,
+} from './chat_tools/evaluate_ppl_lint_fix_candidate';
+export type {
+  PPLLintFixCandidateEvaluation,
+  PPLLintFixTestToolResult,
+} from './chat_tools/evaluate_ppl_lint_fix_candidate';
+export {
+  PPLLintFixCard,
+  PPL_LINT_FIX_UI_BINDING,
+  resolveApprovedRequestId,
+} from './chat_tools/ppl_lint_fix_card';
+export type {
+  BoundPPLLintFixToolArgs,
+  PPLLintFixCardProps,
+  PPLLintFixToolArgs,
+} from './chat_tools/ppl_lint_fix_card';
+export type {
+  PPLLintFixApprovalArgs,
+  PPLLintFixRequestCategory,
+} from '../common/chat_tools/ppl_lint_fix_protocol';
+// Host-parameterized launch lifecycle: supersession of a prior request, a TTL
+// that expires an abandoned request, and serialized chat launches. Shared by
+// both editor hosts so Explore reuses it rather than reimplementing addContext
+// with no cleanup or expiry.
+export {
+  addPPLLintFixAssistantContext,
+  PPLLintFixLifecycle,
+} from './ui/query_editor/ppl_lint_fix_lifecycle';
+export type { PPLLintFixLaunchFailure } from './ui/query_editor/ppl_lint_fix_lifecycle';
+export { fetchColumnValues } from './antlr/shared/utils';

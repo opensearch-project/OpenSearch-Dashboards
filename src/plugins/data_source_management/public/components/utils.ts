@@ -15,7 +15,7 @@ import {
   HttpSetup,
 } from 'src/core/public';
 import { deepFreeze } from '@osd/std';
-import uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import {
   DataSourceAttributes,
   DataSourceConnectionType,
@@ -128,6 +128,7 @@ export const mergeDataSourcesWithConnections = (
       title: ds.title,
       description: ds.description,
       relatedConnections,
+      ...(ds.workspaces ? { workspaces: ds.workspaces } : {}),
     });
   });
 
@@ -165,9 +166,12 @@ export const fetchDataSourceConnections = async (
   showRemoteOpensearchConnection: boolean = false
 ) => {
   try {
-    const directQueryConnectionsPromises = dataSources.map((ds) =>
-      getDirectQueryConnections(ds.id, http!).catch(() => [])
-    );
+    const directQueryConnectionsPromises = dataSources
+      // Direct query (`_plugins/_query/_datasources`) is an OpenSearch SQL plugin
+      // feature. Elasticsearch clusters never expose it, so skip the call for them
+      // to avoid confusing errors/log noise. Mirrors `fetchRemoteClusterConnections`.
+      .filter((ds) => ds.type !== DataSourceEngineType.Elasticsearch)
+      .map((ds) => getDirectQueryConnections(ds.id, http!).catch(() => []));
     const directQueryConnectionsResult = await Promise.all(directQueryConnectionsPromises);
     const directQueryConnections = directQueryConnectionsResult.flat();
     const localClusterConnections =
@@ -183,7 +187,7 @@ export const fetchDataSourceConnections = async (
       remoteClusterConnections,
       localClusterConnections
     );
-  } catch (error) {
+  } catch {
     notifications?.toasts.addDanger(
       i18n.translate('dataSourcesManagement.fetchDataSourceConnections', {
         defaultMessage: 'Cannot fetch data sources',
@@ -247,11 +251,17 @@ export async function getDataSources(savedObjectsClient: SavedObjectsClientContr
             datasourceversion,
             type,
             installedplugins,
+            ...(source.workspaces ? { workspaces: source.workspaces } : {}),
           };
         }) || []
     );
 }
 
+/**
+ * Loads every `data-connection` saved object with all its attributes. Don't narrow this with a
+ * `fields` projection: the connections table reads `description`, and a registered direct query
+ * connection flow's `ownsConnection` may read any attribute.
+ */
 export async function getDataConnections(savedObjectsClient: SavedObjectsClientContract) {
   return savedObjectsClient
     .find<DataConnectionSavedObjectAttributes>({
@@ -516,7 +526,7 @@ export const isValidUrl = (endpoint: string) => {
   try {
     const url = new URL(endpoint);
     return Boolean(url) && (url.protocol === 'http:' || url.protocol === 'https:');
-  } catch (e) {
+  } catch {
     return false;
   }
 };
@@ -584,31 +594,27 @@ export const dataSourceOptionGroupLabel = deepFreeze<Readonly<DataSourceOptionGr
 });
 
 export const [getApplication, setApplication] = createGetterSetter<ApplicationStart>('Application');
-export const [getUiSettings, setUiSettings] = createGetterSetter<CoreStart['uiSettings']>(
-  'UiSettings'
-);
-export const [getWorkspaces, setWorkspaces] = createGetterSetter<CoreStart['workspaces']>(
-  'Workspaces'
-);
+export const [getUiSettings, setUiSettings] =
+  createGetterSetter<CoreStart['uiSettings']>('UiSettings');
+export const [getWorkspaces, setWorkspaces] =
+  createGetterSetter<CoreStart['workspaces']>('Workspaces');
 
 export interface HideLocalCluster {
   enabled: boolean;
 }
 
-export const [getHideLocalCluster, setHideLocalCluster] = createGetterSetter<HideLocalCluster>(
-  'HideLocalCluster'
-);
+export const [getHideLocalCluster, setHideLocalCluster] =
+  createGetterSetter<HideLocalCluster>('HideLocalCluster');
 
 // This will maintain an unified data source selection instance among components and export it to other plugin.
-const [getDataSourceSelectionInstance, setDataSourceSelection] = createGetterSetter<
-  DataSourceSelectionService
->('DataSourceSelectionService');
+const [getDataSourceSelectionInstance, setDataSourceSelection] =
+  createGetterSetter<DataSourceSelectionService>('DataSourceSelectionService');
 
 const getDataSourceSelection = () => {
   try {
     // Usually set will be executed in the setup of DSM.
     return getDataSourceSelectionInstance();
-  } catch (e) {
+  } catch {
     // Since createGetterSetter doesn't support default value and will throw error if not found.
     // As dataSourceSelection isn't main part of data selector, will use a default to fallback safely.
     return defaultDataSourceSelection;
@@ -617,7 +623,7 @@ const getDataSourceSelection = () => {
 export { getDataSourceSelection, setDataSourceSelection };
 
 export const generateComponentId = () => {
-  return uuid.v4();
+  return uuidv4();
 };
 
 export const formatError = (name: string, message: string, details: string) => {

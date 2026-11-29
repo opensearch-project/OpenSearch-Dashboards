@@ -82,7 +82,7 @@ export const SpanDetailTabs: React.FC<SpanDetailTabsProps> = ({
   }, [selectedSpan]);
 
   // Filter logs for the selected span from datasetLogs
-  const spanLogs = useMemo(() => {
+  useMemo(() => {
     if (!selectedSpan?.spanId || Object.keys(datasetLogs).length === 0) return [];
 
     // Combine all logs from all datasets and filter by span ID
@@ -235,7 +235,7 @@ export const SpanDetailTabs: React.FC<SpanDetailTabsProps> = ({
         </EuiFlexGroup>
 
         <EuiSpacer size="s" />
-        <EuiTabs size="l">
+        <EuiTabs size="l" display="condensed">
           {tabs.map((tab) => (
             <EuiTab
               key={tab.id}

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { i18n } from '@osd/i18n';
 import { cloneDeep } from 'lodash';
 import { EuiPopover, EuiButtonEmpty, EuiIcon, EuiText } from '@elastic/eui';
@@ -29,7 +29,15 @@ import { useTimeFilter } from '../../utils';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { RootState } from '../../../../application/utils/state_management/store';
 import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import {
+  datasetRequiresExplicitRun,
+  stageQueryForExplicitRun,
+} from '../../../../application/utils/requires_explicit_run';
 import { useEditorText, useSetEditorTextWithQuery } from '../../../../application/hooks';
+import {
+  getDatasetForSavedQuery,
+  getStoredSavedQueryDataset,
+} from '../../../../application/utils/saved_query_dataset';
 import './save_query.scss';
 
 export const SaveQueryButton = () => {
@@ -45,6 +53,8 @@ export const SaveQueryButton = () => {
 
   // Get current saved query ID from Redux state
   const currentSavedQueryId = useSelector((state: RootState) => state.legacy.savedQuery);
+  const store = useStore();
+  const latestLoadRef = useRef(0);
 
   // Get the actual saved query object if we have an ID
   const [currentSavedQuery, setCurrentSavedQuery] = useState<SavedQuery | undefined>();
@@ -74,10 +84,14 @@ export const SaveQueryButton = () => {
       if (!query) return;
       const clonedQuery = cloneDeep(query);
       delete clonedQuery.dataset;
+      // An index pattern's or index's query is saved without its dataset; another type's keeps it.
+      const datasetToSave = getDatasetForSavedQuery(query.dataset);
+      if (datasetToSave) clonedQuery.dataset = datasetToSave;
 
+      const editorText = getEditorText();
       const queryToSave = {
         ...clonedQuery,
-        query: getEditorText(),
+        query: editorText || String(services.data.query.queryString.getQuery().query || ''),
       };
 
       const attributes: any = {
@@ -116,8 +130,8 @@ export const SaveQueryButton = () => {
       setIsPopoverOpen(false);
     } catch (error) {
       services.notifications.toasts.addDanger(
-        i18n.translate('explore.queryPanel.saveQuery.failedToSaveQuery', {
-          defaultMessage: 'An error occured while saving your query{errorMessage}',
+        i18n.translate('explore.editor.queryPanel.saveQuery.saveQueryFailure', {
+          defaultMessage: 'An error occurred while saving your query{errorMessage}',
           values: { errorMessage: error.message ? `: ${error.message}` : '' },
         })
       );
@@ -126,16 +140,49 @@ export const SaveQueryButton = () => {
   };
 
   const handleLoadSavedQuery = useCallback(
-    (savedQuery: SavedQuery) => {
-      dispatch(setSavedQuery(savedQuery.id));
-      dispatch(setQueryState(savedQuery.attributes.query));
-      dispatch(
-        loadQueryActionCreator(
-          services,
-          setEditorTextWithQuery,
-          savedQuery.attributes.query.query as string
-        )
+    async (savedQuery: SavedQuery) => {
+      const queryString = services.data?.query?.queryString;
+      // A load reads the saved object again before it applies anything, so a later pick can resolve
+      // first: only the latest pick applies, and the dataset on screen is read once it resolves.
+      const loadId = ++latestLoadRef.current;
+      // A query saved with its dataset (not an index pattern or index) loads on that dataset, in
+      // its language. Others load on the dataset on screen, as before.
+      const storedDataset = await getStoredSavedQueryDataset(
+        savedQueryService,
+        queryString,
+        savedQuery
       );
+      if (loadId !== latestLoadRef.current) return;
+      const currentDataset = (store.getState() as RootState).query?.dataset;
+      const switchesDataset =
+        !!storedDataset &&
+        (storedDataset.id !== currentDataset?.id || storedDataset.type !== currentDataset?.type);
+      // Only a switch takes the stored dataset. The stored copy holds just the fields the saved
+      // query mapping has, so for the dataset already on screen the live one is kept: replacing it
+      // with the copy would be taken for a dataset change (clearing the results and re-running)
+      // and would drop the fields the copy doesn't carry.
+      const loadedDataset =
+        storedDataset && !switchesDataset
+          ? (currentDataset ?? storedDataset)
+          : (storedDataset ?? savedQuery.attributes.query?.dataset);
+
+      dispatch(setSavedQuery(savedQuery.id));
+      dispatch(setQueryState({ ...savedQuery.attributes.query, dataset: loadedDataset }));
+      if (switchesDataset) {
+        // The dataset change clears the results and runs the query, unless the dataset requires
+        // an explicit Run (see the dataset change middleware): only the editor is set here.
+        setEditorTextWithQuery(savedQuery.attributes.query.query as string);
+      } else {
+        dispatch(
+          // @ts-expect-error TS2345 TODO(ts-error): fixme
+          loadQueryActionCreator(
+            services,
+            setEditorTextWithQuery,
+            savedQuery.attributes.query.query as string,
+            loadedDataset
+          )
+        );
+      }
 
       if (savedQuery.attributes.timefilter && timeFilter) {
         dispatch(
@@ -150,10 +197,26 @@ export const SaveQueryButton = () => {
       }
 
       setIsPopoverOpen(false);
+      // A dataset type that requires an explicit Run waits for the user.
+      if (datasetRequiresExplicitRun(queryString, loadedDataset)) {
+        // Nothing runs to apply the saved time range to the time picker: apply it here, so the
+        // picker shows the range the staged query runs on.
+        if (savedQuery.attributes.timefilter && typeof timeFilter?.setTime === 'function') {
+          timeFilter.setTime({
+            from: savedQuery.attributes.timefilter.from,
+            to: savedQuery.attributes.timefilter.to,
+          });
+        }
+        dispatch(clearResults());
+        stageQueryForExplicitRun(dispatch);
+        return;
+      }
+      if (switchesDataset) return;
       dispatch(clearResults());
+      // @ts-expect-error TS2345 TODO(ts-error): fixme
       dispatch(executeQueries({ services }));
     },
-    [dispatch, services, setEditorTextWithQuery, timeFilter]
+    [dispatch, services, setEditorTextWithQuery, timeFilter, savedQueryService, store]
   );
 
   const handleClearSavedQuery = useCallback(() => {

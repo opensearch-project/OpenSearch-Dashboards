@@ -2,7 +2,7 @@
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
  */
-import uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { DashboardStart } from 'src/plugins/dashboard/public';
 import { getDashboardVersion } from '../../../application/legacy/discover/opensearch_dashboards_services';
 import { DashboardUrlGeneratorState } from '../../../../../dashboard/public';
@@ -13,6 +13,7 @@ interface PanelConfig {
   version: string;
   type: string;
   panelIndex: string;
+  embeddableConfig?: Record<string, unknown>;
   gridData: {
     x: number;
     y: number;
@@ -30,7 +31,7 @@ export const addToDashboard = async (
     newDashboardName?: string;
     createDashboardOptions?: {
       isTitleDuplicateConfirmed: boolean;
-      onTitleDuplicate: () => void;
+      onTitleDuplicate?: () => void;
     };
     existingDashboardId?: string;
   }
@@ -66,12 +67,15 @@ export const addToDashboard = async (
     }
   }
 
-  const panelIndex = uuid.v4();
+  const panelIndex = uuidv4();
   panels.push({
     version,
     id: obj.id,
     type: obj.type,
     panelIndex,
+    // As the dashboard saves panels itself. Without it the dashboard reads the panel as changed
+    // when it loads, and marks the just-saved dashboard as having unsaved changes.
+    embeddableConfig: {},
     gridData: {
       i: panelIndex,
       x,

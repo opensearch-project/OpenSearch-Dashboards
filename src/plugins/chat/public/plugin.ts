@@ -9,6 +9,7 @@ import { EuiText } from '@elastic/eui';
 import { debounceTime, distinctUntilChanged, map } from 'rxjs/operators';
 import { Subscription } from 'rxjs';
 
+import { safeSetItem } from '@osd/std';
 import {
   CoreSetup,
   CoreStart,
@@ -16,14 +17,24 @@ import {
   PluginInitializerContext,
   ChatWindowState,
 } from '../../../core/public';
-import { ChatPluginSetup, ChatPluginStart, AppPluginStartDependencies } from './types';
+import {
+  ChatPluginSetup,
+  ChatPluginStart,
+  AppPluginStartDependencies,
+  ChatLayoutMode,
+} from './types';
 import { ChatService } from './services/chat_service';
-import { ChatHeaderButton, ChatLayoutMode } from './components/chat_header_button';
+import { ChatHeaderButton } from './components/chat_header_button';
 import { toMountPoint } from '../../opensearch_dashboards_react/public';
 import { SuggestedActionsService } from './services/suggested_action';
 import { isChatEnabled } from '../common/chat_capabilities';
 import { CommandRegistryService } from './services/command_registry_service';
 import { ConfirmationService } from './services/confirmation_service';
+import { HumanInputService } from './services/human_input_service';
+import { createAskUserAction } from './services/ask_user_action';
+import { AssistantActionService } from '../../context_provider/public';
+import { AgenticMemoryProvider } from './services/agentic_memory_provider';
+import { ChatMountService } from './services/chat_mount_service';
 
 const isValidChatWindowState = (test: unknown): test is ChatWindowState => {
   const state = test as ChatWindowState | null;
@@ -31,8 +42,9 @@ const isValidChatWindowState = (test: unknown): test is ChatWindowState => {
     typeof state === 'object' &&
     !!state &&
     typeof state.isWindowOpen === 'boolean' &&
-    [ChatLayoutMode.SIDECAR, ChatLayoutMode.FULLSCREEN].includes(state.windowMode) &&
-    typeof state.paddingSize === 'number'
+    (ChatLayoutMode.SIDECAR === state.windowMode ||
+      state.windowMode === ChatLayoutMode.FULLSCREEN) &&
+    (typeof state.paddingSize === 'number' || typeof state.paddingSize === 'undefined')
   );
 };
 
@@ -45,18 +57,26 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
   private suggestedActionsService = new SuggestedActionsService();
   private commandRegistryService = new CommandRegistryService();
   private confirmationService = new ConfirmationService();
+  private humanInputService = new HumanInputService();
+  private chatMountService?: ChatMountService;
   private paddingSizeSubscription?: Subscription;
-  private unsubscribeWindowStateChange?: () => void;
+  private windowStateChangeSubscription?: Subscription;
+  private autoFocusWindowOpenSubscription?: () => void;
+  private autoFocusWindowCloseSubscription?: () => void;
   private coreSetup?: CoreSetup;
 
   constructor(private initializerContext: PluginInitializerContext) {}
 
-  private setupChatbotWindowState({ overlays }: Pick<CoreStart, 'overlays'>) {
+  private setupChatbotWindowState({
+    overlays,
+    chat,
+    chrome,
+  }: Pick<CoreStart, 'overlays' | 'chat' | 'chrome'>) {
     if (!this.chatService) {
       throw new Error('Chat service not initialized.');
     }
     const WINDOW_STATE_KEY = 'chat.windowState';
-    let storeState;
+    let storeState: unknown;
     try {
       const stateString = window.localStorage.getItem(WINDOW_STATE_KEY);
       if (stateString) {
@@ -65,9 +85,30 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
       // eslint-disable-next-line no-empty
     } catch {}
 
+    // Chat-input auto-focus wiring (UI concern, kept local to this plugin —
+    // see ChatService#shouldAutoFocusInput$ for the rationale). `onWindowOpen`
+    // fires synchronously off the underlying BehaviorSubject, so bracketing
+    // both bootstrap branches below (restore, and first-visit default open)
+    // with `isBootstrapping` lets us tell them apart from every other
+    // (explicit) open: the header "Ask AI" button, workspace quick-start, and
+    // sendMessageWithWindow all go through `core.chat.openWindow()`, never
+    // through this bootstrap path.
+    let isBootstrapping = false;
+    this.autoFocusWindowOpenSubscription = chat.onWindowOpen(() => {
+      this.chatService?.setShouldAutoFocusInput(!isBootstrapping);
+    });
+    this.autoFocusWindowCloseSubscription = chat.onWindowClose(() => {
+      this.chatService?.setShouldAutoFocusInput(false);
+    });
+
+    isBootstrapping = true;
     if (isValidChatWindowState(storeState)) {
-      this.chatService.setWindowState(storeState);
+      chat.setWindowState(storeState);
+    } else {
+      // First visit or no stored state — open chat by default
+      chat.setWindowState({ isWindowOpen: true });
     }
+    isBootstrapping = false;
 
     this.paddingSizeSubscription = overlays.sidecar
       .getSidecarConfig$()
@@ -77,11 +118,11 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
         distinctUntilChanged()
       )
       .subscribe((paddingSize) => {
-        this.chatService?.setWindowState({ paddingSize });
+        chat?.setWindowState({ paddingSize });
       });
 
-    this.unsubscribeWindowStateChange = this.chatService.onWindowStateChange((newWindowState) => {
-      window.localStorage.setItem(WINDOW_STATE_KEY, JSON.stringify(newWindowState));
+    this.windowStateChangeSubscription = chat.getWindowState$().subscribe((newWindowState) => {
+      safeSetItem(window.localStorage, WINDOW_STATE_KEY, JSON.stringify(newWindowState));
     });
   }
 
@@ -104,7 +145,11 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
 
   public start(core: CoreStart, deps: AppPluginStartDependencies): ChatPluginStart {
     // Get plugin configuration (same as original implementation)
-    const chatConfig = this.initializerContext.config.get<{ enabled: boolean; agUiUrl?: string }>();
+    const chatConfig = this.initializerContext.config.get<{
+      enabled: boolean;
+      agUiUrl?: string;
+      mlCommonsAgentId?: string;
+    }>();
     const contextProviderConfig = deps.contextProvider ? { enabled: true } : { enabled: false };
 
     // Check enablement using the unified logic
@@ -115,7 +160,12 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
     );
 
     // Always initialize chat service - core service handles enablement
-    this.chatService = new ChatService(core.uiSettings, core.chat, core.workspaces);
+    this.chatService = new ChatService(
+      core.uiSettings,
+      core.chat,
+      core.workspaces,
+      core.savedObjects.client
+    );
 
     if (!isEnabled) {
       return {
@@ -129,10 +179,49 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
         // Only business logic operations
         sendMessage: this.chatService.sendMessage.bind(this.chatService),
         sendMessageWithWindow: this.chatService.sendMessageWithWindow.bind(this.chatService),
-        openWindow: this.chatService.openWindow.bind(this.chatService),
-        closeWindow: this.chatService.closeWindow.bind(this.chatService),
+        setSessionDataSourceList: (dataSourceId: string | undefined) => {
+          this.chatService?.setSessionDataSourceList(dataSourceId);
+        },
       });
     }
+
+    // Set up agentic memory provider only if ML Commons agent ID is configured
+    if (this.coreSetup?.chat?.setMemoryProvider && chatConfig.mlCommonsAgentId) {
+      try {
+        const agenticMemoryProvider = new AgenticMemoryProvider(
+          core.http,
+          () => this.chatService?.peekCurrentDataSourceId() ?? Promise.resolve(undefined)
+        );
+        this.coreSetup.chat.setMemoryProvider(agenticMemoryProvider);
+      } catch (error) {
+        // If agentic memory provider setup fails, fall back to default LocalStorageMemoryProvider
+        // eslint-disable-next-line no-console
+        console.warn('Failed to set up agentic memory provider, using default:', error);
+      }
+    }
+
+    // Register the `ask_user` human-in-the-loop tool eagerly, before any
+    // conversation replay can run. The AssistantActionService is a
+    // process-wide singleton, so registering here (rather than in a React
+    // effect) guarantees `hasAction('ask_user')` is true when
+    // `injectUnfinishedToolCallEvents` decides whether to replay an unfinished
+    // question on reload — closing the effect-ordering race.
+    AssistantActionService.getInstance().registerAction(
+      createAskUserAction(this.humanInputService)
+    );
+
+    this.chatMountService = new ChatMountService();
+
+    this.chatMountService.start({
+      core,
+      chatService: this.chatService!,
+      contextProvider: deps.contextProvider,
+      charts: deps.charts,
+      suggestedActionsService: this.suggestedActionsService!,
+      starterSuggestionsService: deps.starterSuggestions,
+      confirmationService: this.confirmationService,
+      humanInputService: this.humanInputService,
+    });
 
     // Register chat button in header with conditional visibility
     core.chrome.navControls.registerPrimaryHeaderRight({
@@ -144,11 +233,6 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
         const mountPoint = toMountPoint(
           React.createElement(ChatHeaderButton, {
             core,
-            chatService: this.chatService!,
-            contextProvider: deps.contextProvider,
-            charts: deps.charts,
-            suggestedActionsService: this.suggestedActionsService!,
-            confirmationService: this.confirmationService,
           })
         );
         unmountComponent = mountPoint(element);
@@ -162,27 +246,43 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
       },
     });
 
+    const sendGlobalSearchMessage = async (content: string) => {
+      await this.chatService!.sendMessageWithWindow(content, [], { clearConversation: true });
+    };
+
     core.chrome.globalSearch.registerSearchCommand({
       id: 'AI_CHATBOT_COMMAND',
       type: 'ACTIONS',
       inputPlaceholder: i18n.translate('chat.globalSearch.chatWithAI.placeholder', {
         defaultMessage: 'Search or chat with AI',
       }),
-      run: async () => [
-        React.createElement(
-          EuiText,
+      run: async (query: string) => {
+        if (!query) {
+          return [];
+        }
+
+        return [
           {
-            size: 'xs',
-            color: 'subdued',
+            id: 'chat-with-ai',
+            label: i18n.translate('chat.globalSearch.chatWithAI.actionLabel', {
+              defaultMessage: 'Chat with AI',
+            }),
+            content: React.createElement(
+              EuiText,
+              {
+                size: 'xs',
+                color: 'subdued',
+              },
+              i18n.translate('chat.globalSearch.chatWithAI.hints', {
+                defaultMessage: 'Press Enter to chat with AI',
+              })
+            ),
+            placement: 'trailing',
+            execute: () => sendGlobalSearchMessage(query),
           },
-          i18n.translate('chat.globalSearch.chatWithAI.hints', {
-            defaultMessage: 'Press Enter to chat with AI',
-          })
-        ),
-      ],
-      action: async ({ content }: { content: string }) => {
-        await this.chatService!.sendMessageWithWindow(content, [], { clearConversation: true });
+        ];
       },
+      action: ({ content }: { content: string }) => sendGlobalSearchMessage(content),
     });
 
     this.setupChatbotWindowState(core);
@@ -193,9 +293,14 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
   }
 
   public stop() {
+    this.chatMountService?.stop();
     this.paddingSizeSubscription?.unsubscribe();
-    this.unsubscribeWindowStateChange?.();
+    this.windowStateChangeSubscription?.unsubscribe();
+    this.autoFocusWindowOpenSubscription?.();
+    this.autoFocusWindowCloseSubscription?.();
     this.chatService?.destroy();
     this.confirmationService.cleanAll();
+    this.humanInputService.cleanAll();
+    AssistantActionService.getInstance().unregisterAction('ask_user');
   }
 }

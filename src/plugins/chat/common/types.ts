@@ -16,6 +16,8 @@ export type {
   UserMessage,
   ToolMessage,
   Role,
+  TextInputContent,
+  InputContent,
 } from '../../../core/public/chat';
 
 // Zod schemas for runtime validation - these ensure the core types are followed
@@ -31,9 +33,11 @@ export const ToolCallSchema = z.object({
 });
 
 // AG-UI Protocol: Input content schemas for multimodal content (text + images)
+// name marks a msg as a machine-only payload — hidden from the conversation view
 export const TextInputContentSchema = z.object({
   type: z.literal('text'),
   text: z.string(),
+  name: z.string().optional(),
 });
 
 export const BinaryInputContentSchema = z.object({
@@ -43,9 +47,26 @@ export const BinaryInputContentSchema = z.object({
   url: z.string().optional(),
   data: z.string().optional(),
   filename: z.string().optional(),
+  name: z.string().optional(),
 });
 
-export const InputContentSchema = z.union([TextInputContentSchema, BinaryInputContentSchema]);
+export const InputContentSourceSchema = z.union([
+  z.object({ type: z.literal('data'), value: z.string(), mimeType: z.string() }),
+  z.object({ type: z.literal('url'), value: z.string(), mimeType: z.string().optional() }),
+]);
+
+export const ImageInputContentSchema = z.object({
+  type: z.literal('image'),
+  source: InputContentSourceSchema,
+  metadata: z.record(z.unknown()).optional(),
+  name: z.string().optional(),
+});
+
+export const InputContentSchema = z.union([
+  TextInputContentSchema,
+  BinaryInputContentSchema,
+  ImageInputContentSchema,
+]);
 
 export const BaseMessageSchema = z.object({
   id: z.string(),
@@ -62,6 +83,10 @@ export const DeveloperMessageSchema = BaseMessageSchema.extend({
 export const SystemMessageSchema = BaseMessageSchema.extend({
   role: z.literal('system'),
   content: z.string(),
+  title: z.string().optional(),
+  toolCallId: z.string().optional(),
+  canResend: z.boolean().optional(),
+  toolResult: z.any().optional(),
 });
 
 export const AssistantMessageSchema = BaseMessageSchema.extend({
@@ -80,7 +105,6 @@ export const ToolMessageSchema = z.object({
   content: z.string(),
   role: z.literal('tool'),
   toolCallId: z.string(),
-  error: z.string().optional(),
 });
 
 export const MessageSchema = z.discriminatedUnion('role', [

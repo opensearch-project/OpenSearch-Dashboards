@@ -31,6 +31,16 @@
 import { Optional } from '@osd/utility-types';
 import { EmbeddableInput, SavedObjectEmbeddableInput } from '..';
 
+export interface ContainerInfo {
+  containerName: string;
+  containerId: string;
+  /**
+   * Opaque context passed through an editor without interpretation and returned
+   * in {@link EmbeddablePackageState}.
+   */
+  containerData?: Record<string, unknown>;
+}
+
 /**
  * A state package that contains information an editor will need to create or edit an embeddable then redirect back.
  * @public
@@ -39,6 +49,7 @@ export interface EmbeddableEditorState {
   originatingApp: string;
   embeddableId?: string;
   valueInput?: EmbeddableInput;
+  containerInfo?: ContainerInfo;
 }
 
 export function isEmbeddableEditorState(state: unknown): state is EmbeddableEditorState {
@@ -53,6 +64,8 @@ export interface EmbeddablePackageState {
   type: string;
   input: Optional<EmbeddableInput, 'id'> | Optional<SavedObjectEmbeddableInput, 'id'>;
   embeddableId?: string;
+  /** Includes the container context supplied when the editor was opened. */
+  containerInfo?: ContainerInfo;
 }
 
 export function isEmbeddablePackageState(state: unknown): state is EmbeddablePackageState {

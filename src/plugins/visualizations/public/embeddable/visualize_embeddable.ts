@@ -79,8 +79,6 @@ import {
 } from '../../../vis_augmenter/public';
 import { VisSavedObject } from '../types';
 
-const getKeys = <T extends {}>(o: T): Array<keyof T> => Object.keys(o) as Array<keyof T>;
-
 export interface VisualizeEmbeddableConfiguration {
   vis: Vis;
   indexPatterns?: IIndexPattern[];
@@ -109,6 +107,13 @@ export interface VisualizeOutput extends EmbeddableOutput {
   editUrl: string;
   indexPatterns?: IIndexPattern[];
   visTypeName: string;
+  /**
+   * Whether the visualization is backed by a data source whose engine type is unsupported by
+   * features that require a DSL-queryable data source (e.g. "Ask AI"). Resolved asynchronously
+   * once after construction; `undefined` until resolution completes, in which case consumers
+   * should fail open.
+   */
+  usesUnsupportedEngineDataSource?: boolean;
 }
 
 export type VisualizeSavedObjectAttributes = SavedObjectAttributes & {
@@ -123,12 +128,15 @@ type ExpressionLoader = InstanceType<ExpressionsStart['ExpressionLoader']>;
 
 export class VisualizeEmbeddable
   extends Embeddable<VisualizeInput, VisualizeOutput>
-  implements ReferenceOrValueEmbeddable<VisualizeByValueInput, VisualizeByReferenceInput> {
+  implements ReferenceOrValueEmbeddable<VisualizeByValueInput, VisualizeByReferenceInput>
+{
   private handler?: ExpressionLoader;
   private timefilter: TimefilterContract;
   private timeRange?: TimeRange;
   private query?: Query;
   private filters?: Filter[];
+  // A data fetch was requested while not visible and must run once visible again.
+  private pendingFetchOnResume: boolean = false;
   private visCustomizations?: Pick<VisualizeInput, 'vis' | 'table'>;
   private subscriptions: Subscription[] = [];
   private expression: string = '';
@@ -237,11 +245,20 @@ export class VisualizeEmbeddable
         this.visCustomizations = visCustomizations;
         // Turn this off or the uiStateChangeHandler will fire for every modification.
         this.vis.uiState.off('change', this.uiStateChangeHandler);
-        this.vis.uiState.clearAllKeys();
+        // Reset back to the saved viz defaults before re-applying. clearAllKeys
+        // would null _mergedState entries for any key in _changedState, dropping
+        // saved siblings (e.g. custom slice colors when the dashboard panel only
+        // overrides legendOpen).
+        this.resetUiStateChanges();
         if (visCustomizations.vis) {
-          this.vis.uiState.set('vis', visCustomizations.vis);
-          getKeys(visCustomizations).forEach((key) => {
-            this.vis.uiState.set(key, visCustomizations[key]);
+          // Apply each property of input.vis individually. set('vis', input.vis)
+          // would replace the entire 'vis' subtree in _mergedState and lose any
+          // saved sibling keys not present in input.vis.
+          Object.keys(visCustomizations.vis).forEach((subKey) => {
+            this.vis.uiState.set(
+              `vis.${subKey}`,
+              (visCustomizations.vis as Record<string, unknown>)[subKey]
+            );
           });
         }
         if (visCustomizations.table) {
@@ -250,8 +267,23 @@ export class VisualizeEmbeddable
         this.vis.uiState.on('change', this.uiStateChangeHandler);
       }
     } else if (this.parent) {
-      this.vis.uiState.clearAllKeys();
+      this.resetUiStateChanges();
     }
+  }
+
+  private resetUiStateChanges() {
+    Object.keys(this.vis.uiState.getChanges()).forEach((key) => {
+      const before = this.vis.uiState.get(key);
+      this.vis.uiState.reset(key);
+      // PersistedState.reset() restores a key to its saved default, but it cannot
+      // clear a top-level key that has no saved default (its cleanPath is a no-op
+      // for top-level keys). When there is nothing to restore, reset() leaves the
+      // dashboard override in place, so explicitly null the key out to fall back
+      // to the saved/auto defaults (mirrors the previous clearAllKeys behavior).
+      if (_.isEqual(before, this.vis.uiState.get(key))) {
+        this.vis.uiState.set(key, null);
+      }
+    });
   }
 
   public async handleChanges() {
@@ -277,6 +309,13 @@ export class VisualizeEmbeddable
       dirty = true;
     }
 
+    // Resume edge: flush the fetch owed while hidden. The dirty checks above can
+    // report clean because inputs were already synced into this.* while hidden.
+    if (this.pendingFetchOnResume && this.input.isVisible !== false) {
+      this.pendingFetchOnResume = false;
+      dirty = true;
+    }
+
     if (this.vis.description && this.domNode) {
       this.domNode.setAttribute('data-description', this.vis.description);
     }
@@ -297,7 +336,9 @@ export class VisualizeEmbeddable
 
   onContainerRender = () => {
     this.renderComplete.dispatchComplete();
-    this.updateOutput({ loading: false, error: undefined });
+    // A successful render means the data source is DSL-queryable, so it is not an unsupported
+    // (e.g. AnalyticEngine) engine. Clear any previously-set flag.
+    this.updateOutput({ loading: false, error: undefined, usesUnsupportedEngineDataSource: false });
   };
 
   onContainerError = (error: ExpressionRenderError) => {
@@ -305,7 +346,15 @@ export class VisualizeEmbeddable
       this.abortController.abort();
     }
     this.renderComplete.dispatchError();
-    this.updateOutput({ loading: false, error });
+    // Visualizations backed by an unsupported (AnalyticEngine / PPL-only) data source fail to render
+    // as DSL. Detect that here and publish it on the output so actions (e.g. "Ask AI") can gate
+    // synchronously without their own data-source lookups. Covers any viz type whose AnalyticEngine
+    // failure surfaces as a render error (agg-based, Timeline, Vega, TSVB).
+    this.updateOutput({
+      loading: false,
+      error,
+      usesUnsupportedEngineDataSource: error?.name === 'AnalyticEngineError',
+    });
   };
 
   /**
@@ -406,6 +455,15 @@ export class VisualizeEmbeddable
   };
 
   private async updateHandler() {
+    // Pause fetching while not visible (e.g. a collapsed section); record the
+    // owed fetch and flush it once on resume. Read the input directly so the
+    // auto-refresh path (which bypasses handleChanges) is covered too. See
+    // EmbeddableInput.isVisible.
+    if (this.input.isVisible === false) {
+      this.pendingFetchOnResume = true;
+      return;
+    }
+
     const expressionParams: IExpressionLoaderParams = {
       searchContext: {
         timeRange: this.timeRange,

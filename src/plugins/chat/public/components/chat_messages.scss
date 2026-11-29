@@ -3,7 +3,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   padding: 8px 0;
 
   &--fullscreen {
@@ -53,6 +53,7 @@
     gap: 8px;
     width: 100%;
     max-width: 320px;
+    margin-bottom: 16px;
   }
 
   &__suggestionCard {
@@ -83,8 +84,13 @@
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes pulse {

@@ -29,7 +29,7 @@
  */
 
 import moment from 'moment-timezone';
-import { UiSettingsParams } from '../../../types';
+import { UiSettingScope, UiSettingsParams } from '../../../types';
 import { getDateFormatSettings } from './date_formats';
 
 describe('accessibility settings', () => {
@@ -38,18 +38,32 @@ describe('accessibility settings', () => {
   const getValidationFn = (setting: UiSettingsParams) => (value: any) =>
     setting.schema.validate(value);
 
+  describe('scopes', () => {
+    it('lets each user override how and where dates are displayed, with a shared default', () => {
+      for (const key of ['dateFormat', 'dateNanosFormat', 'dateFormat:tz', 'dateFormat:dow']) {
+        expect(dateFormatSettings[key].scope).toEqual([UiSettingScope.USER, UiSettingScope.GLOBAL]);
+      }
+    });
+
+    it('keeps the scaled date format shared', () => {
+      expect(dateFormatSettings['dateFormat:scaled'].scope).toBeUndefined();
+    });
+  });
+
   describe('dateFormat', () => {
     const validate = getValidationFn(dateFormatSettings.dateFormat);
 
     it('should only accept string values', () => {
       expect(() => validate('some format')).not.toThrow();
 
-      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [number]"`
-      );
-      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [boolean]"`
-      );
+      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [number]
+        Cause: expected value of type [string] but got [number]"
+      `);
+      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [boolean]
+        Cause: expected value of type [string] but got [boolean]"
+      `);
     });
   });
 
@@ -60,10 +74,14 @@ describe('accessibility settings', () => {
       expect(() => validate('Browser')).not.toThrow();
       expect(() => validate('UTC')).not.toThrow();
 
-      expect(() => validate('EST')).toThrowErrorMatchingInlineSnapshot(`"Invalid timezone: EST"`);
-      expect(() => validate('random string')).toThrowErrorMatchingInlineSnapshot(
-        `"Invalid timezone: random string"`
-      );
+      expect(() => validate('EST')).toThrowErrorMatchingInlineSnapshot(`
+        "Invalid timezone: EST
+        Cause: Invalid timezone: EST"
+      `);
+      expect(() => validate('random string')).toThrowErrorMatchingInlineSnapshot(`
+        "Invalid timezone: random string
+        Cause: Invalid timezone: random string"
+      `);
     });
   });
 
@@ -73,12 +91,14 @@ describe('accessibility settings', () => {
     it('should only accept string values', () => {
       expect(() => validate('some format')).not.toThrow();
 
-      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [number]"`
-      );
-      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [boolean]"`
-      );
+      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [number]
+        Cause: expected value of type [string] but got [number]"
+      `);
+      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [boolean]
+        Cause: expected value of type [string] but got [boolean]"
+      `);
     });
   });
 
@@ -89,12 +109,14 @@ describe('accessibility settings', () => {
     it('should only accept DOW values', () => {
       expect(() => validate(validDay)).not.toThrow();
 
-      expect(() => validate('invalid value')).toThrowErrorMatchingInlineSnapshot(
-        `"Invalid day of week: invalid value"`
-      );
-      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [boolean]"`
-      );
+      expect(() => validate('invalid value')).toThrowErrorMatchingInlineSnapshot(`
+        "Invalid day of week: invalid value
+        Cause: Invalid day of week: invalid value"
+      `);
+      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(`
+        "Invalid day of week: true
+        Cause: Invalid day of week: true"
+      `);
     });
   });
 
@@ -104,12 +126,14 @@ describe('accessibility settings', () => {
     it('should only accept string values', () => {
       expect(() => validate('some format')).not.toThrow();
 
-      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [number]"`
-      );
-      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(
-        `"expected value of type [string] but got [boolean]"`
-      );
+      expect(() => validate(42)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [number]
+        Cause: expected value of type [string] but got [number]"
+      `);
+      expect(() => validate(true)).toThrowErrorMatchingInlineSnapshot(`
+        "expected value of type [string] but got [boolean]
+        Cause: expected value of type [string] but got [boolean]"
+      `);
     });
   });
 });

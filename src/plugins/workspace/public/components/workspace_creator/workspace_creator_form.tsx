@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { EuiSpacer, EuiForm, EuiText, EuiFlexItem, EuiFlexGroup, EuiPanel } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import {
@@ -40,6 +39,7 @@ export const WorkspaceCreatorForm = (props: WorkspaceCreatorFormProps) => {
     formErrors,
     numberOfErrors,
     setName,
+    setCustomId,
     setDescription,
     handleFormSubmit,
     handleColorChange,
@@ -69,9 +69,11 @@ export const WorkspaceCreatorForm = (props: WorkspaceCreatorFormProps) => {
           )}
           <CreatorDetailsPanel
             name={formData.name}
+            customId={formData.customId}
             color={formData.color}
             description={formData.description}
             onNameChange={setName}
+            onCustomIdChange={setCustomId}
             onColorChange={handleColorChange}
             onDescriptionChange={setDescription}
             formErrors={formErrors}
@@ -112,6 +114,7 @@ export const WorkspaceCreatorForm = (props: WorkspaceCreatorFormProps) => {
                   assignedDataSourceConnections={formData.selectedDataSourceConnections}
                   data-test-subj={`workspaceForm-dataSourcePanel`}
                   showDataSourceManagement={true}
+                  workspaceFeatures={formData.features}
                 />
               </EuiPanel>
             </>

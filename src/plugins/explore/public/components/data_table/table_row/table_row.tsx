@@ -37,6 +37,9 @@ export interface TableRowProps {
   isShortDots: boolean;
   docViewsRegistry: DocViewsRegistry;
   expandedTableHeader?: string;
+  wrapCellText?: boolean;
+  /** Time column pattern for the list (see list_time_format.ts), computed once per table. */
+  timeColumnPattern?: string;
 }
 
 export const TableRowUI = ({
@@ -51,12 +54,15 @@ export const TableRowUI = ({
   isShortDots,
   docViewsRegistry,
   expandedTableHeader,
+  wrapCellText,
+  timeColumnPattern,
 }: TableRowProps) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const [isExpanded, setIsExpanded] = useState(false);
-  const handleExpanding = useCallback(() => setIsExpanded((prevState) => !prevState), [
-    setIsExpanded,
-  ]);
+  const handleExpanding = useCallback(
+    () => setIsExpanded((prevState) => !prevState),
+    [setIsExpanded]
+  );
 
   const expandedContext = useMemo(() => {
     if (!isExpanded) return null;
@@ -92,6 +98,8 @@ export const TableRowUI = ({
         isExpanded={isExpanded}
         onToggleExpand={handleExpanding}
         isOnTracesPage={onTracesPage}
+        wrapCellText={wrapCellText}
+        timeColumnPattern={timeColumnPattern}
       />
       {isExpanded && (
         <ExpandedTableRow

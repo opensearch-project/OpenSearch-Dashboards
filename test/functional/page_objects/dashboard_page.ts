@@ -53,6 +53,7 @@ export function DashboardPageProvider({ getService, getPageObjects }: FtrProvide
     needsConfirm?: boolean;
     storeTimeWithDashboard?: boolean;
     saveAsNew?: boolean;
+    copyPanels?: boolean;
   }
 
   class DashboardPage {
@@ -184,6 +185,13 @@ export function DashboardPageProvider({ getService, getPageObjects }: FtrProvide
 
     public async setClonedDashboardTitle(title: string) {
       await testSubjects.setValue('clonedDashboardTitle', title);
+    }
+
+    public async setCloneCopyPanels(checked: boolean) {
+      // The EUI checkbox input is visually hidden, so click its label.
+      if ((await testSubjects.isChecked('cloneCopyPanelsCheckbox')) !== checked) {
+        await find.clickByCssSelector('label[for="dashboardCloneCopyPanels"]');
+      }
     }
 
     /**
@@ -355,6 +363,14 @@ export function DashboardPageProvider({ getService, getPageObjects }: FtrProvide
         await this.setSaveAsNewCheckBox(saveOptions.saveAsNew);
       }
 
+      // Only shown when "Save as new dashboard" is on.
+      if (saveOptions.copyPanels !== undefined) {
+        await testSubjects.setEuiSwitch(
+          'copyPanelsOnSave',
+          saveOptions.copyPanels ? 'check' : 'uncheck'
+        );
+      }
+
       await this.clickSave();
       if (saveOptions.waitDialogIsClosed) {
         await testSubjects.waitForDeleted(modalDialog);
@@ -484,7 +500,16 @@ export function DashboardPageProvider({ getService, getPageObjects }: FtrProvide
       log.debug('waitForRenderComplete');
       const count = await this.getSharedItemsCount();
       // eslint-disable-next-line radix
-      await renderable.waitForRender(parseInt(count));
+      const panelCount = parseInt(count);
+
+      // Scroll each panel into view to trigger lazy loading via IntersectionObserver
+      const panels = await testSubjects.findAll('dashboardPanel');
+      for (const panel of panels) {
+        await panel.scrollIntoViewIfNecessary();
+      }
+      await browser.scrollTop();
+
+      await renderable.waitForRender(panelCount);
     }
 
     public async getSharedContainerData() {
@@ -542,7 +567,7 @@ export function DashboardPageProvider({ getService, getPageObjects }: FtrProvide
           'embeddablePanelNotification-ACTION_PANEL_NOTIFICATIONS'
         );
         return Number.parseInt(await count.getVisibleText(), 10);
-      } catch (e) {
+      } catch {
         // if not found then this is 0 (we don't show badge with 0)
         return 0;
       }

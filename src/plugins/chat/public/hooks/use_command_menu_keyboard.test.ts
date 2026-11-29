@@ -13,6 +13,7 @@ jest.mock('../services/slash_commands', () => {
   const mockRegistry = {
     getSuggestions: jest.fn(),
     get: jest.fn(),
+    onChange: jest.fn(() => jest.fn()),
   };
   return {
     slashCommandRegistry: mockRegistry,
@@ -549,6 +550,43 @@ describe('useCommandMenuKeyboard', () => {
     });
   });
 
+  describe('IME composition', () => {
+    it('should ignore keys that belong to an IME composition', () => {
+      (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([mockCommands[0]]);
+
+      const { result } = renderHook(() =>
+        useCommandMenuKeyboard({
+          input: '/h',
+          onInputChange: mockOnInputChange,
+          onKeyDown: mockOnKeyDown,
+          inputRef,
+        })
+      );
+
+      const enterPreventDefault = jest.fn();
+      const spacePreventDefault = jest.fn();
+      act(() => {
+        result.current.handleKeyDown({
+          key: 'Enter',
+          shiftKey: false,
+          nativeEvent: { isComposing: true },
+          preventDefault: enterPreventDefault,
+        } as any);
+        result.current.handleKeyDown({
+          key: ' ',
+          nativeEvent: { isComposing: true },
+          preventDefault: spacePreventDefault,
+        } as any);
+      });
+
+      expect(enterPreventDefault).not.toHaveBeenCalled();
+      expect(spacePreventDefault).not.toHaveBeenCalled();
+      expect(mockOnInputChange).not.toHaveBeenCalled();
+      expect(mockOnKeyDown).not.toHaveBeenCalled();
+      expect(result.current.showCommandMenu).toBe(true);
+    });
+  });
+
   describe('escape key', () => {
     it('should close command menu with Escape key', () => {
       (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([mockCommands[0]]);
@@ -661,6 +699,69 @@ describe('useCommandMenuKeyboard', () => {
       });
 
       expect(mockOnKeyDown).toHaveBeenCalledWith(event);
+    });
+  });
+
+  describe('onChange registry subscription', () => {
+    it('should not subscribe to onChange when command menu is hidden', () => {
+      (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([]);
+      (slashCommandRegistry.onChange as jest.Mock).mockClear();
+
+      renderHook(() =>
+        useCommandMenuKeyboard({
+          input: 'hello',
+          onInputChange: mockOnInputChange,
+          onKeyDown: mockOnKeyDown,
+          inputRef,
+        })
+      );
+
+      expect(slashCommandRegistry.onChange).not.toHaveBeenCalled();
+    });
+
+    it('should subscribe to onChange when command menu is shown', () => {
+      (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([mockCommands[0]]);
+      (slashCommandRegistry.onChange as jest.Mock).mockClear();
+
+      renderHook(() =>
+        useCommandMenuKeyboard({
+          input: '/h',
+          onInputChange: mockOnInputChange,
+          onKeyDown: mockOnKeyDown,
+          inputRef,
+        })
+      );
+
+      expect(slashCommandRegistry.onChange).toHaveBeenCalled();
+    });
+
+    it('should update suggestions when onChange fires', () => {
+      let onChangeCallback: (() => void) | undefined;
+      (slashCommandRegistry.onChange as jest.Mock).mockImplementation((cb) => {
+        onChangeCallback = cb;
+        return jest.fn();
+      });
+      (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([mockCommands[0]]);
+
+      const { result } = renderHook(() =>
+        useCommandMenuKeyboard({
+          input: '/h',
+          onInputChange: mockOnInputChange,
+          onKeyDown: mockOnKeyDown,
+          inputRef,
+        })
+      );
+
+      expect(result.current.commandSuggestions).toHaveLength(1);
+
+      // Simulate command unregistration
+      (slashCommandRegistry.getSuggestions as jest.Mock).mockReturnValue([]);
+      act(() => {
+        onChangeCallback?.();
+      });
+
+      expect(result.current.commandSuggestions).toHaveLength(0);
+      expect(result.current.showCommandMenu).toBe(false);
     });
   });
 });

@@ -39,6 +39,7 @@ import {
   SavedObjectsFindOptions as SavedObjectFindOptionsServer,
   SavedObjectsMigrationVersion,
   SavedObjectsBaseOptions,
+  SavedObjectsBulkResponse,
 } from '../../server';
 
 import { SimpleSavedObject } from './simple_saved_object';
@@ -190,6 +191,7 @@ const getObjectsToFetch = (queue: BatchQueueEntry[]): ObjectTypeAndId[] => {
 export class SavedObjectsClient {
   private http: HttpSetup;
   private batchQueue: BatchQueueEntry[];
+  private inFlightReads = new Map<string, Promise<unknown>>();
   /**
    * The currentWorkspaceId may be undefined when workspace plugin is not enabled.
    */
@@ -228,24 +230,42 @@ export class SavedObjectsClient {
       const queue = [...this.batchQueue];
       this.batchQueue = [];
 
+      // Deduplicate requests in the queue - if multiple requests for the same object exist,
+      // keep only the first one and resolve all duplicates with the same result
+      const deduplicatedQueue: BatchQueueEntry[] = [];
+      const seenObjects = new Map<string, BatchQueueEntry[]>();
+
+      queue.forEach((item) => {
+        const key = `${item.type}:${item.id}`;
+        if (!seenObjects.has(key)) {
+          seenObjects.set(key, [item]);
+          deduplicatedQueue.push(item);
+        } else {
+          seenObjects.get(key)!.push(item);
+        }
+      });
+
       try {
-        const objectsToFetch = getObjectsToFetch(queue);
+        const objectsToFetch = getObjectsToFetch(deduplicatedQueue);
         const { saved_objects: savedObjects } = await this.performBulkGet(objectsToFetch);
 
-        queue.forEach((queueItem) => {
+        // Resolve all requests (including duplicates) with the fetched objects
+        seenObjects.forEach((items, key) => {
           const foundObject = savedObjects.find((savedObject) => {
-            return savedObject.id === queueItem.id && savedObject.type === queueItem.type;
+            const objKey = `${savedObject.type}:${savedObject.id}`;
+            return objKey === key;
           });
 
-          if (foundObject) {
-            // multiple calls may have been requested the same object.
-            // we need to clone to avoid sharing references between the instances
-            queueItem.resolve(this.createSavedObject(cloneDeep(foundObject)));
-          } else {
-            queueItem.resolve(
-              this.createSavedObject(pick(queueItem, ['id', 'type']) as SavedObject)
-            );
-          }
+          items.forEach((queueItem) => {
+            if (foundObject) {
+              // Clone to avoid sharing references between instances
+              queueItem.resolve(this.createSavedObject(cloneDeep(foundObject)));
+            } else {
+              queueItem.resolve(
+                this.createSavedObject(pick(queueItem, ['id', 'type']) as SavedObject)
+              );
+            }
+          });
         });
       } catch (err) {
         queue.forEach((queueItem) => {
@@ -441,7 +461,8 @@ export class SavedObjectsClient {
       return Promise.reject(new Error('requires type and id'));
     }
 
-    return new Promise((resolve, reject) => {
+    // Add to batch queue - processBatchQueue will deduplicate and batch requests
+    return new Promise<SimpleSavedObject<T>>((resolve, reject) => {
       this.batchQueue.push({ type, id, resolve, reject } as BatchQueueEntry);
       this.processBatchQueue();
     });
@@ -508,12 +529,10 @@ export class SavedObjectsClient {
       version,
     };
 
-    return this.savedObjectsFetch(path, {
+    return this.savedObjectsFetch<SavedObject<T>>(path, {
       method: 'PUT',
       body: JSON.stringify(body),
-    }).then((resp: SavedObject<T>) => {
-      return this.createSavedObject(resp);
-    });
+    }).then((resp) => this.createSavedObject(resp));
   }
 
   /**
@@ -525,7 +544,7 @@ export class SavedObjectsClient {
   public bulkUpdate<T = unknown>(objects: SavedObjectsBulkUpdateObject[] = []) {
     const path = this.getPath(['_bulk_update']);
 
-    return this.savedObjectsFetch(path, {
+    return this.savedObjectsFetch<SavedObjectsBulkResponse<T>>(path, {
       method: 'PUT',
       body: JSON.stringify(objects),
     }).then((resp) => {
@@ -550,16 +569,45 @@ export class SavedObjectsClient {
    * the old kfetch error format of `{res: {status: number}}` whereas `http.fetch`
    * uses `{response: {status: number}}`.
    */
-  private savedObjectsFetch(
+  private savedObjectsFetch<T = unknown>(
     path: string,
     { method, query, body, prependOptions }: HttpFetchOptions
-  ) {
-    return this.http.fetch(path, {
+  ): Promise<T> {
+    const fetch = () =>
+      this.http.fetch<T>(path, {
+        method,
+        query,
+        body,
+        ...(prependOptions && { prependOptions }),
+      });
+
+    const isRead = method === 'GET' || (method === 'POST' && path === this.getPath(['_bulk_get']));
+    if (!isRead) {
+      // A read started before or during a mutation must not serve a later reader.
+      this.inFlightReads.clear();
+      return fetch().finally(() => this.inFlightReads.clear());
+    }
+
+    const key = JSON.stringify({
+      path: this.http.basePath.prepend(path, prependOptions),
       method,
       query,
       body,
-      ...(prependOptions && { prependOptions }),
+      workspace: this.currentWorkspaceId,
     });
+    let request = this.inFlightReads.get(key);
+    if (!request) {
+      request = fetch().finally(() => {
+        // An older request may finish after a mutation has replaced its entry.
+        if (this.inFlightReads.get(key) === request) {
+          this.inFlightReads.delete(key);
+        }
+      });
+      this.inFlightReads.set(key, request);
+    }
+
+    // Each caller owns mutable saved-object attributes and response wrappers.
+    return request.then((response) => cloneDeep(response as T));
   }
 }
 

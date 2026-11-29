@@ -7,34 +7,12 @@ import { createGauge } from './to_expression';
 import { VisColumn, VisFieldType, AxisRole } from '../types';
 import { defaultGaugeChartStyles } from './gauge_vis_config';
 
-jest.mock('./gauge_chart_utils', () => ({
-  mergeThresholdsWithBase: jest.fn(() => [{ value: 0, color: '#00BD6B' }]),
-  locateThreshold: jest.fn(() => ({ value: 0, color: '#00BD6B' })),
-  generateRanges: jest.fn(() => [{ min: 0, max: 100, color: '#00BD6B' }]),
-  generateArcExpression: jest.fn(() => ({ mark: { type: 'arc' } })),
-  getMaxAndMinBase: jest.fn(() => ({ minBase: 10, maxBase: 200 })),
-}));
-
-jest.mock('../utils/calculation', () => ({
-  calculateValue: jest.fn(() => 50),
-}));
-
-jest.mock('../utils/utils', () => {
-  const actual = jest.requireActual('../utils/utils');
-  return {
-    ...actual,
-    getChartRender: jest.fn().mockReturnValue('vega'),
-  };
-});
-
 describe('createGauge', () => {
   const mockNumericalColumn: VisColumn = {
     id: 1,
     name: 'value',
     column: 'value',
     schema: VisFieldType.Numerical,
-    validValuesCount: 100,
-    uniqueValuesCount: 50,
   };
 
   const mockData = [{ value: 10 }, { value: 20 }, { value: 30 }];
@@ -43,92 +21,118 @@ describe('createGauge', () => {
     [AxisRole.Value]: mockNumericalColumn,
   };
 
-  it('creates basic gauge spec', () => {
-    const spec = createGauge(
+  it('creates an ECharts gauge spec with series and dataset', () => {
+    const gauge = createGauge(mockData, defaultGaugeChartStyles, mockAxisColumnMappings);
+
+    expect(gauge.spec).toHaveProperty('dataset');
+    expect(gauge.spec).toHaveProperty('series');
+    expect(gauge.text).toMatchObject({
+      value: '30',
+      title: {
+        valueFieldName: 'value',
+      },
+    });
+    expect(Array.isArray(gauge.spec.series)).toBe(true);
+  });
+
+  it('produces arc-only gauge-type series', () => {
+    const gauge = createGauge(mockData, defaultGaugeChartStyles, mockAxisColumnMappings);
+
+    const gaugeSeries = (gauge.spec.series as any[]).filter((s: any) => s.type === 'gauge');
+    const customSeries = (gauge.spec.series as any[]).filter((s: any) => s.type === 'custom');
+    expect(gaugeSeries).toHaveLength(2);
+    expect(customSeries).toHaveLength(0);
+  });
+
+  it('adds internal padding around gauge arcs', () => {
+    const gauge = createGauge(mockData, defaultGaugeChartStyles, mockAxisColumnMappings);
+
+    const gaugeSeries = (gauge.spec.series as any[]).filter((s: any) => s.type === 'gauge');
+    expect(gaugeSeries.every((series: any) => series.radius === '92%')).toBe(true);
+  });
+
+  it('renders zero as a valid value', () => {
+    const gauge = createGauge([{ value: 0 }], defaultGaugeChartStyles, mockAxisColumnMappings);
+
+    expect(gauge.text).toMatchObject({
+      value: '0',
+    });
+  });
+
+  it('splits formatted units from value text when unit formatter provides segments', () => {
+    const gauge = createGauge(
       mockData,
-      [mockNumericalColumn],
-      [],
-      [],
-      defaultGaugeChartStyles,
+      { ...defaultGaugeChartStyles, unitId: 'millisecond' },
       mockAxisColumnMappings
     );
 
-    expect(spec.$schema).toBe('https://vega.github.io/schema/vega-lite/v5.json');
-    expect(spec.autosize).toEqual({ type: 'fit', contains: 'padding' });
-    expect(spec.params).toBeDefined();
-    expect(spec.layer).toBeDefined();
+    expect(gauge.text).toMatchObject({
+      value: '30',
+      unit: 'milliseconds',
+      unitFirst: false,
+    });
   });
 
-  it('uses custom min and max values', () => {
-    const customStyles = {
-      ...defaultGaugeChartStyles,
-      min: 10,
-      max: 200,
-    };
-
-    const spec = createGauge(
+  it('supports prefix units', () => {
+    const gauge = createGauge(
       mockData,
-      [mockNumericalColumn],
-      [],
-      [],
-      customStyles,
+      { ...defaultGaugeChartStyles, unitId: 'dollars' },
       mockAxisColumnMappings
     );
 
-    expect(spec.params.find((p) => p.name === 'minValue')?.value).toBe(10);
-    expect(spec.params.find((p) => p.name === 'maxValue')?.value).toBe(200);
+    expect(gauge.text).toMatchObject({
+      value: '30',
+      unit: '$',
+      unitFirst: true,
+    });
   });
 
-  it('includes title when showTitle is true', () => {
-    const customStyles = {
-      ...defaultGaugeChartStyles,
-      showTitle: true,
-      title: 'Custom Gauge Title',
-    };
-
-    const spec = createGauge(
+  it('preserves decimal formatting and custom unit suffixes', () => {
+    const gauge = createGauge(
       mockData,
-      [mockNumericalColumn],
-      [],
-      [],
-      customStyles,
+      {
+        ...defaultGaugeChartStyles,
+        unitId: 'dollars',
+        decimals: 2,
+        unitSuffix: '/sec',
+      },
       mockAxisColumnMappings
     );
 
-    const titleLayer = spec.layer.find(
-      (l: any) => l.encoding?.text?.value === 'Custom Gauge Title'
-    );
-    expect(titleLayer).toBeDefined();
+    expect(gauge.text).toMatchObject({
+      value: '30.00',
+      unit: '$',
+      unitSuffix: '/sec',
+      unitFirst: true,
+    });
   });
 
-  it('excludes title when showTitle is false', () => {
-    const customStyles = {
-      ...defaultGaugeChartStyles,
-      showTitle: false,
-      title: 'myTitle',
-    };
-
-    const spec = createGauge(
+  it('keeps custom title separate from auto title for renderer-level title composition', () => {
+    const gauge = createGauge(
       mockData,
-      [mockNumericalColumn],
-      [],
-      [],
-      customStyles,
+      { ...defaultGaugeChartStyles, title: 'Custom title' },
       mockAxisColumnMappings
     );
 
-    const titleLayer = spec.layer.find(
-      (l: any) =>
-        l.encoding?.text &&
-        typeof l.encoding.text.value === 'string' &&
-        l.encoding.text.value === 'myTitle'
-    );
-    expect(titleLayer).toBeUndefined();
+    expect(gauge.text).toMatchObject({
+      title: {
+        valueFieldName: 'value',
+        customTitle: 'Custom title',
+      },
+    });
   });
 
-  it('uses fallback values when no axis mappings provided', () => {
-    const spec = createGauge(mockData, [mockNumericalColumn], [], [], defaultGaugeChartStyles);
+  it('omits title render data when show title is disabled', () => {
+    const gauge = createGauge(
+      mockData,
+      { ...defaultGaugeChartStyles, showTitle: false },
+      mockAxisColumnMappings
+    );
 
-    expect(spec.params.find((p) => p.name === 'mainValue')?.value).toBe(50);
+    expect(gauge.text).not.toHaveProperty('title');
+  });
+
+  it('throws when no value column is provided', () => {
+    expect(() => createGauge(mockData, defaultGaugeChartStyles, {} as any)).toThrow();
   });
 });

@@ -13,12 +13,30 @@ import { EuiButtonIcon } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import dompurify from 'dompurify';
 import React, { useState } from 'react';
+import { escape } from 'lodash';
 import { IndexPattern, DataView as Dataset } from 'src/plugins/data/public';
 import { TableCell } from '../table_cell/table_cell';
 import { EmptyTableCell } from '../table_cell/empty_table_cell';
 import { SourceFieldTableCell } from '../table_cell/source_field_table_cell';
 import { NonFilterableTableCell } from '../table_cell/non_filterable_table_cell';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../../types/doc_views_types';
+import { isSourceColumn } from '../../../helpers/is_source_column';
+import { formatListTime } from '../list_time_format';
+import { normalizeSeverityText, SEVERITY_TEXT_FIELDS } from '../../../helpers/severity_text';
+import { getOsdFieldOverrides } from '../../../../../data/common';
+
+const DATE_FORMATTER_IDS = new Set(['date', 'date_nanos']);
+
+/** Whether the field's effective formatter is still a date / date_nanos one. */
+const usesDateFormatter = (
+  dataset: IndexPattern | Dataset,
+  fieldInfo: ReturnType<(IndexPattern | Dataset)['fields']['getByName']>
+): boolean => {
+  if (!fieldInfo || typeof dataset.getFormatterForField !== 'function') return false;
+  const formatterId = (dataset.getFormatterForField(fieldInfo)?.type as { id?: string } | undefined)
+    ?.id;
+  return formatterId ? DATE_FORMATTER_IDS.has(formatterId) : false;
+};
 
 export interface TableRowContentProps {
   row: OpenSearchSearchHit<Record<string, unknown>>;
@@ -30,15 +48,26 @@ export interface TableRowContentProps {
   isExpanded: boolean;
   onToggleExpand: () => void;
   isOnTracesPage: boolean;
+  wrapCellText?: boolean;
+  /**
+   * Pattern for the time field in the list (seconds, no fractional part).
+   * Without it, or when the time field has its own field format, the field's
+   * formatted value is shown.
+   */
+  timeColumnPattern?: string;
 }
 
 // Helper functions
-const getCellClassName = (timeFieldName?: string, colName?: string): string => {
+const getCellClassName = (
+  timeFieldName?: string,
+  colName?: string,
+  wrapCellText?: boolean
+): string => {
   const baseClass = 'exploreDocTableCell';
   if (timeFieldName === colName) {
     return `${baseClass} eui-textNoWrap`;
   }
-  return `${baseClass} eui-textTruncate`;
+  return wrapCellText ? baseClass : `${baseClass} eui-textTruncate`;
 };
 
 const shouldShowEmptyCell = (row: any, formattedValue: any): boolean => {
@@ -63,6 +92,8 @@ export const TableRowContent: React.FC<TableRowContentProps> = ({
   isExpanded,
   onToggleExpand,
   isOnTracesPage,
+  wrapCellText,
+  timeColumnPattern,
 }) => {
   const [isRowSelected, setIsRowSelected] = useState(false);
 
@@ -94,37 +125,76 @@ export const TableRowContent: React.FC<TableRowContentProps> = ({
       {columns.map((colName) => {
         const fieldInfo = dataset.fields.getByName(colName);
         const fieldMapping = flattened[colName];
+        const isTimeField = dataset.timeFieldName === colName;
+        // Suppress value filtering on the configured time field (regardless of its
+        // mapped type) and on any date-typed column: PPL exact-equality on a
+        // timestamp is broken (timezone-shifted display vs. raw value, and it
+        // effectively never matches). Time filtering is owned by the time picker.
+        const isDateField = fieldInfo?.type === 'date' || fieldInfo?.type === 'date_nanos';
+        // A column without field info (e.g. a field only present in the result rows) follows the
+        // query language's field setting, as the dataset's own fields do.
+        const isNonFilterable = fieldInfo
+          ? fieldInfo.filterable === false
+          : getOsdFieldOverrides().filterable === false;
+        const disableValueFilter = isTimeField || isDateField || isNonFilterable;
 
         if (shouldShowEmptyCell(row, null)) {
-          return <EmptyTableCell colName={colName} />;
+          return <EmptyTableCell key={colName} colName={colName} wrapCellText={wrapCellText} />;
         }
 
-        if (fieldInfo?.type === '_source') {
+        if (isSourceColumn(colName, fieldInfo)) {
           return (
             <SourceFieldTableCell
+              key={colName}
               colName={colName}
               dataset={dataset}
               row={row}
               isShortDots={isShortDots}
+              wrapCellText={wrapCellText}
             />
           );
         }
 
-        const formattedValue = formatFieldValue(dataset, row, colName);
+        // Display-only overrides apply only where the field uses its default
+        // formatter: a per-field format in the index pattern always wins. For the
+        // time field, so does an admin's `format:defaultTypeMap` choice: the list
+        // pattern is used only while the field still formats as date/date_nanos.
+        const hasFieldFormat = Boolean(dataset.fieldFormatMap?.[colName]);
+        const listTime =
+          isTimeField &&
+          timeColumnPattern &&
+          !hasFieldFormat &&
+          usesDateFormatter(dataset, fieldInfo)
+            ? formatListTime(fieldMapping, timeColumnPattern)
+            : undefined;
+        const severityLabel =
+          SEVERITY_TEXT_FIELDS.has(colName) && !hasFieldFormat
+            ? normalizeSeverityText(fieldMapping)
+            : undefined;
+        const formattedValue =
+          listTime ??
+          (severityLabel ? escape(severityLabel) : formatFieldValue(dataset, row, colName));
 
         if (shouldShowEmptyCell(row, formattedValue)) {
-          return <EmptyTableCell colName={colName} />;
+          return <EmptyTableCell key={colName} colName={colName} wrapCellText={wrapCellText} />;
         }
 
         const sanitizedCellValue = dompurify.sanitize(formattedValue);
 
-        if (fieldInfo?.filterable === false) {
+        // On the Traces page every query is PPL (list, charts, trace-details), so
+        // the DSL-path enforcement of searchable/aggregatable never applies here.
+        // Route all cells through TableCell — it decides link-vs-plain per column
+        // and suppresses value-filter buttons via disableValueFilter — rather than
+        // the no-link NonFilterableTableCell, so a trace-link column can never be
+        // silently stripped of its link when its field resolves non-filterable.
+        if (isNonFilterable && !isOnTracesPage) {
           return (
             <NonFilterableTableCell
+              key={colName}
               colName={colName}
-              className={getCellClassName(dataset.timeFieldName, colName)}
+              className={getCellClassName(dataset.timeFieldName, colName, wrapCellText)}
               sanitizedCellValue={sanitizedCellValue}
-              isTimeField={dataset.timeFieldName === colName}
+              isTimeField={isTimeField}
               index={index}
               rowData={row}
               columnId={colName}
@@ -138,12 +208,16 @@ export const TableRowContent: React.FC<TableRowContentProps> = ({
             columnId={colName}
             index={index}
             onFilter={onFilter}
-            isTimeField={dataset.timeFieldName === colName}
+            isTimeField={isTimeField}
+            disableValueFilter={disableValueFilter}
             fieldMapping={fieldMapping}
             sanitizedCellValue={sanitizedCellValue}
             rowData={row}
+            dataset={dataset}
             isOnTracesPage={isOnTracesPage}
             setIsRowSelected={setIsRowSelected}
+            wrapCellText={wrapCellText}
+            fitContent={SEVERITY_TEXT_FIELDS.has(colName)}
           />
         );
       })}

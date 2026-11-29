@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import { ChromeNavLink } from '../../nav_links';
 import { ChromeRegistrationNavLink } from '../../nav_group';
@@ -43,14 +42,32 @@ describe('<CollapsibleNavTop />', () => {
     const props = getMockedProps();
     const { findByTestId, getByTestId } = render(<CollapsibleNavTop {...props} />);
     await findByTestId('collapsibleNavHome');
+    expect(getByTestId('collapsibleNavHome').getAttribute('aria-label')).toBe('Go to home page');
     fireEvent.click(getByTestId('collapsibleNavHome'));
-    expect(props.navigateToApp).toBeCalledWith('home');
+    expect(props.navigateToApp).toHaveBeenCalledWith('home');
   });
 
-  it('should render expand icon when collapsed', async () => {
+  it('should render expand button when collapsed (original nav)', async () => {
     const { findByTestId } = render(
       <CollapsibleNavTop {...getMockedProps()} shouldShrinkNavigation />
     );
+    // In the original nav (no enableIconSideNav), collapsed state shows hamburger (menu) button
     await findByTestId('collapsibleNavShrinkButton');
+  });
+
+  it('should render home logo and pin button when icon side nav enabled', async () => {
+    const onIsLockedUpdate = jest.fn();
+    const { findByTestId, getByTestId } = render(
+      <CollapsibleNavTop
+        {...getMockedProps()}
+        shouldShrinkNavigation
+        enableIconSideNav
+        onIsLockedUpdate={onIsLockedUpdate}
+      />
+    );
+    // The logo (home link) is present; expansion is hover-driven, and a pin
+    // button keeps the nav open (no dedicated collapse toggle anymore).
+    await findByTestId('collapsibleNavLockButton');
+    expect(getByTestId('collapsibleNavHome').getAttribute('aria-label')).toBe('Go to home page');
   });
 });

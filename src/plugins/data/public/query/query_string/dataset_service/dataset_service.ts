@@ -8,6 +8,7 @@ import LRUCache from 'lru-cache';
 import { CoreStart } from 'opensearch-dashboards/public';
 import {
   CachedDataStructure,
+  DATA_STRUCTURE_META_TYPES,
   Dataset,
   DataStorage,
   DataStructure,
@@ -16,16 +17,28 @@ import {
   IndexPatternSpec,
   UI_SETTINGS,
 } from '../../../../common';
+import { SavedObjectNotFound } from '../../../../../opensearch_dashboards_utils/common';
 import { IndexPatternsContract } from '../../../index_patterns';
 import { IDataPluginServices } from '../../../types';
 import { indexPatternTypeConfig, indexTypeConfig } from './lib';
 import { DatasetTypeConfig, DataStructureFetchOptions } from './types';
 
+export type DatasetFilter = (dataset: Dataset) => boolean;
+
+interface AppDatasetFilter {
+  appId: string;
+  filter: DatasetFilter;
+}
+
 export class DatasetService {
   private indexPatterns?: IndexPatternsContract;
   private defaultDataset?: Dataset;
+  private defaultDatasetId?: string;
   private typesRegistry: Map<string, DatasetTypeConfig> = new Map();
   private recentDatasets: LRUCache<string, Dataset>;
+  private datasetFilters: AppDatasetFilter[] = [];
+  // Dataset ids confirmed to have no saved object, so cacheDataset skips the lookup next time.
+  private adHocDatasetIds: Set<string> = new Set();
 
   constructor(
     private readonly uiSettings: CoreStart['uiSettings'],
@@ -50,11 +63,23 @@ export class DatasetService {
 
   public async init(indexPatterns: IndexPatternsContract): Promise<void> {
     this.indexPatterns = indexPatterns;
-    this.defaultDataset = await this.fetchDefaultDataset();
+    const defaultDatasetId = this.uiSettings.get('defaultIndex');
+    const defaultDataset = await this.fetchDefaultDataset(defaultDatasetId);
+    this.defaultDataset = defaultDataset;
+    this.defaultDatasetId = defaultDatasetId;
   }
 
   public registerType(handlerConfig: DatasetTypeConfig): void {
     this.typesRegistry.set(handlerConfig.id, handlerConfig);
+  }
+
+  public registerDatasetFilter(appId: string, filter: DatasetFilter): void {
+    this.datasetFilters.push({ appId, filter });
+  }
+
+  public isDatasetAllowed(dataset: Dataset, appId?: string): boolean {
+    if (!appId) return true;
+    return this.datasetFilters.filter((f) => f.appId === appId).every((f) => f.filter(dataset));
   }
 
   public getType(type: string): DatasetTypeConfig | undefined {
@@ -66,6 +91,20 @@ export class DatasetService {
   }
 
   public getDefault(): Dataset | undefined {
+    return this.defaultDataset;
+  }
+
+  public async refreshDefault(): Promise<Dataset | undefined> {
+    const defaultDatasetId = this.uiSettings.get('defaultIndex');
+    if (defaultDatasetId === this.defaultDatasetId) {
+      return this.defaultDataset;
+    }
+
+    // defaultIndex can change after the Data plugin starts. Re-fetch only when its ID changes so
+    // application initialization sees the current default without repeating the startup request.
+    const defaultDataset = await this.fetchDefaultDataset(defaultDatasetId);
+    this.defaultDataset = defaultDataset;
+    this.defaultDatasetId = defaultDatasetId;
     return this.defaultDataset;
   }
 
@@ -105,6 +144,12 @@ export class DatasetService {
     try {
       const asyncType = type?.meta.isFieldLoadAsync ?? false;
       if (dataset && dataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN) {
+        // A saved dataset must be served from its saved object; a temporary view rebuilt from
+        // type.fetchFields would drop persisted field metadata and shadow it in the shared cache.
+        if (await this.loadPersistedDataView(dataset, services, signalType)) {
+          return;
+        }
+
         const fetchedFields = asyncType
           ? ({} as IndexPatternFieldMap)
           : await type?.fetchFields(dataset, services);
@@ -112,10 +157,13 @@ export class DatasetService {
           id: dataset.id,
           type: dataset.type,
           title: dataset.title,
+          displayName: dataset.displayName,
           timeFieldName: dataset.timeFieldName,
           fields: fetchedFields,
           fieldsLoading: asyncType,
-          signalType,
+          // Fall back to the dataset's own signalType so cache-hydrated views (e.g. the default
+          // dataset, where no signalType arg is passed) keep it instead of showing Type: N/A.
+          signalType: signalType ?? dataset.signalType,
           schemaMappings: dataset.schemaMappings,
           dataSourceRef: dataset.dataSource
             ? {
@@ -128,8 +176,14 @@ export class DatasetService {
           dataSourceMeta: dataset.dataSource ? dataset.dataSource.meta : undefined,
         } as IndexPatternSpec;
 
+        // The type's own meta fields, when it names them (none for data outside OpenSearch).
+        const typeMetaFields = type?.meta.metaFields;
+
         if (defaultCache) {
           const temporaryIndexPattern = await this.indexPatterns?.create(spec, true);
+          if (temporaryIndexPattern && typeMetaFields) {
+            temporaryIndexPattern.setMetaFields(typeMetaFields);
+          }
 
           // Load schema asynchronously if it's an async index pattern
           if (asyncType && temporaryIndexPattern) {
@@ -152,6 +206,9 @@ export class DatasetService {
           }
         } else {
           const temporaryDataView = await services.data?.dataViews.create(spec, true);
+          if (temporaryDataView && typeMetaFields) {
+            temporaryDataView.setMetaFields(typeMetaFields);
+          }
 
           if (asyncType && temporaryDataView) {
             type!
@@ -178,10 +235,78 @@ export class DatasetService {
     }
   }
 
-  public async saveDataset(
+  /**
+   * Ensures the cache holds the saved-object-backed data view when the dataset has been saved.
+   * Returns false for ad-hoc datasets that have no saved object.
+   * Applies the dataset type's meta fields to the saved view when the type sets them.
+   */
+  private async loadPersistedDataView(
     dataset: Dataset,
     services: Partial<IDataPluginServices>,
     signalType?: string
+  ): Promise<boolean> {
+    const dataViews = services.data?.dataViews;
+    // Ids built by the dataset selector (`<dataSourceId>::<index>`) can never be saved-object ids.
+    if (
+      !dataViews ||
+      !dataset.id ||
+      dataset.id.includes('::') ||
+      this.adHocDatasetIds.has(dataset.id)
+    ) {
+      return false;
+    }
+
+    // Saved-object-backed views carry a version; temporary cached views do not.
+    let persisted = await dataViews.get(dataset.id, true);
+    if (!persisted?.version) {
+      try {
+        // Evict any temporary view so get() loads the saved object instead of returning it.
+        dataViews.clearCache(dataset.id, false);
+        persisted = await dataViews.get(dataset.id);
+      } catch (error) {
+        // Only a missing saved object marks the id as ad-hoc; transient failures are retried on
+        // the next call and use the temporary view meanwhile.
+        if (error instanceof SavedObjectNotFound) {
+          this.adHocDatasetIds.add(dataset.id);
+        }
+        return false;
+      }
+      if (!persisted?.version) {
+        return false;
+      }
+
+      // Datasets saved from the stripped fetchFields output persist every field as
+      // `searchable: false` with no `esTypes`; refresh them in memory so filtering works without
+      // a manual "Refresh field list". Real mappings always carry esTypes.
+      const savedFields = persisted.fields.getAll().filter((field) => !field.scripted);
+      if (
+        savedFields.length &&
+        savedFields.every((field) => !field.spec.searchable && !field.spec.esTypes?.length)
+      ) {
+        await dataViews.refreshFields(persisted);
+      }
+    }
+
+    // Older saved objects may predate persisted signalType; keep the caller's value in that case.
+    if (!persisted.signalType && (signalType ?? dataset.signalType)) {
+      persisted.signalType = signalType ?? dataset.signalType;
+    }
+
+    // The type's own meta fields apply to its saved views too; saved objects don't store them.
+    const metaFields = this.getType(dataset.type)?.meta.metaFields;
+    if (metaFields) {
+      persisted.setMetaFields(metaFields);
+    }
+    return true;
+  }
+
+  public async saveDataset(
+    dataset: Dataset,
+    services: Partial<IDataPluginServices>,
+    signalType?: string,
+    // Re-selection flows set this to reuse an existing dataset; creates leave it false so a
+    // real conflict still surfaces.
+    reuseExisting: boolean = false
   ): Promise<void> {
     const type = this.getType(dataset?.type);
     try {
@@ -192,7 +317,7 @@ export class DatasetService {
           : await type?.fetchFields(dataset, services);
         const spec = {
           // Generate ID with data source prefix if data source exists, otherwise allow UUID generation
-          id: dataset.dataSource?.id ? `${dataset.dataSource.id}::${uuidv4()}` : undefined,
+          id: dataset.dataSource?.id ? `${dataset.dataSource.id}_${uuidv4()}` : undefined,
           type: dataset.type,
           displayName: dataset.displayName,
           title: dataset.title,
@@ -222,10 +347,11 @@ export class DatasetService {
         const createdDataView = await services.data?.dataViews.createAndSave(
           spec,
           undefined,
-          asyncType
+          asyncType,
+          reuseExisting
         );
 
-        // Update the dataset with the new UUID generated during save
+        // Update the dataset with the id of the saved (or reused) data view.
         if (createdDataView?.id) {
           dataset.id = createdDataView.id;
         }
@@ -350,8 +476,9 @@ export class DatasetService {
     this.sessionStorage.set('lastCacheTime', time);
   }
 
-  private async fetchDefaultDataset(): Promise<Dataset | undefined> {
-    const defaultIndexPatternId = this.uiSettings.get('defaultIndex');
+  private async fetchDefaultDataset(
+    defaultIndexPatternId: string | undefined
+  ): Promise<Dataset | undefined> {
     if (!defaultIndexPatternId) {
       return undefined;
     }
@@ -366,18 +493,34 @@ export class DatasetService {
       dataSource = await this.indexPatterns?.getDataSource(indexPattern.dataSourceRef?.id);
     }
 
-    const dataType = this.typesRegistry.get(DEFAULT_DATA.SET_TYPES.INDEX_PATTERN);
+    const actualType = indexPattern.type || DEFAULT_DATA.SET_TYPES.INDEX_PATTERN;
+    const dataType =
+      this.typesRegistry.get(actualType) ??
+      this.typesRegistry.get(DEFAULT_DATA.SET_TYPES.INDEX_PATTERN);
     if (dataType) {
       const dataset = dataType.toDataset([
         {
           id: indexPattern.id,
           title: indexPattern.title,
-          type: DEFAULT_DATA.SET_TYPES.INDEX_PATTERN,
+          type: actualType,
+          meta: {
+            type: DATA_STRUCTURE_META_TYPES.CUSTOM,
+            ...(indexPattern.displayName && { displayName: indexPattern.displayName }),
+            ...(indexPattern.signalType && { signalType: indexPattern.signalType }),
+            ...(indexPattern.schemaMappings && { schemaMappings: indexPattern.schemaMappings }),
+          },
           parent: dataSource
             ? {
                 id: dataSource.id,
                 title: dataSource.attributes?.title,
-                type: dataSource.attributes?.dataSourceEngineType || '',
+                type:
+                  dataSource.attributes?.dataSourceEngineType ||
+                  DEFAULT_DATA.SOURCE_TYPES.OPENSEARCH,
+                meta: {
+                  type: DATA_STRUCTURE_META_TYPES.CUSTOM,
+                  dataSourceEngineType: dataSource.attributes?.dataSourceEngineType,
+                  dataSourceVersion: dataSource.attributes?.dataSourceVersion,
+                },
               }
             : undefined,
         },

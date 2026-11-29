@@ -3,15 +3,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ChatService } from './chat_service';
+import {
+  AVAILABLE_DATA_SOURCES_CONTEXT_ID,
+  ChatService,
+  AVAILABLE_DATA_SOURCES_CONTEXT_DES,
+} from './chat_service';
 import { AgUiAgent, BaseEvent } from './ag_ui_agent';
 import { Observable, BehaviorSubject } from 'rxjs';
 import { Message } from '../../common/types';
 import { ToolDefinition } from '../../../context_provider/public';
 import { ChatServiceStart } from '../../../../core/public';
+import { AssistantActionService } from '../../../context_provider/public';
 
 // Mock AgUiAgent
 jest.mock('./ag_ui_agent');
+
+// Mock AssistantActionService singleton
+jest.mock('../../../context_provider/public', () => ({
+  AssistantActionService: {
+    getInstance: jest.fn().mockReturnValue({
+      getState$: jest
+        .fn()
+        .mockReturnValue({ subscribe: jest.fn().mockReturnValue({ unsubscribe: jest.fn() }) }),
+      hasAction: jest.fn().mockReturnValue(false),
+    }),
+  },
+}));
 
 // Mock data source management
 jest.mock('../../../data_source_management/public', () => ({
@@ -22,11 +39,17 @@ describe('ChatService', () => {
   let chatService: ChatService;
   let mockAgent: jest.Mocked<AgUiAgent>;
   let mockCoreChatService: jest.Mocked<ChatServiceStart>;
-  let mockThreadId$: BehaviorSubject<string>;
+  let mockThreadId$: BehaviorSubject<string | undefined>;
+  let mockUiSettings: any;
 
   beforeEach(() => {
     // Clear all mocks
     jest.clearAllMocks();
+
+    // Create mock UI settings
+    mockUiSettings = {
+      get: jest.fn(),
+    } as any;
 
     // Set up global sessionStorage mock before creating ChatService
     Object.defineProperty(global, 'sessionStorage', {
@@ -38,19 +61,13 @@ describe('ChatService', () => {
       writable: true,
     });
 
-    // Set up global window mock for context store
-    Object.defineProperty(global, 'window', {
-      value: {},
-      writable: true,
-    });
-
-    // Create mock thread ID observable with proper format
+    // Create mock thread ID observable - starts as undefined
     const generateMockThreadId = () => {
       const timestamp = Date.now();
-      const randomStr = Math.random().toString(36).substring(2, 11);
+      const randomStr = Math.random().toString(36).substring(2, 11).padEnd(9, '0');
       return `thread-${timestamp}-${randomStr}`;
     };
-    mockThreadId$ = new BehaviorSubject<string>(generateMockThreadId());
+    mockThreadId$ = new BehaviorSubject<string | undefined>(undefined);
 
     // Create mock window state with proper state management
     const mockWindowState$ = new BehaviorSubject({
@@ -89,21 +106,26 @@ describe('ChatService', () => {
         mockWindowCloseCallbacks.add(callback);
         return () => mockWindowCloseCallbacks.delete(callback);
       }),
-      openWindow: jest.fn(() => {
+      openWindow: jest.fn(async () => {
         const currentState = mockWindowState$.getValue();
         if (!currentState.isWindowOpen) {
+          mockWindowState$.next({ ...currentState, isWindowOpen: true });
+          // Use setImmediate/nextTick to ensure callbacks run asynchronously
+          await Promise.resolve();
           mockWindowOpenCallbacks.forEach((callback) => callback());
         }
       }),
       closeWindow: jest.fn(() => {
         const currentState = mockWindowState$.getValue();
         if (currentState.isWindowOpen) {
+          mockWindowState$.next({ ...currentState, isWindowOpen: false });
           mockWindowCloseCallbacks.forEach((callback) => callback());
         }
       }),
       sendMessage: jest.fn(),
       sendMessageWithWindow: jest.fn(),
       suggestedActionsService: undefined,
+      getMemoryProvider: jest.fn().mockReturnValue({ includeFullHistory: false }),
     } as any;
 
     // Create mock agent
@@ -116,7 +138,7 @@ describe('ChatService', () => {
     // Mock AgUiAgent constructor
     (AgUiAgent as jest.MockedClass<typeof AgUiAgent>).mockImplementation(() => mockAgent);
 
-    chatService = new ChatService(undefined, mockCoreChatService);
+    chatService = new ChatService(mockUiSettings, mockCoreChatService);
   });
 
   afterEach(() => {
@@ -131,6 +153,8 @@ describe('ChatService', () => {
 
   describe('getThreadId$', () => {
     it('should return an observable that emits the current thread ID', (done) => {
+      // Initialize a thread first
+      chatService.newThread();
       const threadId$ = chatService.getThreadId$();
 
       threadId$.subscribe((threadId) => {
@@ -141,11 +165,15 @@ describe('ChatService', () => {
     });
 
     it('should emit new thread ID when newThread is called', (done) => {
+      // Initialize a thread first
+      chatService.newThread();
       const threadId$ = chatService.getThreadId$();
-      const emittedValues: string[] = [];
+      const emittedValues: Array<string | undefined> = [];
 
       threadId$.subscribe((threadId) => {
-        emittedValues.push(threadId);
+        if (threadId) {
+          emittedValues.push(threadId);
+        }
 
         if (emittedValues.length === 2) {
           // Verify we got two different thread IDs
@@ -163,6 +191,8 @@ describe('ChatService', () => {
     });
 
     it('should provide consistent thread ID across multiple subscriptions', () => {
+      // Initialize a thread first
+      chatService.newThread();
       const threadId$ = chatService.getThreadId$();
       let threadId1: string | undefined;
       let threadId2: string | undefined;
@@ -188,9 +218,9 @@ describe('ChatService', () => {
     it('should generate unique thread IDs', () => {
       // Create separate mock core services for independent instances
       const generateThreadId1 = () =>
-        `thread-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+        `thread-${Date.now()}-${Math.random().toString(36).substring(2, 11).padEnd(9, '0')}`;
       const generateThreadId2 = () =>
-        `thread-${Date.now() + 1}-${Math.random().toString(36).substring(2, 11)}`;
+        `thread-${Date.now() + 1}-${Math.random().toString(36).substring(2, 11).padEnd(9, '0')}`;
 
       const mockThreadId1$ = new BehaviorSubject<string>(generateThreadId1());
       const mockThreadId2$ = new BehaviorSubject<string>(generateThreadId2());
@@ -207,8 +237,8 @@ describe('ChatService', () => {
         getThreadId$: () => mockThreadId2$.asObservable(),
       } as any;
 
-      const service1 = new ChatService(undefined, mockCoreService1);
-      const service2 = new ChatService(undefined, mockCoreService2);
+      const service1 = new ChatService(mockUiSettings, mockCoreService1);
+      const service2 = new ChatService(mockUiSettings, mockCoreService2);
 
       const threadId1 = service1.getThreadId();
       const threadId2 = service2.getThreadId();
@@ -246,18 +276,35 @@ describe('ChatService', () => {
   });
 
   describe('sendMessage', () => {
+    const createStatefulContextStore = () => {
+      const storedContexts: Array<{ id: string; description: string; value: string }> = [];
+      return {
+        addContext: jest.fn((ctx: any) => {
+          storedContexts.push(ctx);
+        }),
+        removeContextById: jest.fn((id: string) => {
+          const index = storedContexts.findIndex((ctx) => ctx.id === id);
+          if (index !== -1) storedContexts.splice(index, 1);
+        }),
+        getAllContexts: jest.fn(() => storedContexts),
+        getBackendFormattedContexts: jest.fn().mockReturnValue([]),
+      };
+    };
+
     beforeEach(() => {
-      // Mock window.assistantContextStore
-      (global as any).window = {
-        assistantContextStore: {
-          getAllContexts: jest.fn().mockReturnValue([]),
-          getBackendFormattedContexts: jest.fn().mockReturnValue([]),
-        },
+      // Initialize a thread first - required for sendMessage
+      chatService.newThread();
+      // Mock window.assistantContextStore.
+      (window as any).assistantContextStore = {
+        addContext: jest.fn(),
+        removeContextById: jest.fn(),
+        getAllContexts: jest.fn().mockReturnValue([]),
+        getBackendFormattedContexts: jest.fn().mockReturnValue([]),
       };
     });
 
     afterEach(() => {
-      delete (global as any).window;
+      delete (window as any).assistantContextStore;
     });
 
     it('should send message and return observable with user message', async () => {
@@ -273,6 +320,7 @@ describe('ChatService', () => {
         id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
         role: 'user',
         content: 'Hello, world!',
+        rawMessage: 'Hello, world!',
       });
 
       expect(result.observable).toBeDefined();
@@ -284,7 +332,7 @@ describe('ChatService', () => {
           tools: [],
           context: [],
           state: {},
-          forwardedProps: {},
+          forwardedProps: { allowConversationTitle: true },
         },
         undefined
       ); // dataSourceId is undefined when no uiSettings provided
@@ -297,6 +345,29 @@ describe('ChatService', () => {
       const result = await chatService.sendMessage('  Hello  ', []);
 
       expect(result.userMessage.content).toBe('Hello');
+    });
+
+    it('excludes the PPL lint fix request-id context from the agent payload', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      (window as any).assistantContextStore.getAllContexts = jest.fn().mockReturnValue([
+        { categories: ['page', 'chat'], description: 'Page context', value: 'page-data' },
+        {
+          categories: ['page', 'ppl-lint-fix-request'],
+          description: 'PPL lint quick-fix request id',
+          value: 'req-123',
+        },
+      ]);
+
+      await chatService.sendMessage('test', []);
+
+      expect(mockAgent.runAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: [{ description: 'Page context', value: 'page-data' }],
+        }),
+        undefined
+      );
     });
 
     it('should include available tools in request', async () => {
@@ -345,7 +416,7 @@ describe('ChatService', () => {
           tools: [],
           context: [],
           state: {},
-          forwardedProps: {},
+          forwardedProps: { allowConversationTitle: true },
         },
         undefined
       ); // dataSourceId is undefined when no uiSettings provided
@@ -470,16 +541,191 @@ describe('ChatService', () => {
       expect(result.userMessage.content).toBe('User message');
       expect(Array.isArray(result.userMessage.content)).toBe(false);
     });
+
+    it('should throw error when thread ID is not set', async () => {
+      // Reset thread ID to undefined by creating a new service without calling newThread
+      const newService = new ChatService(mockUiSettings, mockCoreChatService);
+
+      // Mock getThreadId to return undefined
+      mockCoreChatService.getThreadId.mockReturnValue(undefined);
+
+      await expect(newService.sendMessage('test', [])).rejects.toThrow(
+        'Thread ID is required to send a message'
+      );
+    });
+
+    it('should list every available data source in available-data-sources-context', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      const mockSavedObjectsClient = {
+        find: jest.fn().mockResolvedValue({
+          savedObjects: [
+            { id: 'ds-1', attributes: { title: 'Source One', dataSourceEngineType: 'OpenSearch' } },
+            { id: 'ds-2', attributes: { title: 'Source Two', dataSourceEngineType: 'OpenSearch' } },
+          ],
+        }),
+      };
+      const service = new ChatService(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient as any
+      );
+
+      (window as any).assistantContextStore = createStatefulContextStore();
+
+      service.newThread();
+      service.setDataSourceId('ds-2');
+      mockUiSettings.get.mockReturnValue(undefined);
+
+      await service.sendMessage('test', []);
+
+      const runInput = mockAgent.runAgent.mock.calls[0][0];
+      const availableDataSourcesContext = runInput.context.find(
+        (ctx: any) => ctx.description === AVAILABLE_DATA_SOURCES_CONTEXT_DES
+      );
+
+      expect(availableDataSourcesContext.value).toContain(
+        'Currently active data source: "Source Two" (id: ds-2).'
+      );
+      expect(availableDataSourcesContext.value).toContain(
+        'Data sources available to the user: "Source One" (id: ds-1), "Source Two" (id: ds-2).'
+      );
+      expect(availableDataSourcesContext.value).toContain('call switch_data_source');
+    });
+
+    it('should tell the agent the active data source cannot be changed when the page pins it', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      const mockSavedObjectsClient = {
+        find: jest.fn().mockResolvedValue({
+          savedObjects: [
+            { id: 'ds-1', attributes: { title: 'Source One', dataSourceEngineType: 'OpenSearch' } },
+            { id: 'ds-2', attributes: { title: 'Source Two', dataSourceEngineType: 'OpenSearch' } },
+          ],
+        }),
+      };
+      const service = new ChatService(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient as any
+      );
+
+      const contextStore = createStatefulContextStore();
+      (window as any).assistantContextStore = contextStore;
+      // A page that pins ds-2 via its dataset.
+      contextStore.addContext({
+        id: 'page',
+        description: 'page',
+        categories: ['page'],
+        value: { appId: 'explore', dataset: { dataSource: { id: 'ds-2' } } },
+      } as any);
+      mockUiSettings.get.mockReturnValue(undefined);
+
+      service.newThread();
+
+      await service.sendMessage('test', []);
+
+      const runInput = mockAgent.runAgent.mock.calls[0][0];
+      const availableDataSourcesContext = runInput.context.find(
+        (ctx: any) => ctx.description === AVAILABLE_DATA_SOURCES_CONTEXT_DES
+      );
+
+      expect(availableDataSourcesContext.value).toContain(
+        'Currently active data source: "Source Two" (id: ds-2).'
+      );
+      expect(availableDataSourcesContext.value).toContain('cannot be changed here');
+      expect(availableDataSourcesContext.value).toContain('do NOT call switch_data_source');
+    });
+
+    it('should not include available-data-sources-context context when only one data source is available', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      const mockSavedObjectsClient = {
+        find: jest.fn().mockResolvedValue({
+          savedObjects: [
+            { id: 'ds-1', attributes: { title: 'Source One', dataSourceEngineType: 'OpenSearch' } },
+          ],
+        }),
+      };
+      const service = new ChatService(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient as any
+      );
+
+      const contextStore = createStatefulContextStore();
+      (window as any).assistantContextStore = contextStore;
+
+      service.newThread();
+      service.setDataSourceId('ds-1');
+      mockUiSettings.get.mockReturnValue(undefined);
+
+      await service.sendMessage('test', []);
+
+      const runInput = mockAgent.runAgent.mock.calls[0][0];
+      const availableDataSourcesContext = runInput.context.find(
+        (ctx: any) => ctx.description === AVAILABLE_DATA_SOURCES_CONTEXT_DES
+      );
+
+      expect(availableDataSourcesContext).toBeUndefined();
+      expect(contextStore.addContext).not.toHaveBeenCalled();
+      expect(contextStore.removeContextById).toHaveBeenCalledWith(
+        AVAILABLE_DATA_SOURCES_CONTEXT_ID
+      );
+    });
   });
 
   describe('sendToolResult', () => {
+    // Helper function to create mock MESSAGES_SNAPSHOT event with toolCalls
+    const createMockMessagesSnapshot = (toolCallId: string) => [
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        timestamp: Date.now(),
+        messages: [
+          {
+            role: 'user',
+            id: 'user-msg-1',
+            content: 'Test message',
+          },
+          {
+            role: 'assistant',
+            id: 'assistant-msg-1',
+            content: 'Response with tool call',
+            toolCalls: [
+              {
+                id: toolCallId,
+                type: 'function',
+                function: {
+                  name: 'test_tool',
+                  arguments: '{}',
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
     beforeEach(() => {
+      // Initialize a thread first - required for sendToolResult
+      chatService.newThread();
       (global as any).window = {
         assistantContextStore: {
           getAllContexts: jest.fn().mockReturnValue([]),
           getBackendFormattedContexts: jest.fn().mockReturnValue([]),
         },
       };
+
+      // Mock getConversation to return MESSAGES_SNAPSHOT with toolCalls (for waitForToolCallSync)
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockImplementation(() => Promise.resolve(createMockMessagesSnapshot('tool-call-123')));
     });
 
     afterEach(() => {
@@ -493,6 +739,11 @@ describe('ChatService', () => {
       const toolCallId = 'tool-call-123';
       const result = { success: true, data: 'test result' };
       const messages: Message[] = [];
+
+      // Mock getConversation to return MESSAGES_SNAPSHOT with the specific toolCallId
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
 
       const response = await chatService.sendToolResult(toolCallId, result, messages);
 
@@ -512,15 +763,45 @@ describe('ChatService', () => {
           tools: [],
           context: [],
           state: {},
-          forwardedProps: {},
+          forwardedProps: { allowConversationTitle: true },
         },
         undefined
       ); // dataSourceId is undefined when no uiSettings provided
     });
 
+    it('should abort the halted main run before dispatching the continuation', async () => {
+      // Regression guard for the stuck-session race: the tool-result run is a continuation of
+      // the halted main run and must supersede it. Assert abort() is called before runAgent.
+      const callOrder: string[] = [];
+      mockAgent.abort.mockImplementation(() => {
+        callOrder.push('abort');
+      });
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockImplementation(() => {
+        callOrder.push('runAgent');
+        return mockObservable;
+      });
+
+      const toolCallId = 'tool-call-123';
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
+
+      await chatService.sendToolResult(toolCallId, { success: true }, []);
+
+      expect(mockAgent.abort).toHaveBeenCalled();
+      expect(callOrder[0]).toBe('abort');
+      expect(callOrder.indexOf('abort')).toBeLessThan(callOrder.indexOf('runAgent'));
+    });
+
     it('should handle string results directly', async () => {
       const mockObservable = new Observable<BaseEvent>();
       mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      // Mock getConversation to return MESSAGES_SNAPSHOT with the specific toolCallId
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshot('tool-123'));
 
       const response = await chatService.sendToolResult('tool-123', 'string result', []);
 
@@ -531,10 +812,513 @@ describe('ChatService', () => {
       const mockObservable = new Observable<BaseEvent>();
       mockAgent.runAgent.mockReturnValue(mockObservable);
 
+      // Mock getConversation to return MESSAGES_SNAPSHOT with the specific toolCallId
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshot('tool-123'));
+
       const objectResult = { key: 'value', number: 42 };
       const response = await chatService.sendToolResult('tool-123', objectResult, []);
 
       expect(response.toolMessage.content).toBe(JSON.stringify(objectResult));
+    });
+
+    it('should only pass tool message when memory provider does not include full history', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      // Mock memory provider with includeFullHistory = false
+      mockCoreChatService.getMemoryProvider = jest
+        .fn()
+        .mockReturnValue({ includeFullHistory: false });
+
+      const toolCallId = 'tool-call-456';
+      const result = { success: true };
+      const messages: Message[] = [
+        { id: 'msg-1', role: 'user', content: 'Previous user message' },
+        { id: 'msg-2', role: 'assistant', content: 'Previous assistant message' },
+      ];
+
+      // Mock getConversation to return MESSAGES_SNAPSHOT with the specific toolCallId
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
+
+      const response = await chatService.sendToolResult(toolCallId, result, messages);
+
+      // Verify that only the tool message is passed, not the full history
+      expect(mockAgent.runAgent).toHaveBeenCalledWith(
+        {
+          threadId: expect.stringMatching(/^thread-\d+-[a-z0-9]{9}$/),
+          runId: expect.stringMatching(/^run-\d+-[a-z0-9]{9}$/),
+          messages: [response.toolMessage], // Only tool message, not [...messages, toolMessage]
+          tools: [],
+          context: [],
+          state: {},
+          forwardedProps: { allowConversationTitle: true },
+        },
+        undefined
+      );
+
+      // Verify the tool message structure
+      expect(response.toolMessage).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: JSON.stringify(result),
+        toolCallId,
+      });
+    });
+
+    it('should dispatch directly without a client-side sync wait (server reconciles)', async () => {
+      // The client dispatches the result without polling getConversation; the server reconciles
+      // it via its wire->native map.
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      mockCoreChatService.getMemoryProvider = jest
+        .fn()
+        .mockReturnValue({ includeFullHistory: false });
+
+      const toolCallId = 'tool-call-sync-test';
+      chatService.conversationHistoryService.getConversation = jest.fn();
+
+      const response = await chatService.sendToolResult(toolCallId, { success: true }, []);
+
+      // No sync poll — getConversation is not called; the result is dispatched straight away.
+      expect(chatService.conversationHistoryService.getConversation).not.toHaveBeenCalled();
+      expect(mockAgent.runAgent).toHaveBeenCalled();
+      expect(response.toolMessage.toolCallId).toBe(toolCallId);
+      expect(response.skipped).toBeUndefined();
+    });
+
+    it('should skip waiting for tool call sync when includeFullHistory is true', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      // Mock memory provider with includeFullHistory = true
+      mockCoreChatService.getMemoryProvider = jest
+        .fn()
+        .mockReturnValue({ includeFullHistory: true });
+
+      const toolCallId = 'tool-call-no-sync';
+
+      // Mock getConversation - should NOT be called when includeFullHistory is true
+      chatService.conversationHistoryService.getConversation = jest.fn();
+
+      const messages: Message[] = [{ id: 'msg-1', role: 'user', content: 'Previous message' }];
+
+      const response = await chatService.sendToolResult(toolCallId, { success: true }, messages);
+
+      // Verify getConversation was NOT called since we're including full history
+      expect(chatService.conversationHistoryService.getConversation).not.toHaveBeenCalled();
+
+      // Verify full history is passed when includeFullHistory is true
+      expect(mockAgent.runAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messages: [...messages, response.toolMessage],
+        }),
+        undefined
+      );
+    });
+
+    it('should skip dispatch with reason no_thread_id when thread ID is not set', async () => {
+      // Create a new service without calling newThread
+      const newService = new ChatService(mockUiSettings, mockCoreChatService);
+
+      // Mock getThreadId to return undefined
+      mockCoreChatService.getThreadId.mockReturnValue(undefined);
+
+      const response = await newService.sendToolResult('tool-123', 'result', []);
+
+      expect(response.skipped).toEqual({ reason: 'no_thread_id' });
+      expect(mockAgent.runAgent).not.toHaveBeenCalled();
+      expect(response.toolMessage).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: 'result',
+        toolCallId: 'tool-123',
+      });
+    });
+
+    describe('abort signal', () => {
+      beforeEach(() => {
+        mockCoreChatService.getMemoryProvider = jest
+          .fn()
+          .mockReturnValue({ includeFullHistory: false });
+      });
+
+      it('should skip with reason aborted when signal is already aborted before dispatch', async () => {
+        const toolCallId = 'tool-call-abort-early';
+        const controller = new AbortController();
+        controller.abort();
+
+        // getConversation should not even be consulted — the early-out fires
+        // before sync polling.
+        chatService.conversationHistoryService.getConversation = jest.fn();
+
+        const response = await chatService.sendToolResult(
+          toolCallId,
+          { ok: true },
+          [],
+          controller.signal
+        );
+
+        expect(response.skipped).toEqual({ reason: 'aborted' });
+        expect(mockAgent.runAgent).not.toHaveBeenCalled();
+        expect(chatService.conversationHistoryService.getConversation).not.toHaveBeenCalled();
+        expect((chatService as any).activeRequests.size).toBe(0);
+      });
+
+      it('should emit AbortError and call agent.abort when signal fires after dispatch', async () => {
+        const toolCallId = 'tool-call-abort-during-stream';
+        const controller = new AbortController();
+
+        // Minimal observable that never emits/completes so we can control
+        // lifecycle via the abort signal alone.
+        const pendingObservable = new Observable<BaseEvent>(() => {
+          // intentionally no-op — the wrapping Observable in sendToolResult
+          // owns the termination path
+          return () => {};
+        });
+        mockAgent.runAgent.mockReturnValue(pendingObservable);
+
+        chatService.conversationHistoryService.getConversation = jest
+          .fn()
+          .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
+
+        const response = await chatService.sendToolResult(
+          toolCallId,
+          { ok: true },
+          [],
+          controller.signal
+        );
+
+        expect(response.skipped).toBeUndefined();
+        expect(mockAgent.runAgent).toHaveBeenCalledTimes(1);
+
+        // sendToolResult aborts the halted main run up front, so one abort has already happened by
+        // now. This test verifies the *signal-driven* abort that fires after dispatch — assert on
+        // the additional call, not an absolute count.
+        const abortsBeforeSignal = mockAgent.abort.mock.calls.length;
+
+        const nextSpy = jest.fn();
+        const errorSpy = jest.fn();
+        const completeSpy = jest.fn();
+
+        response.observable.subscribe({
+          next: nextSpy,
+          error: errorSpy,
+          complete: completeSpy,
+        });
+
+        controller.abort();
+
+        expect(mockAgent.abort.mock.calls.length).toBe(abortsBeforeSignal + 1);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const emittedError = errorSpy.mock.calls[0][0];
+        expect(emittedError).toBeInstanceOf(Error);
+        expect(emittedError.name).toBe('AbortError');
+        expect(completeSpy).not.toHaveBeenCalled();
+        expect(nextSpy).not.toHaveBeenCalled();
+        expect((chatService as any).activeRequests.size).toBe(0);
+      });
+
+      it('should emit AbortError synchronously when signal is already aborted at subscribe time', async () => {
+        const toolCallId = 'tool-call-abort-at-subscribe';
+        const controller = new AbortController();
+
+        // Keep the underlying observable inert so only the abort path drives
+        // termination.
+        const pendingObservable = new Observable<BaseEvent>(() => () => {});
+        mockAgent.runAgent.mockReturnValue(pendingObservable);
+
+        chatService.conversationHistoryService.getConversation = jest
+          .fn()
+          .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
+
+        const response = await chatService.sendToolResult(
+          toolCallId,
+          { ok: true },
+          [],
+          controller.signal
+        );
+
+        // Abort after dispatch but before subscribing — the subscribe path
+        // should detect the pre-aborted signal and emit AbortError immediately.
+        controller.abort();
+
+        const errorSpy = jest.fn();
+        const completeSpy = jest.fn();
+
+        response.observable.subscribe({
+          error: errorSpy,
+          complete: completeSpy,
+        });
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy.mock.calls[0][0].name).toBe('AbortError');
+        expect(completeSpy).not.toHaveBeenCalled();
+      });
+
+      it('should not emit twice when signal fires during an active subscription', async () => {
+        const toolCallId = 'tool-call-abort-no-double-emit';
+        const controller = new AbortController();
+
+        // Observable that emits one value, then stays open until aborted.
+        let innerEmit: ((v: BaseEvent) => void) | null = null;
+        const gatedObservable = new Observable<BaseEvent>((subscriber) => {
+          innerEmit = (v) => subscriber.next(v);
+          return () => {};
+        });
+        mockAgent.runAgent.mockReturnValue(gatedObservable);
+
+        chatService.conversationHistoryService.getConversation = jest
+          .fn()
+          .mockResolvedValue(createMockMessagesSnapshot(toolCallId));
+
+        const response = await chatService.sendToolResult(
+          toolCallId,
+          { ok: true },
+          [],
+          controller.signal
+        );
+
+        const nextSpy = jest.fn();
+        const errorSpy = jest.fn();
+        const completeSpy = jest.fn();
+
+        response.observable.subscribe({
+          next: nextSpy,
+          error: errorSpy,
+          complete: completeSpy,
+        });
+
+        // Deliver one value so the subscription is live.
+        innerEmit!({ type: 'RUN_STARTED' } as BaseEvent);
+        expect(nextSpy).toHaveBeenCalledTimes(1);
+
+        // Abort, then try to shove more values through — they should be
+        // swallowed by the `settled` guard rather than reaching the subscriber.
+        controller.abort();
+        innerEmit!({ type: 'RUN_FINISHED' } as BaseEvent);
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(nextSpy).toHaveBeenCalledTimes(1);
+        expect(completeSpy).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('sendToolResults (parallel batch)', () => {
+    // Snapshot whose assistant message carries one toolCall per id.
+    const createMockMessagesSnapshotMulti = (toolCallIds: string[]) => [
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        timestamp: Date.now(),
+        messages: [
+          {
+            role: 'user',
+            id: 'user-msg-1',
+            content: 'Test message',
+          },
+          {
+            role: 'assistant',
+            id: 'assistant-msg-1',
+            content: 'Response with parallel tool calls',
+            toolCalls: toolCallIds.map((id) => ({
+              id,
+              type: 'function',
+              function: { name: 'test_tool', arguments: '{}' },
+            })),
+          },
+        ],
+      },
+    ];
+
+    beforeEach(() => {
+      // Initialize a thread first - required for sendToolResults
+      chatService.newThread();
+      (global as any).window = {
+        assistantContextStore: {
+          getAllContexts: jest.fn().mockReturnValue([]),
+          getBackendFormattedContexts: jest.fn().mockReturnValue([]),
+        },
+      };
+
+      // Default: includeFullHistory false so the sync-poll path is exercised.
+      mockCoreChatService.getMemoryProvider = jest
+        .fn()
+        .mockReturnValue({ includeFullHistory: false });
+    });
+
+    afterEach(() => {
+      delete (global as any).window;
+    });
+
+    it('should dispatch a batch of two tool results in a single run', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      const items = [
+        { toolCallId: 'tool-A', result: { ok: 1 } },
+        { toolCallId: 'tool-B', result: 'txt' },
+      ];
+
+      // Snapshot contains both tool calls; the last id (tool-B) drives the sync check.
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshotMulti(['tool-A', 'tool-B']));
+
+      const response = await chatService.sendToolResults(items, []);
+
+      // One ToolMessage per item, in order, with the correct role/toolCallId/content.
+      expect(response.toolMessages).toHaveLength(2);
+      expect(response.toolMessages[0]).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: JSON.stringify({ ok: 1 }), // object -> JSON.stringify
+        toolCallId: 'tool-A',
+      });
+      expect(response.toolMessages[1]).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: 'txt', // string -> as-is
+        toolCallId: 'tool-B',
+      });
+
+      expect(response.skipped).toBeUndefined();
+      expect(response.observable).toBeDefined();
+
+      // Single continuation run carrying both tool messages in order.
+      expect(mockAgent.runAgent).toHaveBeenCalledTimes(1);
+      expect(mockAgent.runAgent).toHaveBeenCalledWith(
+        {
+          threadId: expect.stringMatching(/^thread-\d+-[a-z0-9]{9}$/),
+          runId: expect.stringMatching(/^run-\d+-[a-z0-9]{9}$/),
+          messages: [response.toolMessages[0], response.toolMessages[1]],
+          tools: [],
+          context: [],
+          state: {},
+          forwardedProps: { allowConversationTitle: true },
+        },
+        undefined
+      );
+    });
+
+    it('should abort the halted main run before dispatching the continuation', async () => {
+      // Same regression guard as the singular path: one abort() must supersede the halted
+      // main run before runAgent, so the runs never overlap.
+      const callOrder: string[] = [];
+      mockAgent.abort.mockImplementation(() => {
+        callOrder.push('abort');
+      });
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockImplementation(() => {
+        callOrder.push('runAgent');
+        return mockObservable;
+      });
+
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue(createMockMessagesSnapshotMulti(['tool-A', 'tool-B']));
+
+      await chatService.sendToolResults(
+        [
+          { toolCallId: 'tool-A', result: { ok: 1 } },
+          { toolCallId: 'tool-B', result: { ok: 2 } },
+        ],
+        []
+      );
+
+      expect(mockAgent.abort).toHaveBeenCalled();
+      expect(callOrder[0]).toBe('abort');
+      expect(callOrder.indexOf('abort')).toBeLessThan(callOrder.indexOf('runAgent'));
+    });
+
+    it('should dispatch the batch directly without a client-side sync wait (server reconciles)', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      // No sync poll: the server reconciles each result durably via its wire->native map.
+      const getConversation = jest.fn();
+      chatService.conversationHistoryService.getConversation = getConversation;
+
+      const response = await chatService.sendToolResults(
+        [
+          { toolCallId: 'tool-A', result: { ok: 1 } },
+          { toolCallId: 'tool-B', result: { ok: 2 } },
+        ],
+        []
+      );
+
+      expect(getConversation).not.toHaveBeenCalled();
+      expect(mockAgent.runAgent).toHaveBeenCalledTimes(1);
+      expect(response.skipped).toBeUndefined();
+      expect(response.toolMessages).toHaveLength(2);
+    });
+
+    it('should skip dispatch with reason no_thread_id when thread ID is not set', async () => {
+      // Fresh service without calling newThread, mirroring the singular no_thread_id test.
+      const newService = new ChatService(mockUiSettings, mockCoreChatService);
+      mockCoreChatService.getThreadId.mockReturnValue(undefined);
+
+      const items = [
+        { toolCallId: 'tool-A', result: 'a' },
+        { toolCallId: 'tool-B', result: 'b' },
+      ];
+
+      const response = await newService.sendToolResults(items, []);
+
+      expect(response.skipped).toEqual({ reason: 'no_thread_id' });
+      expect(mockAgent.runAgent).not.toHaveBeenCalled();
+
+      // toolMessages are still returned (one per item) even on skip.
+      expect(response.toolMessages).toHaveLength(2);
+      expect(response.toolMessages[0]).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: 'a',
+        toolCallId: 'tool-A',
+      });
+      expect(response.toolMessages[1]).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'tool',
+        content: 'b',
+        toolCallId: 'tool-B',
+      });
+    });
+
+    it('should include full history and skip the sync wait when includeFullHistory is true', async () => {
+      const mockObservable = new Observable<BaseEvent>();
+      mockAgent.runAgent.mockReturnValue(mockObservable);
+
+      // includeFullHistory true: messages are passed directly so no sync poll is needed.
+      mockCoreChatService.getMemoryProvider = jest
+        .fn()
+        .mockReturnValue({ includeFullHistory: true });
+
+      // getConversation should NOT be consulted when full history is included.
+      chatService.conversationHistoryService.getConversation = jest.fn();
+
+      const messages: Message[] = [{ id: 'msg-1', role: 'user', content: 'Previous message' }];
+      const items = [
+        { toolCallId: 'tool-A', result: { ok: 1 } },
+        { toolCallId: 'tool-B', result: 'txt' },
+      ];
+
+      const response = await chatService.sendToolResults(items, messages);
+
+      expect(chatService.conversationHistoryService.getConversation).not.toHaveBeenCalled();
+      expect(response.skipped).toBeUndefined();
+      expect(response.toolMessages).toHaveLength(2);
+
+      // messages = [...messages, ...toolMessages] when includeFullHistory is true.
+      expect(mockAgent.runAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messages: [...messages, response.toolMessages[0], response.toolMessages[1]],
+        }),
+        undefined
+      );
     });
   });
 
@@ -562,7 +1346,7 @@ describe('ChatService', () => {
 
     it('should be callable independently of other methods', () => {
       // Test that resetConnection can be called without other method calls
-      const newService = new ChatService(undefined, mockCoreChatService);
+      const newService = new ChatService(mockUiSettings, mockCoreChatService);
       newService.resetConnection();
 
       // Get the mock agent from the new service
@@ -580,25 +1364,9 @@ describe('ChatService', () => {
   });
 
   describe('newThread', () => {
-    let mockSessionStorage: { [key: string]: string };
     let mockContextStore: any;
 
     beforeEach(() => {
-      // Mock sessionStorage behavior
-      mockSessionStorage = {};
-      const sessionStorageMock = {
-        getItem: jest.fn((key: string) => mockSessionStorage[key] || null),
-        setItem: jest.fn((key: string, value: string) => {
-          mockSessionStorage[key] = value;
-        }),
-        removeItem: jest.fn((key: string) => {
-          delete mockSessionStorage[key];
-        }),
-      };
-
-      // Update the global sessionStorage mock
-      (global as any).sessionStorage = sessionStorageMock;
-
       // Mock context store
       mockContextStore = {
         getAllContexts: jest.fn(() => [
@@ -623,32 +1391,6 @@ describe('ChatService', () => {
       const newThreadId = chatService.getThreadId();
       expect(newThreadId).not.toBe(originalThreadId);
       expect(newThreadId).toMatch(/^thread-\d+-[a-z0-9]{9}$/);
-    });
-
-    it('should clear current messages', () => {
-      // Set some messages
-      (chatService as any).currentMessages = [
-        { id: '1', role: 'user', content: 'test' },
-        { id: '2', role: 'assistant', content: 'response' },
-      ];
-
-      chatService.newThread();
-
-      expect((chatService as any).currentMessages).toEqual([]);
-    });
-
-    it('should clear sessionStorage', () => {
-      // Set some data in sessionStorage
-      mockSessionStorage['chat.currentState'] = JSON.stringify({
-        threadId: 'old-thread',
-        messages: [{ id: '1', role: 'user', content: 'test' }],
-      });
-
-      const removeItemSpy = (global as any).sessionStorage.removeItem;
-
-      chatService.newThread();
-
-      expect(removeItemSpy).toHaveBeenCalledWith('chat.currentState');
     });
 
     it('should clear dynamic context from global store', () => {
@@ -677,487 +1419,146 @@ describe('ChatService', () => {
     });
   });
 
-  describe('chat state persistence methods', () => {
-    let mockSessionStorage: { [key: string]: string };
+  describe('saveConversation', () => {
+    it('should throw error when thread ID is not set', async () => {
+      // Mock getThreadId to return undefined
+      mockCoreChatService.getThreadId.mockReturnValue(undefined);
 
-    beforeEach(() => {
-      // Mock sessionStorage behavior
-      mockSessionStorage = {};
-      const sessionStorageMock = {
-        getItem: jest.fn((key: string) => mockSessionStorage[key] || null),
-        setItem: jest.fn((key: string, value: string) => {
-          mockSessionStorage[key] = value;
-        }),
-        removeItem: jest.fn((key: string) => {
-          delete mockSessionStorage[key];
-        }),
-      };
+      const messages: Message[] = [{ id: 'msg-1', role: 'user', content: 'test' }];
 
-      // Update the global sessionStorage mock
-      (global as any).sessionStorage = sessionStorageMock;
+      await expect(chatService.saveConversation(messages)).rejects.toThrow(
+        'Thread ID is required to save conversation'
+      );
     });
 
-    describe('getCurrentMessages', () => {
-      it('should return current messages array', () => {
-        const testMessages = [
-          { id: '1', role: 'user', content: 'Hello' },
-          { id: '2', role: 'assistant', content: 'Hi there!' },
-        ];
-        (chatService as any).currentMessages = testMessages;
+    it('should not throw when messages array is empty', async () => {
+      // Mock getThreadId to return undefined - but it shouldn't matter for empty messages
+      mockCoreChatService.getThreadId.mockReturnValue(undefined);
 
-        const result = chatService.getCurrentMessages();
-
-        expect(result).toEqual(testMessages);
-      });
-
-      it('should return empty array when no messages', () => {
-        (chatService as any).currentMessages = [];
-
-        const result = chatService.getCurrentMessages();
-
-        expect(result).toEqual([]);
-      });
+      // Should not throw because empty messages array returns early
+      await expect(chatService.saveConversation([])).resolves.not.toThrow();
     });
 
-    describe('updateCurrentMessages', () => {
-      it('should update current messages and save to sessionStorage', () => {
-        const newMessages = [
-          { id: '1', role: 'user', content: 'Test message' },
-          { id: '2', role: 'assistant', content: 'Test response' },
-        ];
+    it('should save conversation when thread ID is set', async () => {
+      // Initialize a thread
+      chatService.newThread();
 
-        chatService.updateCurrentMessages(newMessages);
+      const messages: Message[] = [{ id: 'msg-1', role: 'user', content: 'test' }];
 
-        expect((chatService as any).currentMessages).toEqual(newMessages);
+      // Mock the saveConversation method on conversationHistoryService
+      chatService.conversationHistoryService.saveConversation = jest
+        .fn()
+        .mockResolvedValue(undefined);
 
-        // Check that setItem was called with the correct key
-        expect((global as any).sessionStorage.setItem).toHaveBeenCalledWith(
-          'chat.currentState',
-          expect.any(String)
-        );
+      await chatService.saveConversation(messages);
 
-        // Verify the stored JSON contains the expected data
-        const setItemCall = ((global as any).sessionStorage.setItem as jest.Mock).mock.calls[0];
-        const storedData = JSON.parse(setItemCall[1]);
-        expect(storedData.threadId).toMatch(/^thread-\d+-[a-z0-9]{9}$/);
-        expect(storedData.messages).toEqual(newMessages);
-      });
-
-      it('should handle empty messages array', () => {
-        chatService.updateCurrentMessages([]);
-
-        expect((chatService as any).currentMessages).toEqual([]);
-
-        // Check that setItem was called with the correct key
-        expect((global as any).sessionStorage.setItem).toHaveBeenCalledWith(
-          'chat.currentState',
-          expect.any(String)
-        );
-
-        // Verify the stored JSON contains the expected data
-        const setItemCall = ((global as any).sessionStorage.setItem as jest.Mock).mock.calls[0];
-        const storedData = JSON.parse(setItemCall[1]);
-        expect(storedData.threadId).toMatch(/^thread-\d+-[a-z0-9]{9}$/);
-        expect(storedData.messages).toEqual([]);
-      });
-    });
-
-    describe('saveCurrentChatStatePublic', () => {
-      it('should save current state to sessionStorage', () => {
-        const testMessages = [{ id: '1', role: 'user', content: 'test' }];
-        (chatService as any).currentMessages = testMessages;
-
-        chatService.saveCurrentChatStatePublic();
-
-        // Check that setItem was called with the correct key
-        expect((global as any).sessionStorage.setItem).toHaveBeenCalledWith(
-          'chat.currentState',
-          expect.any(String)
-        );
-
-        // Verify the stored JSON contains the expected data
-        const setItemCall = ((global as any).sessionStorage.setItem as jest.Mock).mock.calls[0];
-        const storedData = JSON.parse(setItemCall[1]);
-        expect(storedData.threadId).toMatch(/^thread-\d+-[a-z0-9]{9}$/);
-        expect(storedData.messages).toEqual(testMessages);
-      });
-
-      it('should handle sessionStorage errors gracefully', () => {
-        const consoleSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-        ((global as any).sessionStorage.setItem as jest.Mock).mockImplementation(() => {
-          throw new Error('Storage full');
-        });
-
-        expect(() => chatService.saveCurrentChatStatePublic()).not.toThrow();
-        expect(consoleSpy).toHaveBeenCalledWith(
-          'Failed to save chat state to sessionStorage:',
-          expect.any(Error)
-        );
-
-        consoleSpy.mockRestore();
-      });
+      expect(chatService.conversationHistoryService.saveConversation).toHaveBeenCalledWith(
+        expect.stringMatching(/^thread-\d+-[a-z0-9]{9}$/),
+        messages,
+        undefined
+      );
     });
   });
 
-  describe('window state management', () => {
-    describe('isWindowOpen', () => {
-      it('should return false by default', () => {
-        expect(chatService.isWindowOpen()).toBe(false);
-      });
+  describe('deleteConversation', () => {
+    it('should delete the conversation and clear its persisted data source state', async () => {
+      chatService.conversationHistoryService.deleteConversation = jest
+        .fn()
+        .mockResolvedValue(undefined);
+      const storeDeleteSpy = jest.spyOn((chatService as any).conversationDataSourceStore, 'delete');
 
-      it('should return updated state after setWindowState', () => {
-        chatService.setWindowState({ isWindowOpen: true });
-        expect(chatService.isWindowOpen()).toBe(true);
+      await chatService.deleteConversation('thread-x');
 
-        chatService.setWindowState({ isWindowOpen: false });
-        expect(chatService.isWindowOpen()).toBe(false);
-      });
-    });
-
-    describe('getWindowMode', () => {
-      it('should return SIDECAR by default', () => {
-        expect(chatService.getWindowMode()).toBe('sidecar');
-      });
-
-      it('should return updated mode after setWindowState', () => {
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-        expect(chatService.getWindowMode()).toBe('fullscreen');
-      });
-    });
-
-    describe('getWindowState', () => {
-      it('should return complete window state', () => {
-        const state = chatService.getWindowState();
-        expect(state).toEqual({
-          isWindowOpen: false,
-          windowMode: 'sidecar',
-          paddingSize: 400,
-        });
-      });
-
-      it('should return updated state', () => {
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-        const state = chatService.getWindowState();
-        expect(state).toEqual({
-          isWindowOpen: true,
-          windowMode: 'fullscreen',
-          paddingSize: 400,
-        });
-      });
-    });
-
-    describe('setWindowState', () => {
-      it('should update window open state', () => {
-        chatService.setWindowState({ isWindowOpen: true });
-        expect(chatService.isWindowOpen()).toBe(true);
-      });
-
-      it('should update window mode when provided', () => {
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-        expect(chatService.getWindowMode()).toBe('fullscreen');
-      });
-
-      it('should not update mode when not provided', () => {
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-        chatService.setWindowState({ isWindowOpen: false });
-        expect(chatService.getWindowMode()).toBe('fullscreen');
-      });
-
-      it('should notify listeners when state changes', () => {
-        const callback = jest.fn();
-        chatService.onWindowStateChange(callback);
-
-        chatService.setWindowState({ isWindowOpen: true });
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-
-        chatService.setWindowState({ isWindowOpen: false });
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: false,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-      });
-
-      it('should not notify listeners when state does not change', () => {
-        const callback = jest.fn();
-        chatService.setWindowState({ isWindowOpen: false });
-        chatService.onWindowStateChange(callback);
-        chatService.setWindowState({ isWindowOpen: false });
-        // Core service might still emit even for same values - this is implementation dependent
-        // The important thing is that the callback receives correct state
-      });
-
-      it('should notify listeners when window mode changes', () => {
-        const callback = jest.fn();
-        chatService.onWindowStateChange(callback);
-
-        // Set initial state - windowMode is already 'sidecar' by default, so only isWindowOpen changes
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'sidecar' as any });
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-
-        callback.mockClear();
-
-        // Change only the mode, keep isOpen the same
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'fullscreen',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: false,
-            windowMode: true,
-            paddingSize: false,
-          }
-        );
-      });
-
-      it('should not notify listeners when mode is set to same value', () => {
-        const callback = jest.fn();
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'sidecar' as any });
-
-        chatService.onWindowStateChange(callback);
-
-        // Set same mode again - behavior depends on core service implementation
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'sidecar' as any });
-        // Core service behavior for duplicate values is implementation dependent
-      });
-
-      it('should notify with complete window state', () => {
-        const callback = jest.fn();
-        chatService.onWindowStateChange(callback);
-
-        chatService.setWindowState({ isWindowOpen: true, windowMode: 'fullscreen' as any });
-
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'fullscreen',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: true,
-            paddingSize: false,
-          }
-        );
-      });
-    });
-
-    describe('onWindowStateChange', () => {
-      it('should register callback and return unsubscribe function', () => {
-        const callback = jest.fn();
-        const unsubscribe = chatService.onWindowStateChange(callback);
-
-        chatService.setWindowState({ isWindowOpen: true });
-        expect(callback).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-
-        callback.mockClear();
-        unsubscribe();
-
-        chatService.setWindowState({ isWindowOpen: false });
-        expect(callback).not.toHaveBeenCalled();
-      });
-
-      it('should support multiple listeners', () => {
-        const callback1 = jest.fn();
-        const callback2 = jest.fn();
-
-        chatService.onWindowStateChange(callback1);
-        chatService.onWindowStateChange(callback2);
-
-        chatService.setWindowState({ isWindowOpen: true });
-
-        expect(callback1).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-        expect(callback2).toHaveBeenCalledWith(
-          {
-            isWindowOpen: true,
-            windowMode: 'sidecar',
-            paddingSize: 400,
-          },
-          {
-            isWindowOpen: true,
-            windowMode: false,
-            paddingSize: false,
-          }
-        );
-      });
-    });
-
-    describe('onWindowOpenRequest', () => {
-      it('should register callback and return unsubscribe function', async () => {
-        const callback = jest.fn();
-        const unsubscribe = chatService.onWindowOpenRequest(callback);
-
-        await chatService.openWindow();
-        expect(callback).toHaveBeenCalled();
-
-        callback.mockClear();
-        unsubscribe();
-
-        await chatService.openWindow();
-        expect(callback).not.toHaveBeenCalled();
-      });
-
-      it('should support multiple listeners', async () => {
-        const callback1 = jest.fn();
-        const callback2 = jest.fn();
-
-        chatService.onWindowOpenRequest(callback1);
-        chatService.onWindowOpenRequest(callback2);
-
-        await chatService.openWindow();
-
-        expect(callback1).toHaveBeenCalled();
-        expect(callback2).toHaveBeenCalled();
-      });
-    });
-
-    describe('onWindowCloseRequest', () => {
-      it('should register callback and return unsubscribe function', async () => {
-        const callback = jest.fn();
-        const unsubscribe = chatService.onWindowCloseRequest(callback);
-
-        // Set window open first
-        chatService.setWindowState({ isWindowOpen: true });
-
-        await chatService.closeWindow();
-        expect(callback).toHaveBeenCalled();
-
-        callback.mockClear();
-        unsubscribe();
-
-        await chatService.closeWindow();
-        expect(callback).not.toHaveBeenCalled();
-      });
-
-      it('should support multiple listeners', async () => {
-        const callback1 = jest.fn();
-        const callback2 = jest.fn();
-
-        chatService.onWindowCloseRequest(callback1);
-        chatService.onWindowCloseRequest(callback2);
-
-        chatService.setWindowState({ isWindowOpen: true });
-        await chatService.closeWindow();
-
-        expect(callback1).toHaveBeenCalled();
-        expect(callback2).toHaveBeenCalled();
-      });
+      expect(chatService.conversationHistoryService.deleteConversation).toHaveBeenCalledWith(
+        'thread-x'
+      );
+      expect(storeDeleteSpy).toHaveBeenCalledWith('thread-x');
     });
   });
 
-  describe('ChatWindow ref management', () => {
-    describe('setChatWindowRef', () => {
-      it('should store ChatWindow ref', () => {
-        const mockRef = { current: null } as any;
-        chatService.setChatWindowRef(mockRef);
-        expect((chatService as any).chatWindowRef).toBe(mockRef);
+  describe('ChatWindow instance management', () => {
+    describe('setChatWindowInstance', () => {
+      it('should store ChatWindow instance', () => {
+        const mockInstance = {
+          sendMessage: jest.fn(),
+          startNewChat: jest.fn(),
+        } as any;
+        chatService.setChatWindowInstance(mockInstance);
+        expect((chatService as any).chatWindowInstance).toBe(mockInstance);
       });
     });
 
-    describe('clearChatWindowRef', () => {
-      it('should clear ChatWindow ref', () => {
-        const mockRef = { current: null } as any;
-        chatService.setChatWindowRef(mockRef);
-        chatService.clearChatWindowRef();
-        expect((chatService as any).chatWindowRef).toBeNull();
+    describe('clearChatWindowInstance', () => {
+      it('should clear ChatWindow instance', () => {
+        const mockInstance = {
+          sendMessage: jest.fn(),
+          startNewChat: jest.fn(),
+        } as any;
+        chatService.setChatWindowInstance(mockInstance);
+        chatService.clearChatWindowInstance();
+        expect((chatService as any).chatWindowInstance).toBeNull();
       });
     });
   });
 
   describe('window control methods', () => {
     describe('openWindow', () => {
-      it('should trigger open callbacks when window is closed', async () => {
-        const callback = jest.fn();
-        chatService.onWindowOpenRequest(callback);
+      it('should delegate to core service and return window instance', async () => {
+        const mockInstance = {
+          sendMessage: jest.fn(),
+          startNewChat: jest.fn(),
+        } as any;
 
-        await chatService.openWindow();
+        // Set up the mock to provide instance when openWindow is called
+        mockCoreChatService.openWindow = jest.fn().mockImplementation(async () => {
+          chatService.setChatWindowInstance(mockInstance);
+        });
 
-        expect(callback).toHaveBeenCalled();
+        const result = await chatService.openWindow();
+
+        expect(mockCoreChatService.openWindow).toHaveBeenCalled();
+        expect(result).toBe(mockInstance);
       });
 
-      it('should not trigger callbacks when window is already open', async () => {
-        const callback = jest.fn();
-        chatService.onWindowOpenRequest(callback);
+      it('should return existing instance immediately when window is already open', async () => {
+        const mockInstance = {
+          sendMessage: jest.fn(),
+          startNewChat: jest.fn(),
+        } as any;
+        chatService.setChatWindowInstance(mockInstance);
+        mockCoreChatService.isWindowOpen = jest.fn().mockReturnValue(true);
 
-        chatService.setWindowState({ isWindowOpen: true });
-        await chatService.openWindow();
+        const result = await chatService.openWindow();
 
-        expect(callback).not.toHaveBeenCalled();
+        expect(result).toBe(mockInstance);
+      });
+
+      it('should wait for instance to be set after opening window', async () => {
+        const mockInstance = {
+          sendMessage: jest.fn(),
+          startNewChat: jest.fn(),
+        } as any;
+
+        // Set up the mock to provide instance after a delay
+        mockCoreChatService.openWindow = jest.fn().mockImplementation(async () => {
+          setTimeout(() => {
+            chatService.setChatWindowInstance(mockInstance);
+          }, 10);
+        });
+
+        // Start openWindow (it will wait for instance)
+        const result = await chatService.openWindow();
+
+        expect(mockCoreChatService.openWindow).toHaveBeenCalled();
+        expect(result).toBe(mockInstance);
       });
     });
 
     describe('closeWindow', () => {
-      it('should trigger close callbacks when window is open', async () => {
-        const callback = jest.fn();
-        chatService.onWindowCloseRequest(callback);
-
-        chatService.setWindowState({ isWindowOpen: true });
+      it('should delegate to core service', async () => {
         await chatService.closeWindow();
 
-        expect(callback).toHaveBeenCalled();
-      });
-
-      it('should not trigger callbacks when window is already closed', async () => {
-        const callback = jest.fn();
-        chatService.onWindowCloseRequest(callback);
-
-        await chatService.closeWindow();
-
-        expect(callback).not.toHaveBeenCalled();
+        expect(mockCoreChatService.closeWindow).toHaveBeenCalled();
       });
     });
   });
@@ -1177,28 +1578,32 @@ describe('ChatService', () => {
     });
 
     it('should open window before sending message', async () => {
-      const openCallback = jest.fn();
-      chatService.onWindowOpenRequest(openCallback);
+      const mockInstance = {
+        sendMessage: jest.fn().mockResolvedValue(undefined),
+        startNewChat: jest.fn(),
+      };
 
-      const mockObservable = new Observable<BaseEvent>();
-      mockAgent.runAgent.mockReturnValue(mockObservable);
+      // Set up the mock to provide instance when openWindow is called
+      mockCoreChatService.openWindow = jest.fn().mockImplementation(async () => {
+        // Simulate the window opening and instance being set
+        chatService.setChatWindowInstance(mockInstance as any);
+      });
 
       await chatService.sendMessageWithWindow('test', []);
 
-      expect(openCallback).toHaveBeenCalled();
+      expect(mockCoreChatService.openWindow).toHaveBeenCalled();
+      expect(mockInstance.sendMessage).toHaveBeenCalledWith({ content: 'test', messages: [] });
     });
 
-    it('should delegate to ChatWindow when ref is available and window is open', async () => {
+    it('should delegate to ChatWindow when instance is available and window is open', async () => {
       const mockSendMessage = jest.fn().mockResolvedValue(undefined);
-      const mockChatWindowRef = {
-        current: {
-          sendMessage: mockSendMessage,
-          startNewChat: jest.fn(),
-        },
+      const mockChatWindowInstance = {
+        sendMessage: mockSendMessage,
+        startNewChat: jest.fn(),
       };
 
-      chatService.setChatWindowRef(mockChatWindowRef as any);
-      chatService.setWindowState({ isWindowOpen: true });
+      chatService.setChatWindowInstance(mockChatWindowInstance as any);
+      mockCoreChatService.isWindowOpen = jest.fn().mockReturnValue(true);
 
       const result = await chatService.sendMessageWithWindow('test message', []);
 
@@ -1210,63 +1615,62 @@ describe('ChatService', () => {
     it('should clear conversation when clearConversation option is true', async () => {
       const mockStartNewChat = jest.fn();
       const mockSendMessage = jest.fn().mockResolvedValue(undefined);
-      const mockChatWindowRef = {
-        current: {
-          sendMessage: mockSendMessage,
-          startNewChat: mockStartNewChat,
-        },
+      const mockChatWindowInstance = {
+        sendMessage: mockSendMessage,
+        startNewChat: mockStartNewChat,
       };
 
-      chatService.setChatWindowRef(mockChatWindowRef as any);
-      chatService.setWindowState({ isWindowOpen: true });
+      chatService.setChatWindowInstance(mockChatWindowInstance as any);
+      mockCoreChatService.isWindowOpen = jest.fn().mockReturnValue(true);
 
       await chatService.sendMessageWithWindow('test', [], { clearConversation: true });
 
       expect(mockStartNewChat).toHaveBeenCalled();
     });
 
-    it('should fallback to direct service call when ChatWindow is not available', async () => {
-      const mockObservable = new Observable<BaseEvent>();
-      mockAgent.runAgent.mockReturnValue(mockObservable);
+    it('should wait for window instance when not immediately available', async () => {
+      const mockInstance = {
+        sendMessage: jest.fn().mockResolvedValue(undefined),
+        startNewChat: jest.fn(),
+      };
 
+      // Set up the mock to provide instance after a delay
+      mockCoreChatService.openWindow = jest.fn().mockImplementation(async () => {
+        setTimeout(() => {
+          chatService.setChatWindowInstance(mockInstance as any);
+        }, 10);
+      });
+
+      // Start sending message (it will wait for instance)
       const result = await chatService.sendMessageWithWindow('test', []);
 
-      expect(mockAgent.runAgent).toHaveBeenCalled();
       expect(result.userMessage.content).toBe('test');
+      expect(result.observable).toBeDefined();
     });
 
     it('should fallback to direct service call when delegation fails', async () => {
       const mockSendMessage = jest.fn().mockRejectedValue(new Error('Delegation failed'));
-      const mockChatWindowRef = {
-        current: {
-          sendMessage: mockSendMessage,
-          startNewChat: jest.fn(),
-        },
+      const mockChatWindowInstance = {
+        sendMessage: mockSendMessage,
+        startNewChat: jest.fn(),
       };
 
-      chatService.setChatWindowRef(mockChatWindowRef as any);
-      chatService.setWindowState({ isWindowOpen: true });
+      chatService.setChatWindowInstance(mockChatWindowInstance as any);
+      mockCoreChatService.isWindowOpen = jest.fn().mockReturnValue(true);
 
-      const mockObservable = new Observable<BaseEvent>();
-      mockAgent.runAgent.mockReturnValue(mockObservable);
-
-      const result = await chatService.sendMessageWithWindow('test', []);
-
-      expect(mockAgent.runAgent).toHaveBeenCalled();
-      expect(result.userMessage.content).toBe('test');
+      // The sendMessageWithWindow will actually throw since delegation failed
+      await expect(chatService.sendMessageWithWindow('test', [])).rejects.toThrow();
     });
 
     it('should return dummy observable when delegating to ChatWindow', async () => {
       const mockSendMessage = jest.fn().mockResolvedValue(undefined);
-      const mockChatWindowRef = {
-        current: {
-          sendMessage: mockSendMessage,
-          startNewChat: jest.fn(),
-        },
+      const mockChatWindowInstance = {
+        sendMessage: mockSendMessage,
+        startNewChat: jest.fn(),
       };
 
-      chatService.setChatWindowRef(mockChatWindowRef as any);
-      chatService.setWindowState({ isWindowOpen: true });
+      chatService.setChatWindowInstance(mockChatWindowInstance as any);
+      mockCoreChatService.isWindowOpen = jest.fn().mockReturnValue(true);
 
       const result = await chatService.sendMessageWithWindow('test', []);
 
@@ -1280,9 +1684,73 @@ describe('ChatService', () => {
 
       expect(completed).toBe(true);
     });
+
+    it('should call newThread before openWindow when clearConversation is true', async () => {
+      const callOrder: string[] = [];
+
+      // Track newThread call
+      const originalNewThread = mockCoreChatService.newThread;
+      mockCoreChatService.newThread = jest.fn(() => {
+        callOrder.push('newThread');
+        originalNewThread();
+      });
+
+      const mockInstance = {
+        sendMessage: jest.fn().mockResolvedValue(undefined),
+        startNewChat: jest.fn(),
+      };
+
+      // Track openWindow call and set instance when window opens
+      const originalOpenWindow = mockCoreChatService.openWindow;
+      mockCoreChatService.openWindow = jest.fn(async () => {
+        callOrder.push('openWindow');
+        await originalOpenWindow();
+        // Set instance after window opens
+        chatService.setChatWindowInstance(mockInstance as any);
+      });
+
+      await chatService.sendMessageWithWindow('test', [], { clearConversation: true });
+
+      // Verify newThread is called before openWindow
+      expect(callOrder).toEqual(['newThread', 'openWindow']);
+    });
+
+    it('should call startNewChat on chatWindowInstance after window opens when clearConversation is true', async () => {
+      const mockStartNewChat = jest.fn();
+      const mockSendMessage = jest.fn().mockResolvedValue(undefined);
+
+      const mockInstance = {
+        sendMessage: mockSendMessage,
+        startNewChat: mockStartNewChat,
+      };
+
+      // Set up mock to provide instance when window opens
+      mockCoreChatService.openWindow = jest.fn(async () => {
+        chatService.setChatWindowInstance(mockInstance as any);
+      });
+
+      await chatService.sendMessageWithWindow('test', [], { clearConversation: true });
+
+      // Verify startNewChat was called on the window instance
+      expect(mockStartNewChat).toHaveBeenCalled();
+      // Verify sendMessage was also called after startNewChat
+      expect(mockSendMessage).toHaveBeenCalledWith({ content: 'test', messages: [] });
+    });
   });
 
-  describe('extractDataSourceIdFromPageContext', () => {
+  describe('getDataSourceFromPageContext', () => {
+    // Helper to stub the global context store and invoke the current method.
+    const extractDataSourceId = (contexts: any[]) => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue(contexts),
+      };
+      return (chatService as any).getDataSourceFromPageContext();
+    };
+
+    afterEach(() => {
+      delete (global as any).window.assistantContextStore;
+    });
+
     it('should extract data source ID from valid page context', () => {
       const contexts = [
         {
@@ -1303,7 +1771,7 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBe('correct-data-source-id');
     });
 
@@ -1319,7 +1787,7 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBe('investigation-data-source');
     });
 
@@ -1339,7 +1807,8 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      // const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBeUndefined();
     });
 
@@ -1352,7 +1821,7 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBeUndefined();
     });
 
@@ -1365,7 +1834,7 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBeUndefined();
     });
 
@@ -1378,7 +1847,7 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBeUndefined();
     });
 
@@ -1402,18 +1871,377 @@ describe('ChatService', () => {
         },
       ];
 
-      const result = (chatService as any).extractDataSourceIdFromPageContext(contexts);
+      const result = extractDataSourceId(contexts);
       expect(result).toBe('first-id'); // Should return first valid page context
     });
 
     it('should handle empty contexts array', () => {
-      const result = (chatService as any).extractDataSourceIdFromPageContext([]);
+      const result = extractDataSourceId([]);
       expect(result).toBeUndefined();
     });
   });
 
+  describe('restoreLatestConversation', () => {
+    const mockMessages = [
+      { id: 'msg-1', role: 'user', content: 'Hello' },
+      { id: 'msg-2', role: 'assistant', content: 'Hi there!' },
+    ];
+    const mockThreadId = 'thread-12345';
+    const mockSnapshotEvent = {
+      type: 'MESSAGES_SNAPSHOT',
+      messages: mockMessages,
+      timestamp: Date.now(),
+    };
+
+    it('should return events array including MESSAGES_SNAPSHOT for the latest conversation', async () => {
+      chatService.conversationHistoryService.getConversations = jest.fn().mockResolvedValue({
+        conversations: [{ threadId: mockThreadId, title: 'Test', createdAt: 0, updatedAt: 0 }],
+        total: 1,
+      });
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([mockSnapshotEvent]);
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).not.toBeNull();
+      expect(Array.isArray(result)).toBe(true);
+      const snapshot = result!.find((e: any) => e.type === 'MESSAGES_SNAPSHOT');
+      expect(snapshot).toBeDefined();
+      expect((snapshot as any).messages).toEqual(mockMessages);
+      expect(mockCoreChatService.setThreadId).toHaveBeenCalledWith(mockThreadId);
+    });
+
+    it('should return null and generate new thread when no conversations exist', async () => {
+      chatService.conversationHistoryService.getConversations = jest.fn().mockResolvedValue({
+        conversations: [],
+        total: 0,
+      });
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).toBeNull();
+      expect(mockCoreChatService.newThread).toHaveBeenCalled();
+    });
+
+    it('should return null and generate new thread when getConversation returns null', async () => {
+      chatService.conversationHistoryService.getConversations = jest.fn().mockResolvedValue({
+        conversations: [{ threadId: mockThreadId, title: 'Test', createdAt: 0, updatedAt: 0 }],
+        total: 1,
+      });
+      chatService.conversationHistoryService.getConversation = jest.fn().mockResolvedValue(null);
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).toBeNull();
+      expect(mockCoreChatService.newThread).toHaveBeenCalled();
+    });
+
+    it('should return null and skip restore when thread ID is already set', async () => {
+      mockCoreChatService.getThreadId.mockReturnValue('existing-thread-id');
+      chatService.conversationHistoryService.getConversations = jest.fn();
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).toBeNull();
+      expect(chatService.conversationHistoryService.getConversations).not.toHaveBeenCalled();
+      expect(mockCoreChatService.newThread).not.toHaveBeenCalled();
+    });
+
+    it('should inject synthetic tool call events for unfinished tool calls', async () => {
+      const mockHasAction = jest.fn((name: string) => name === 'run_cmd');
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithUnfinished = [
+        { id: 'user-1', role: 'user', content: 'Run it' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: 'tc-1',
+              type: 'function',
+              function: { name: 'run_cmd', arguments: '{"cmd":"ls"}' },
+            },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversations = jest.fn().mockResolvedValue({
+        conversations: [{ threadId: mockThreadId, title: 'Test', createdAt: 0, updatedAt: 0 }],
+        total: 1,
+      });
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: messagesWithUnfinished, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).not.toBeNull();
+      const types = result!.map((e: any) => e.type);
+      expect(types).toContain('TOOL_CALL_START');
+      expect(types).toContain('TOOL_CALL_ARGS');
+      expect(types).toContain('TOOL_CALL_END');
+
+      const snapshot = result!.find((e: any) => e.type === 'MESSAGES_SNAPSHOT') as any;
+      const lastMsg = snapshot.messages[snapshot.messages.length - 1];
+      expect(lastMsg.toolCalls).toHaveLength(0);
+    });
+
+    it('injects synthetic tool call events before RUN_FINISHED', async () => {
+      // RUN_FINISHED clears the event handler's active-message map, so a tool call replayed after it
+      // cannot resolve its parent and spawns a second assistant message (losing the restored one's
+      // text). Synthetic events must sit where they do in a live stream: before the run ends.
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        (name: string) => name === 'ask_user'
+      );
+
+      const messages = [
+        { id: '0', role: 'user', content: 'ask me some question' },
+        {
+          id: '1',
+          role: 'assistant',
+          content: "I'd love to chat!",
+          toolCalls: [
+            { id: 'tc-ask', type: 'function', function: { name: 'ask_user', arguments: '{}' } },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversation = jest.fn().mockResolvedValue([
+        { type: 'RUN_STARTED', timestamp: Date.now() },
+        { type: 'MESSAGES_SNAPSHOT', messages, timestamp: Date.now() },
+        { type: 'RUN_FINISHED', timestamp: Date.now() },
+      ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      const types = result!.map((e: any) => e.type);
+      expect(types).toEqual([
+        'RUN_STARTED',
+        'MESSAGES_SNAPSHOT',
+        'TOOL_CALL_START',
+        'TOOL_CALL_ARGS',
+        'TOOL_CALL_END',
+        'RUN_FINISHED',
+      ]);
+    });
+
+    it('should not inject synthetic events for non-frontend tool calls', async () => {
+      const mockHasAction = jest.fn().mockReturnValue(false);
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithServerTool = [
+        { id: 'user-1', role: 'user', content: 'Run it' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'tc-1', type: 'function', function: { name: 'server_tool', arguments: '{}' } },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversations = jest.fn().mockResolvedValue({
+        conversations: [{ threadId: mockThreadId, title: 'Test', createdAt: 0, updatedAt: 0 }],
+        total: 1,
+      });
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: messagesWithServerTool, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.restoreLatestConversation();
+
+      expect(result).not.toBeNull();
+      const types = result!.map((e: any) => e.type);
+      expect(types).not.toContain('TOOL_CALL_START');
+    });
+  });
+
+  describe('loadConversation', () => {
+    const mockThreadId = 'thread-load-123';
+    const mockMessages = [
+      { id: 'msg-1', role: 'user', content: 'Hello' },
+      { id: 'msg-2', role: 'assistant', content: 'Hi!' },
+    ];
+
+    it('should return events array and set thread ID', async () => {
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: mockMessages, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).not.toBeNull();
+      expect(Array.isArray(result)).toBe(true);
+      expect(mockCoreChatService.setThreadId).toHaveBeenCalledWith(mockThreadId);
+    });
+
+    it('should return null when getConversation returns null', async () => {
+      chatService.conversationHistoryService.getConversation = jest.fn().mockResolvedValue(null);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).toBeNull();
+    });
+
+    it('should inject synthetic tool call events for unfinished tool calls', async () => {
+      const mockHasAction = jest.fn((name: string) => name === 'run_cmd');
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithUnfinished = [
+        { id: 'user-1', role: 'user', content: 'Run it' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: 'tc-1',
+              type: 'function',
+              function: { name: 'run_cmd', arguments: '{"cmd":"ls"}' },
+            },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: messagesWithUnfinished, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).not.toBeNull();
+      const types = result!.map((e: any) => e.type);
+      expect(types).toContain('TOOL_CALL_START');
+      expect(types).toContain('TOOL_CALL_ARGS');
+      expect(types).toContain('TOOL_CALL_END');
+    });
+
+    it('should inject synthetic events for each of multiple unfinished tool calls', async () => {
+      const mockHasAction = jest.fn((name: string) => name === 'cmd_a' || name === 'cmd_b');
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithMultipleUnfinished = [
+        { id: 'user-1', role: 'user', content: 'Run two commands' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'tc-1', type: 'function', function: { name: 'cmd_a', arguments: '{"a":1}' } },
+            { id: 'tc-2', type: 'function', function: { name: 'cmd_b', arguments: '{"b":2}' } },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversation = jest.fn().mockResolvedValue([
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: messagesWithMultipleUnfinished,
+          timestamp: Date.now(),
+        },
+      ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).not.toBeNull();
+      const startEvents = result!.filter((e: any) => e.type === 'TOOL_CALL_START');
+      const argsEvents = result!.filter((e: any) => e.type === 'TOOL_CALL_ARGS');
+      const endEvents = result!.filter((e: any) => e.type === 'TOOL_CALL_END');
+
+      expect(startEvents).toHaveLength(2);
+      expect(argsEvents).toHaveLength(2);
+      expect(endEvents).toHaveLength(2);
+
+      const startIds = startEvents.map((e: any) => e.toolCallId);
+      expect(startIds).toContain('tc-1');
+      expect(startIds).toContain('tc-2');
+    });
+
+    it('should not inject tool call events when all tool calls have results', async () => {
+      const mockHasAction = jest.fn((name: string) => name === 'run_cmd');
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithFinished = [
+        { id: 'user-1', role: 'user', content: 'Run it' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'tc-1', type: 'function', function: { name: 'run_cmd', arguments: '{}' } },
+          ],
+        },
+        { id: 'tool-1', role: 'tool', content: 'done', toolCallId: 'tc-1' },
+      ];
+
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: messagesWithFinished, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).not.toBeNull();
+      const types = result!.map((e: any) => e.type);
+      expect(types).not.toContain('TOOL_CALL_START');
+    });
+
+    it('should not inject synthetic events for non-frontend tool calls', async () => {
+      const mockHasAction = jest.fn().mockReturnValue(false);
+      (AssistantActionService.getInstance().hasAction as jest.Mock).mockImplementation(
+        mockHasAction
+      );
+
+      const messagesWithServerTool = [
+        { id: 'user-1', role: 'user', content: 'Run it' },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'tc-1', type: 'function', function: { name: 'server_tool', arguments: '{}' } },
+          ],
+        },
+      ];
+
+      chatService.conversationHistoryService.getConversation = jest
+        .fn()
+        .mockResolvedValue([
+          { type: 'MESSAGES_SNAPSHOT', messages: messagesWithServerTool, timestamp: Date.now() },
+        ]);
+
+      const result = await chatService.loadConversation(mockThreadId);
+
+      expect(result).not.toBeNull();
+      const types = result!.map((e: any) => e.type);
+      expect(types).not.toContain('TOOL_CALL_START');
+    });
+  });
+
   describe('getWorkspaceAwareDataSourceId with page context priority', () => {
-    let mockUiSettings: any;
     let mockWorkspaces: any;
 
     beforeEach(() => {
@@ -1453,7 +2281,7 @@ describe('ChatService', () => {
         mockWorkspaces
       );
 
-      const result = await serviceWithSettings.getWorkspaceAwareDataSourceId();
+      const result = await serviceWithSettings.getCurrentDataSourceId();
 
       expect(result).toBe('page-data-source-id');
     });
@@ -1541,86 +2369,553 @@ describe('ChatService', () => {
         mockWorkspaces
       );
 
-      const result = await serviceWithSettings.getWorkspaceAwareDataSourceId();
+      const result = await serviceWithSettings.getCurrentDataSourceId();
 
-      expect(result).toBeUndefined();
+      // An unreadable page context is skipped; the workspace default still applies.
+      expect(result).toBe('workspace-data-source-id');
     });
 
     afterEach(() => {
       jest.clearAllMocks();
+      delete (global as any).window.assistantContextStore;
     });
   });
 
-  describe('removeTrailingErrorMessages', () => {
-    it('should remove trailing network error messages', () => {
-      const messages = [
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: '2', role: 'assistant', content: 'Hi there!' },
-        { id: 'error-123', role: 'system', content: 'Error: network error' },
-        { id: 'error-456', role: 'system', content: 'Error: network error' },
-      ];
+  describe('getAvailableDataSources', () => {
+    let mockSavedObjectsClient: any;
 
-      const result = (chatService as any).removeTrailingErrorMessages(messages);
+    beforeEach(() => {
+      mockSavedObjectsClient = {
+        find: jest.fn().mockResolvedValue({
+          savedObjects: [
+            {
+              id: 'ds-1',
+              attributes: { title: 'Beta Source', dataSourceEngineType: 'OpenSearch' },
+            },
+            {
+              id: 'ds-2',
+              attributes: { title: 'Alpha Source', dataSourceEngineType: 'OpenSearch' },
+            },
+            {
+              id: 'ds-3',
+              attributes: { title: 'Gamma AE', dataSourceEngineType: 'AnalyticEngine' },
+            },
+          ],
+        }),
+      };
+    });
+
+    it('should return sorted data sources excluding AnalyticEngine', async () => {
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getAvailableDataSources();
 
       expect(result).toEqual([
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: '2', role: 'assistant', content: 'Hi there!' },
+        { id: 'ds-2', title: 'Alpha Source' },
+        { id: 'ds-1', title: 'Beta Source' },
       ]);
     });
 
-    it('should preserve other system messages', () => {
-      const messages = [
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: '2', role: 'system', content: 'Connection restored' },
-        { id: 'error-123', role: 'system', content: 'Error: network error' },
-      ];
+    it('should cache the result and not query again', async () => {
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient
+      );
 
-      const result = (chatService as any).removeTrailingErrorMessages(messages);
+      await service.getAvailableDataSources();
+      await service.getAvailableDataSources();
 
-      expect(result).toEqual([
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: '2', role: 'system', content: 'Connection restored' },
-      ]);
+      expect(mockSavedObjectsClient.find).toHaveBeenCalledTimes(1);
     });
 
-    it('should preserve other error messages', () => {
-      const messages = [
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: 'error-123', role: 'system', content: 'Error: Server timeout' },
-        { id: 'error-456', role: 'system', content: 'Error: network error' },
-      ];
+    it('should return empty array when savedObjectsClient is not set', async () => {
+      const service = new (ChatService as any)(mockUiSettings, mockCoreChatService);
 
-      const result = (chatService as any).removeTrailingErrorMessages(messages);
+      const result = await service.getAvailableDataSources();
 
-      expect(result).toEqual([
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: 'error-123', role: 'system', content: 'Error: Server timeout' },
-      ]);
-    });
-
-    it('should handle empty message array', () => {
-      const result = (chatService as any).removeTrailingErrorMessages([]);
       expect(result).toEqual([]);
     });
 
-    it('should handle messages with no trailing errors', () => {
-      const messages = [
-        { id: '1', role: 'user', content: 'Hello' },
-        { id: '2', role: 'assistant', content: 'Hi there!' },
-      ];
+    it('should return empty array when find throws', async () => {
+      mockSavedObjectsClient.find.mockRejectedValue(new Error('Network error'));
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient
+      );
 
-      const result = (chatService as any).removeTrailingErrorMessages(messages);
-      expect(result).toEqual(messages);
+      const result = await service.getAvailableDataSources();
+
+      expect(result).toEqual([]);
     });
 
-    it('should handle all messages being network errors', () => {
-      const messages = [
-        { id: 'error-123', role: 'system', content: 'Error: network error' },
-        { id: 'error-456', role: 'system', content: 'Error: network error' },
+    it('should bypass the cache when forceRefresh is true', async () => {
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        undefined,
+        mockSavedObjectsClient
+      );
+
+      await service.getAvailableDataSources();
+      await service.getAvailableDataSources(true);
+
+      expect(mockSavedObjectsClient.find).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('validateDataSourceId', () => {
+    let mockSavedObjectsClient: any;
+
+    const buildClient = (ids: string[]) => ({
+      find: jest.fn().mockResolvedValue({
+        savedObjects: ids.map((id) => ({
+          id,
+          attributes: { title: `title-${id}`, dataSourceEngineType: 'OpenSearch' },
+        })),
+      }),
+    });
+
+    beforeEach(() => {
+      mockSavedObjectsClient = buildClient(['ds-1', 'ds-2']);
+    });
+
+    const buildService = (client: any = mockSavedObjectsClient) =>
+      new (ChatService as any)(mockUiSettings, mockCoreChatService, undefined, client);
+
+    it('should accept a known data source id and return its info', async () => {
+      const result = await buildService().validateDataSourceId('ds-1');
+
+      expect(result.valid).toBe(true);
+      expect(result.dataSource).toEqual({ id: 'ds-1', title: 'title-ds-1' });
+    });
+
+    it('should reject an unknown id and report the valid ids', async () => {
+      const result = await buildService().validateDataSourceId('not-a-data-source');
+
+      expect(result.valid).toBe(false);
+      expect(result.dataSource).toBeUndefined();
+      expect(result.availableDataSources.map((ds: any) => ds.id)).toEqual(['ds-1', 'ds-2']);
+    });
+
+    it('should refresh the cached list once before rejecting an id', async () => {
+      const service = buildService();
+      // Warm the cache, then have the client report a newly created data source.
+      await service.getAvailableDataSources();
+      mockSavedObjectsClient.find.mockResolvedValue({
+        savedObjects: [
+          { id: 'ds-1', attributes: { title: 'title-ds-1' } },
+          { id: 'ds-2', attributes: { title: 'title-ds-2' } },
+          { id: 'ds-new', attributes: { title: 'Freshly created' } },
+        ],
+      });
+
+      const result = await service.validateDataSourceId('ds-new');
+
+      expect(result.valid).toBe(true);
+      expect(result.dataSource).toEqual({ id: 'ds-new', title: 'Freshly created' });
+    });
+
+    it('should fail open when the data source list cannot be resolved', async () => {
+      // An empty list also means "no savedObjectsClient" or "find() threw" — validation
+      // must not make switching impossible in that case.
+      const serviceWithoutClient = new (ChatService as any)(mockUiSettings, mockCoreChatService);
+      const result = await serviceWithoutClient.validateDataSourceId('anything');
+
+      expect(result.valid).toBe(true);
+      expect(result.availableDataSources).toEqual([]);
+    });
+  });
+
+  describe('getCurrentDataSourceId', () => {
+    let mockSavedObjectsClient: any;
+    let mockWorkspaces: any;
+
+    beforeEach(() => {
+      mockWorkspaces = {
+        currentWorkspaceId$: { getValue: jest.fn().mockReturnValue('workspace-1') },
+      };
+
+      mockSavedObjectsClient = {
+        find: jest.fn().mockResolvedValue({
+          savedObjects: [
+            { id: 'ds-1', attributes: { title: 'Source One', dataSourceEngineType: 'OpenSearch' } },
+            { id: 'ds-2', attributes: { title: 'Source Two', dataSourceEngineType: 'OpenSearch' } },
+          ],
+        }),
+      };
+    });
+
+    it('should return data source ID when it exists in available data sources', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-1');
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+    });
+
+    it('should not confirm workspace-resolved data source when called in read-only mode', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-1');
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.peekCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+      expect(service.getConfirmedDataSourceId()).toBeUndefined();
+      expect(service.getSessionDataSourceList()).toEqual([]);
+    });
+
+    it('should skip an invalid default data source without writing it to state', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-invalid');
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBeUndefined();
+      expect(service.getConfirmedDataSourceId()).toBeUndefined();
+      expect(service.getSessionDataSourceList()).toEqual([]);
+      expect(service.getRejectedDataSources()).toEqual([{ source: 'default', id: 'ds-invalid' }]);
+    });
+
+    it('should not re-fetch the data source list for an id already known to be invalid', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-invalid');
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      await service.getCurrentDataSourceId();
+      const callsAfterFirst = mockSavedObjectsClient.find.mock.calls.length;
+      await service.getCurrentDataSourceId();
+      await service.peekCurrentDataSourceId();
+
+      expect(mockSavedObjectsClient.find.mock.calls.length).toBe(callsAfterFirst);
+    });
+
+    it('should fall back to the next valid candidate when a higher one is invalid', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-1');
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-gone' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+      expect(service.getSessionDataSourceList()).toEqual(['ds-1']);
+    });
+
+    it('should return data source ID even when no compatible data sources are available', async () => {
+      mockSavedObjectsClient.find.mockResolvedValue({ savedObjects: [] });
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue('ds-1');
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+    });
+
+    it('should return cachedDataSourceId when it is valid', async () => {
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      service.setDataSourceId('ds-2');
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBe('ds-2');
+    });
+
+    it('should drop a confirmed data source that is no longer available', async () => {
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue(undefined);
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      service.setDataSourceId('ds-removed');
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBeUndefined();
+      expect(service.getConfirmedDataSourceId()).toBeUndefined();
+      expect(service.getRejectedDataSources()).toEqual([{ source: 'confirmed', id: 'ds-removed' }]);
+    });
+
+    it('should prioritize page context data source when valid', async () => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-1' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+    });
+
+    it('should not confirm page-context data source when called in read-only mode', async () => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-1' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const result = await service.peekCurrentDataSourceId();
+
+      expect(result).toBe('ds-1');
+      expect(service.getConfirmedDataSourceId()).toBeUndefined();
+      expect(service.getSessionDataSourceList()).toEqual([]);
+    });
+
+    it('getPinnedPageDataSourceId returns the page data source when it is usable', async () => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-1' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      expect(await service.getPinnedPageDataSourceId()).toBe('ds-1');
+    });
+
+    it('getPinnedPageDataSourceId returns undefined when the page data source is not usable', async () => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-not-in-workspace' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      expect(await service.getPinnedPageDataSourceId()).toBeUndefined();
+    });
+
+    it('getPinnedPageDataSourceId returns undefined when the page names no data source', async () => {
+      delete (global as any).window.assistantContextStore;
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      expect(await service.getPinnedPageDataSourceId()).toBeUndefined();
+    });
+
+    it('should skip a page context data source that is not in the available list', async () => {
+      (global as any).window.assistantContextStore = {
+        getAllContexts: jest.fn().mockReturnValue([
+          {
+            categories: ['page', 'static'],
+            description: 'Page context',
+            value: { appId: 'explore', dataset: { dataSource: { id: 'ds-not-in-workspace' } } },
+          },
+        ]),
+      };
+
+      const service = new (ChatService as any)(
+        mockUiSettings,
+        mockCoreChatService,
+        mockWorkspaces,
+        mockSavedObjectsClient
+      );
+
+      const { getDefaultDataSourceId } = jest.requireMock('../../../data_source_management/public');
+      getDefaultDataSourceId.mockResolvedValue(undefined);
+
+      const result = await service.getCurrentDataSourceId();
+
+      expect(result).toBeUndefined();
+      expect(service.getRejectedDataSources()).toEqual([
+        { source: 'page', id: 'ds-not-in-workspace' },
+      ]);
+    });
+
+    afterEach(() => {
+      delete (global as any).window.assistantContextStore;
+      jest.clearAllMocks();
+    });
+  });
+
+  describe('session data source list', () => {
+    it('should dedupe data source ids and clear them on newThread', () => {
+      chatService.setSessionDataSourceList('ds-1');
+      chatService.setSessionDataSourceList('ds-1');
+      chatService.setSessionDataSourceList('ds-2');
+
+      expect(chatService.getSessionDataSourceList()).toEqual(['ds-1', 'ds-2']);
+
+      chatService.newThread();
+
+      expect(chatService.getSessionDataSourceList()).toEqual([]);
+    });
+  });
+
+  describe('getUserMessage', () => {
+    it('should create a user message with content and rawMessage', () => {
+      const result = chatService.getUserMessage('hello world');
+
+      expect(result).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'user',
+        content: 'hello world',
+        rawMessage: 'hello world',
+      });
+    });
+
+    it('should use provided rawMessage when given', () => {
+      const result = chatService.getUserMessage('/command output', '/command input');
+
+      expect(result.content).toBe('/command output');
+      expect(result.rawMessage).toBe('/command input');
+    });
+
+    it('should trim content', () => {
+      const result = chatService.getUserMessage('  spaced  ');
+
+      expect(result.content).toBe('spaced');
+      expect(result.rawMessage).toBe('spaced');
+    });
+
+    it('should pass multimodal content arrays through untouched', () => {
+      const content = [
+        { type: 'binary' as const, mimeType: 'image/png', data: 'abc123' },
+        { type: 'text' as const, text: 'describe this chart' },
       ];
 
-      const result = (chatService as any).removeTrailingErrorMessages(messages);
-      expect(result).toEqual([]);
+      const result = chatService.getUserMessage(content);
+
+      expect(result).toEqual({
+        id: expect.stringMatching(/^msg-\d+-[a-z0-9]{9}$/),
+        role: 'user',
+        content,
+      });
+      expect(result.rawMessage).toBeUndefined();
+    });
+
+    it('should keep an explicit rawMessage alongside array content', () => {
+      const content = [{ type: 'text' as const, text: '/vis output' }];
+
+      const result = chatService.getUserMessage(content, '/vis');
+
+      expect(result.content).toEqual(content);
+      expect(result.rawMessage).toBe('/vis');
+    });
+  });
+
+  describe('shouldAutoFocusInput', () => {
+    it('should default to false', () => {
+      expect(chatService.getShouldAutoFocusInput()).toBe(false);
+    });
+
+    it('should reflect the value set via setShouldAutoFocusInput', () => {
+      chatService.setShouldAutoFocusInput(true);
+      expect(chatService.getShouldAutoFocusInput()).toBe(true);
+
+      chatService.setShouldAutoFocusInput(false);
+      expect(chatService.getShouldAutoFocusInput()).toBe(false);
     });
   });
 });

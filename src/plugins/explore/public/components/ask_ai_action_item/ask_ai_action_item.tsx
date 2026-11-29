@@ -16,6 +16,7 @@ import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react
 import { ExploreServices } from '../../types';
 import { LogActionItemProps } from '../../types/log_actions';
 import { ChatServiceStart } from '../../../../../core/public';
+import { isImeComposing } from '../../../../../core/public/utils';
 
 // Create stable NOOP hook reference outside component to avoid re-renders
 const NOOP_DYNAMIC_CONTEXT_HOOK = (_options: any, _shouldCleanup?: boolean): string => '';
@@ -80,7 +81,7 @@ export const AskAIActionItem: React.FC<AskAIActionItemProps> = ({
     try {
       // Always use sendMessageWithWindow since it works in both open and closed states
       // It will handle opening the window if needed, and properly delegate when window is open
-      const result = await chatService.sendMessageWithWindow(userInput.trim(), []);
+      await chatService.sendMessageWithWindow(userInput.trim(), []);
 
       onResult?.({
         success: true,
@@ -105,7 +106,7 @@ export const AskAIActionItem: React.FC<AskAIActionItemProps> = ({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
         e.preventDefault();
         handleExecute();
       }

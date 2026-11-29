@@ -4,8 +4,8 @@
  */
 
 import { i18n } from '@osd/i18n';
-import { EuiText, EuiLink, EuiButtonEmpty } from '@elastic/eui';
-import React, { useState, useMemo, useCallback } from 'react';
+import { EuiText, EuiLink, EuiButtonIcon, EuiToolTip } from '@elastic/eui';
+import { useState, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import { SimpleSavedObject } from 'src/core/public';
 import { useObservable } from 'react-use';
@@ -15,7 +15,7 @@ import {
 } from '../../../../opensearch_dashboards_react/public';
 import { SavedExplore } from '../../saved_explore';
 import { AddToDashboardModal } from './add_to_dashboard_modal';
-import { selectUIState } from '../../application/utils/state_management/selectors';
+import { selectActiveTabId } from '../../application/utils/state_management/selectors';
 import {
   DataView as Dataset,
   IndexPattern,
@@ -25,12 +25,12 @@ import { saveStateToSavedObject } from '../../saved_explore/transforms';
 import { addToDashboard } from './utils/add_to_dashboard';
 import { saveSavedExplore } from '../../helpers/save_explore';
 import { useCurrentExploreId } from '../../application/utils/hooks/use_current_explore_id';
-import { useFlavorId } from '../../../public/helpers/use_flavor_id';
+import { useIsQueryComplex } from '../../application/utils/hooks/use_is_query_complex';
 import { useSearchContext } from '../query_panel/utils/use_search_context';
 import { ExploreServices } from '../../types';
 import { getVisualizationBuilder } from './visualization_builder';
 
-interface DashboardAttributes {
+export interface DashboardAttributes {
   title?: string;
 }
 export type DashboardInterface = SimpleSavedObject<DashboardAttributes>;
@@ -38,8 +38,6 @@ export type DashboardInterface = SimpleSavedObject<DashboardAttributes>;
 export interface OnSaveProps {
   savedExplore: SavedExplore;
   newTitle: string;
-  isTitleDuplicateConfirmed: boolean;
-  onTitleDuplicate: () => void;
   mode: 'existing' | 'new';
   selectDashboard: DashboardInterface | null;
   newDashboardName: string;
@@ -47,20 +45,14 @@ export interface OnSaveProps {
 
 export const SaveAndAddButtonWithModal = ({ dataset }: { dataset?: IndexPattern | Dataset }) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
-  const {
-    core,
-    dashboard,
-    savedObjects,
-    toastNotifications,
-    uiSettings,
-    scopedHistory,
-    data,
-    keyboardShortcut,
-  } = services;
+  const { core, dashboard, savedObjects, toastNotifications, data, keyboardShortcut } = services;
   const visualizationBuilder = getVisualizationBuilder();
   const chartConfig = useObservable(visualizationBuilder.visConfig$);
 
   const searchContext = useSearchContext();
+  const isQueryComplex = useIsQueryComplex();
+
+  const transformationService = visualizationBuilder.getTransformationService();
 
   const handleAddToDashboard = useCallback(() => {
     setShowAddToDashboardModal(true);
@@ -88,38 +80,45 @@ export const SaveAndAddButtonWithModal = ({ dataset }: { dataset?: IndexPattern 
 
   const [showAddToDashboardModal, setShowAddToDashboardModal] = useState(false);
 
-  const uiState = useSelector(selectUIState);
-  const tabDefinition = services.tabRegistry?.getTab?.(uiState.activeTabId);
+  const activeTabId = useSelector(selectActiveTabId);
+  const tabDefinition = services.tabRegistry?.getTab?.(activeTabId);
 
   const savedExploreIdFromUrl = useCurrentExploreId();
-  const flavorId = useFlavorId();
 
   const saveObjectsClient = savedObjects.client;
 
   const handleSave = async ({
     savedExplore,
     newTitle,
-    isTitleDuplicateConfirmed,
-    onTitleDuplicate,
     mode,
     selectDashboard,
     newDashboardName,
   }: OnSaveProps) => {
+    const serializedPipeline = transformationService.serializePipeline();
+
     const savedExploreWithState = saveStateToSavedObject(
       savedExplore,
-      flavorId ?? 'logs',
-      tabDefinition!,
+      // Don't store flavor for visualization snapshot
+      undefined,
+      tabDefinition,
       {
+        title: chartConfig?.title,
+        description: chartConfig?.description,
         chartType: chartConfig?.type,
         axesMapping: chartConfig?.axesMapping,
         styleOptions: chartConfig?.styles,
+        splitField: chartConfig?.splitField,
+        splitLayout: chartConfig?.splitLayout,
+        showSplitLabel: chartConfig?.showSplitLabel,
+        serializedPipeline,
       },
       dataset
     );
 
     const saveOptions = {
-      isTitleDuplicateConfirmed,
-      onTitleDuplicate,
+      // allow user to save objects with duplicate title
+      // will display warning at modal level
+      isTitleDuplicateConfirmed: true,
     };
     try {
       // by passing newCopyOnSave as true, to ensure every time add to dashboard will create a new explore
@@ -226,23 +225,31 @@ export const SaveAndAddButtonWithModal = ({ dataset }: { dataset?: IndexPattern 
     }
   };
 
+  const addToDashboardLabel = i18n.translate('explore.addtoDashboardButton.name', {
+    defaultMessage: 'Add to dashboard',
+  });
+
   return (
     <>
-      <EuiButtonEmpty
-        size="s"
-        onClick={() => setShowAddToDashboardModal(true)}
-        data-test-subj="addToDashboardButton"
-      >
-        {i18n.translate('explore.addtoDashboardButton.name', {
-          defaultMessage: 'Add to dashboard',
-        })}
-      </EuiButtonEmpty>
+      {/* Icon-only with a hover tooltip carrying the name (Variant A, UXSO #3). */}
+      <EuiToolTip content={addToDashboardLabel} delay="long">
+        <EuiButtonIcon
+          size="s"
+          iconType="dashboard"
+          color="text"
+          aria-label={addToDashboardLabel}
+          onClick={handleAddToDashboard}
+          data-test-subj="addToDashboardButton"
+        />
+      </EuiToolTip>
       {showAddToDashboardModal && (
         <AddToDashboardModal
           savedExploreId={savedExploreIdFromUrl}
+          initialTitle={chartConfig?.title}
           savedObjectsClient={saveObjectsClient}
           onCancel={() => setShowAddToDashboardModal(false)}
           onConfirm={handleSave}
+          showComplexQueryWarning={isQueryComplex}
         />
       )}
     </>

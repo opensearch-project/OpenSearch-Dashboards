@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, fireEvent, waitFor, screen } from '@testing-library/react';
 import { AskAIActionItem } from './ask_ai_action_item';
+// @ts-expect-error TS2307 TODO(ts-error): fixme
 import { ChatServiceStart } from '../../../../../../core/public';
 import { LogActionContext } from '../../types/log_actions';
 
@@ -145,6 +145,25 @@ describe('AskAIActionItem', () => {
 
       await waitFor(() => {
         expect(mockChatService.sendMessageWithWindow).toHaveBeenCalled();
+      });
+    });
+
+    it('should not execute on the Enter that commits an IME composition', async () => {
+      render(
+        <AskAIActionItem
+          context={mockContext}
+          action={{} as any}
+          onClose={mockOnClose}
+          chatService={mockChatService}
+        />
+      );
+
+      const input = screen.getByTestId('askAiActionInput');
+      fireEvent.change(input, { target: { value: '질문' } });
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true });
+
+      await waitFor(() => {
+        expect(mockChatService.sendMessageWithWindow).not.toHaveBeenCalled();
       });
     });
 

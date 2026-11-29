@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -57,6 +56,21 @@ jest.mock('../../../../utils/state_management/actions/query_actions', () => ({
   defaultPrepareQueryString: jest.fn(() => 'mock-query-string'),
 }));
 
+// Mock onEditorRunActionCreator
+const mockOnEditorRunAction = jest.fn(() => ({ type: 'mock/onEditorRun' }));
+jest.mock(
+  '../../../../utils/state_management/actions/query_editor/on_editor_run/on_editor_run',
+  () => ({
+    // @ts-expect-error TS2556 TODO(ts-error): fixme
+    onEditorRunActionCreator: (...args: any[]) => mockOnEditorRunAction(...args),
+  })
+);
+
+// Mock useEditorRef hook
+jest.mock('../../../../hooks', () => ({
+  useEditorRef: jest.fn(() => ({ current: { getValue: jest.fn(() => 'test editor text') } })),
+}));
+
 // Mock useFlavorId hook
 jest.mock('../../../../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -69,7 +83,10 @@ import { useDatasetContext } from '../../../../context';
 import { useOpenSearchDashboards } from '../../../../../../../opensearch_dashboards_react/public';
 import { useFlavorId } from '../../../../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../../../../common';
-import { executeQueries } from '../../../../utils/state_management/actions/query_actions';
+import {
+  SourceTypeRegistryService,
+  setSourceTypeRegistry,
+} from '../../../../../services/source_type_registry';
 
 const mockUseDatasetContext = useDatasetContext as jest.MockedFunction<typeof useDatasetContext>;
 const mockUseOpenSearchDashboards = useOpenSearchDashboards as jest.MockedFunction<
@@ -102,7 +119,7 @@ describe('BottomRightContainer', () => {
             lastExecutedPrompt: '',
           }
         ) => state,
-        query: (state = {}) => state,
+        query: (state = { query: 'up', language: 'PROMQL' }) => state,
         results: (state = {}) => state,
         tab: (state = {}) => state,
       },
@@ -122,6 +139,7 @@ describe('BottomRightContainer', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockOnEditorRunAction.mockClear();
     mockUseOpenSearchDashboards.mockReturnValue({
       services: mockServices,
     } as any);
@@ -137,7 +155,76 @@ describe('BottomRightContainer', () => {
     );
   };
 
-  it('renders no index patterns when dataset is null', () => {
+  describe("a registered source's language with no query", () => {
+    const dataset = { id: 'my-1', title: 'My', type: 'MY_METRICS' };
+    const renderEmpty = (sampleQueries?: Array<{ label: string; query: string }>) => {
+      const registry = new SourceTypeRegistryService();
+      registry.register({
+        id: 'mine',
+        label: 'Mine',
+        datasetTypes: ['MY_METRICS'],
+        flavors: [ExploreFlavor.Metrics],
+        resolveDefaultDataset: async () => undefined,
+        languageSettings: {
+          MyQL: {
+            label: 'My QL',
+            description: 'Query my metrics.',
+            sampleQueries,
+            codeLanguage: 'sql',
+          },
+        },
+      });
+      setSourceTypeRegistry(registry);
+      mockUseDatasetContext.mockReturnValue({
+        dataset: dataset as any,
+        isLoading: false,
+        error: null,
+      });
+      const store = configureStore({
+        reducer: {
+          legacy: (state = {}) => state,
+          ui: (state = {}) => state,
+          queryEditor: (
+            state = {
+              queryStatusMap: {},
+              overallQueryStatus: { status: QueryExecutionStatus.UNINITIALIZED },
+            }
+          ) => state,
+          query: (state = { query: '', language: 'MyQL', dataset }) => state,
+          results: (state = {}) => state,
+          tab: (state = {}) => state,
+        },
+      });
+      return render(
+        <Provider store={store}>
+          <BottomRightContainer />
+        </Provider>
+      );
+    };
+    afterEach(() => setSourceTypeRegistry(new SourceTypeRegistryService()));
+
+    it('shows its guide, even though shouldSkipQueryExecution only covers PromQL and SQL', () => {
+      renderEmpty([{ label: 'Everything', query: 'SELECT *' }]);
+      expect(screen.getByText('Write a My QL query to visualize metrics')).toBeInTheDocument();
+      expect(screen.getByTestId('metricsEmptyStateDescription')).toHaveTextContent(
+        'Query my metrics.'
+      );
+      expect(screen.getByText('SELECT *')).toBeInTheDocument();
+      // The source's editor isn't the PromQL builder, so the copy doesn't promise one.
+      expect(
+        screen.getByText(
+          'Write a query in the editor above, or adapt the samples below by replacing their metric and label names with your own.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('drops the samples sentence when the source has none', () => {
+      renderEmpty();
+      expect(screen.getByText('Write a query in the editor above.')).toBeInTheDocument();
+    });
+  });
+
+  it('renders data source empty state when dataset is null', () => {
     mockUseDatasetContext.mockReturnValue({
       dataset: undefined,
       isLoading: false,
@@ -145,10 +232,10 @@ describe('BottomRightContainer', () => {
     });
 
     renderComponent();
-    expect(screen.getByTestId('no-index-patterns')).toBeInTheDocument();
+    expect(screen.getByText('Select a Prometheus data source')).toBeInTheDocument();
   });
 
-  it('renders uninitialized state when status is UNINITIALIZED', () => {
+  it('renders tabs when status is UNINITIALIZED', () => {
     mockUseDatasetContext.mockReturnValue({
       dataset: { timeFieldName: 'timestamp' } as any,
       isLoading: false,
@@ -156,40 +243,18 @@ describe('BottomRightContainer', () => {
     });
 
     renderComponent(QueryExecutionStatus.UNINITIALIZED);
-    expect(screen.getByTestId('uninitialized')).toBeInTheDocument();
+    expect(screen.getByTestId('explore-tabs-vis-style-panel')).toBeInTheDocument();
   });
 
-  it('calls executeQueries when onRefresh is triggered', () => {
+  it('renders tabs when status is NO_RESULTS', () => {
     mockUseDatasetContext.mockReturnValue({
       dataset: { timeFieldName: 'timestamp' } as any,
       isLoading: false,
       error: null,
     });
 
-    renderComponent(QueryExecutionStatus.UNINITIALIZED);
-
-    const refreshButton = screen.getByRole('button', { name: 'Refresh' });
-    fireEvent.click(refreshButton);
-
-    expect(executeQueries).toHaveBeenCalledWith({ services: mockServices });
-  });
-
-  it('does not call executeQueries when services is undefined', () => {
-    mockUseDatasetContext.mockReturnValue({
-      dataset: { timeFieldName: 'timestamp' } as any,
-      isLoading: false,
-      error: null,
-    });
-    mockUseOpenSearchDashboards.mockReturnValue({
-      services: undefined,
-    } as any);
-
-    renderComponent(QueryExecutionStatus.UNINITIALIZED);
-
-    const refreshButton = screen.getByRole('button', { name: 'Refresh' });
-    fireEvent.click(refreshButton);
-
-    expect(executeQueries).not.toHaveBeenCalled();
+    renderComponent(QueryExecutionStatus.NO_RESULTS);
+    expect(screen.getByTestId('explore-tabs-vis-style-panel')).toBeInTheDocument();
   });
 
   it('renders loading spinner when status is LOADING', () => {
@@ -211,7 +276,7 @@ describe('BottomRightContainer', () => {
     });
 
     renderComponent(QueryExecutionStatus.NO_RESULTS);
-    expect(screen.getByTestId('no-results')).toBeInTheDocument();
+    expect(screen.getByTestId('explore-tabs-vis-style-panel')).toBeInTheDocument();
   });
 
   it('renders content when status is ERROR', () => {
@@ -264,7 +329,7 @@ describe('BottomRightContainer', () => {
             lastExecutedPrompt: '',
           }
         ) => state,
-        query: (state = {}) => state,
+        query: (state = { query: 'up', language: 'PROMQL' }) => state,
         results: (state = {}) => state,
         tab: (state = {}) => state,
       },
@@ -306,7 +371,7 @@ describe('BottomRightContainer', () => {
             lastExecutedPrompt: '',
           }
         ) => state,
-        query: (state = {}) => state,
+        query: (state = { query: 'up', language: 'PROMQL' }) => state,
         results: (state = {}) => state,
         tab: (state = {}) => state,
       },
@@ -318,8 +383,8 @@ describe('BottomRightContainer', () => {
       </Provider>
     );
 
-    // Should render uninitialized state
-    expect(screen.getByTestId('uninitialized')).toBeInTheDocument();
+    // Should render tabs (UNINITIALIZED now shows tabs for metrics explore)
+    expect(screen.getByTestId('explore-tabs-vis-style-panel')).toBeInTheDocument();
   });
 
   it('should handle dataset with null value correctly', () => {
@@ -330,10 +395,10 @@ describe('BottomRightContainer', () => {
     });
 
     renderComponent();
-    expect(screen.getByTestId('no-index-patterns')).toBeInTheDocument();
+    expect(screen.getByText('Select a Prometheus data source')).toBeInTheDocument();
   });
 
-  it('should pass correct props to DiscoverNoResults', () => {
+  it('should render tabs when status is NO_RESULTS', () => {
     mockUseDatasetContext.mockReturnValue({
       dataset: { timeFieldName: '@timestamp' } as any,
       isLoading: false,
@@ -341,7 +406,7 @@ describe('BottomRightContainer', () => {
     });
 
     renderComponent(QueryExecutionStatus.NO_RESULTS);
-    expect(screen.getByTestId('no-results')).toBeInTheDocument();
+    expect(screen.getByTestId('explore-tabs-vis-style-panel')).toBeInTheDocument();
   });
 
   it('should render resizable vis control and tabs when status is READY', () => {

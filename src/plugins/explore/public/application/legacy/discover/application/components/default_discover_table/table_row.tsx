@@ -17,6 +17,7 @@ import { IndexPattern } from '../../../opensearch_dashboards_services';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { fetchSourceTypeDataCell } from '../data_grid/data_grid_table_cell_value';
 import { TableCell } from './table_cell';
+import { isSourceColumn } from '../../../../../../helpers/is_source_column';
 
 export interface TableRowProps {
   row: OpenSearchSearchHit;
@@ -35,10 +36,7 @@ const TableRowUI = ({
   row,
   columns,
   indexPattern,
-  onRemoveColumn,
-  onAddColumn,
   onFilter,
-  onClose,
   isShortDots,
   isExpanded = false,
   onToggleExpand,
@@ -80,7 +78,7 @@ const TableRowUI = ({
           );
         }
 
-        if (fieldInfo?.type === '_source') {
+        if (isSourceColumn(colName, fieldInfo)) {
           return (
             <td
               key={colName}

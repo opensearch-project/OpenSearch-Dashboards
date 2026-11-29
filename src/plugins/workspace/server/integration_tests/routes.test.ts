@@ -73,13 +73,15 @@ describe('workspace service api integration test', () => {
     afterEach(async () => clearWorkspaces(root, osd));
 
     it('create', async () => {
+      // invalid id format should be rejected
       await osdTestServer.request
         .post(root, `/api/workspaces`)
         .send({
-          attributes: testWorkspace,
+          attributes: { ...testWorkspace, id: 'invalid id!' },
         })
         .expect(400);
 
+      // no id — server assigns one
       const result: any = await osdTestServer.request
         .post(root, `/api/workspaces`)
         .send({
@@ -89,7 +91,110 @@ describe('workspace service api integration test', () => {
 
       expect(result.body.success).toEqual(true);
       expect(typeof result.body.result.id).toBe('string');
+
+      // custom valid id — accepted and used
+      const customId = 'my-ws-01';
+      const resultWithId: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: { ...omitId(testWorkspace), id: customId, name: 'custom_id_ws' },
+        })
+        .expect(200);
+
+      expect(resultWithId.body.success).toEqual(true);
+      expect(resultWithId.body.result.id).toEqual(customId);
     });
+
+    it('supports CRUD operations and duplicate detection with a custom id', async () => {
+      const customId = 'custom1';
+      const createResult: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: { ...omitId(testWorkspace), id: customId, name: 'custom_id_ws' },
+        })
+        .expect(200);
+
+      expect(createResult.body).toEqual({
+        success: true,
+        result: { id: customId },
+      });
+
+      const duplicateResult: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: { ...omitId(testWorkspace), id: customId, name: 'another_name' },
+        })
+        .expect(200);
+
+      expect(duplicateResult.body).toEqual({
+        success: false,
+        error: 'workspace id has already been used, try with a different id',
+      });
+
+      await osdTestServer.request
+        .put(root, `/api/workspaces/${customId}`)
+        .send({
+          attributes: {
+            name: 'updated_custom_id_ws',
+          },
+        })
+        .expect(200);
+
+      const getResult: any = await osdTestServer.request
+        .get(root, `/api/workspaces/${customId}`)
+        .expect(200);
+      expect(getResult.body.success).toBe(true);
+      expect(getResult.body.result).toEqual(
+        expect.objectContaining({
+          id: customId,
+          name: 'updated_custom_id_ws',
+        })
+      );
+
+      await osdTestServer.request.delete(root, `/api/workspaces/${customId}`).expect(200);
+
+      const getDeletedResult: any = await osdTestServer.request
+        .get(root, `/api/workspaces/${customId}`)
+        .expect(200);
+      expect(getDeletedResult.body).toEqual({
+        success: false,
+        error: 'workspace not found',
+      });
+    });
+
+    it('creates the workspace and reports failed data source associations', async () => {
+      const customId = 'partial-association';
+      const missingDataSourceId = 'missing-data-source';
+      const createResult: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: { ...omitId(testWorkspace), id: customId, name: 'partial_association_ws' },
+          settings: {
+            dataSources: [missingDataSourceId],
+          },
+        })
+        .expect(200);
+
+      expect(createResult.body).toEqual({
+        success: true,
+        result: {
+          id: customId,
+          failedAssociations: [
+            {
+              id: missingDataSourceId,
+              type: 'data-source',
+              error: expect.stringContaining(`data-source/${missingDataSourceId}`),
+            },
+          ],
+        },
+      });
+
+      const getResult: any = await osdTestServer.request
+        .get(root, `/api/workspaces/${customId}`)
+        .expect(200);
+      expect(getResult.body.success).toBe(true);
+    });
+
     it('create with empty/blank name', async () => {
       let result = await osdTestServer.request
         .post(root, `/api/workspaces`)
@@ -624,7 +729,7 @@ describe('workspace service api integration test when savedObjects.permission.en
         .send({
           attributes: omitId(testWorkspace),
           settings: {
-            permissions: { read: { users: ['foo'] } },
+            permissions: { library_read: { users: ['foo'] }, read: { users: ['foo'] } },
             dataSources: [],
           },
         })
@@ -638,7 +743,7 @@ describe('workspace service api integration test when savedObjects.permission.en
             .createInternalRepository([WORKSPACE_TYPE])
             .get<{ permissions: Permissions }>(WORKSPACE_TYPE, result.body.result.id)
         ).permissions
-      ).toEqual({ read: { users: ['foo'] } });
+      ).toEqual({ library_read: { users: ['foo'] }, read: { users: ['foo'] } });
     });
     it('update', async () => {
       const result: any = await osdTestServer.request
@@ -655,7 +760,7 @@ describe('workspace service api integration test when savedObjects.permission.en
             ...omitId(testWorkspace),
           },
           settings: {
-            permissions: { write: { users: ['foo'] } },
+            permissions: { library_write: { users: ['foo'] }, write: { users: ['foo'] } },
             dataSources: [],
           },
         })
@@ -668,7 +773,117 @@ describe('workspace service api integration test when savedObjects.permission.en
             .createInternalRepository([WORKSPACE_TYPE])
             .get<{ permissions: Permissions }>(WORKSPACE_TYPE, result.body.result.id)
         ).permissions
-      ).toEqual({ write: { users: ['foo'] } });
+      ).toEqual({ library_write: { users: ['foo'] }, write: { users: ['foo'] } });
+    });
+
+    it('create should reject permissions that do not form a recognized access level', async () => {
+      const createResult: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: omitId(testWorkspace),
+          settings: {
+            // `library_write` alone (missing read/write) is not a valid collaborator role.
+            permissions: {
+              library_write: { groups: ['obs-admins'] },
+              read: { groups: ['obs-users'] },
+            },
+            dataSources: [],
+          },
+        })
+        .expect(400);
+
+      expect(createResult.body.message).toContain('Invalid workspace permissions');
+      expect(createResult.body.message).toContain('obs-admins');
+      expect(createResult.body.message).toContain('obs-users');
+    });
+
+    it('create should normalize a principal granted redundant permission modes to its highest access level', async () => {
+      const result: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: omitId(testWorkspace),
+          settings: {
+            // All four modes should collapse to admin (library_write + write).
+            permissions: {
+              library_write: { users: ['foo'] },
+              write: { users: ['foo'] },
+              library_read: { users: ['foo'] },
+              read: { users: ['foo'] },
+            },
+            dataSources: [],
+          },
+        })
+        .expect(200);
+
+      expect(result.body.success).toEqual(true);
+      expect(
+        (
+          await osd.coreStart.savedObjects
+            .createInternalRepository([WORKSPACE_TYPE])
+            .get<{ permissions: Permissions }>(WORKSPACE_TYPE, result.body.result.id)
+        ).permissions
+      ).toEqual({ library_write: { users: ['foo'] }, write: { users: ['foo'] } });
+    });
+
+    it('update should reject permissions that do not form a recognized access level', async () => {
+      const result: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: omitId(testWorkspace),
+        })
+        .expect(200);
+
+      const updateResult: any = await osdTestServer.request
+        .put(root, `/api/workspaces/${result.body.result.id}`)
+        .send({
+          attributes: {
+            ...omitId(testWorkspace),
+          },
+          settings: {
+            // `read` alone (missing library_read) is not a valid collaborator role.
+            permissions: { read: { users: ['foo'] } },
+            dataSources: [],
+          },
+        })
+        .expect(400);
+
+      expect(updateResult.body.message).toContain('Invalid workspace permissions');
+      expect(updateResult.body.message).toContain('foo');
+    });
+
+    it('update should normalize a principal granted redundant permission modes to its highest access level', async () => {
+      const result: any = await osdTestServer.request
+        .post(root, `/api/workspaces`)
+        .send({
+          attributes: omitId(testWorkspace),
+        })
+        .expect(200);
+
+      await osdTestServer.request
+        .put(root, `/api/workspaces/${result.body.result.id}`)
+        .send({
+          attributes: {
+            ...omitId(testWorkspace),
+          },
+          settings: {
+            // library_write + write + read should collapse to admin (library_write + write).
+            permissions: {
+              library_write: { groups: ['obs-admins'] },
+              write: { groups: ['obs-admins'] },
+              read: { groups: ['obs-admins'] },
+            },
+            dataSources: [],
+          },
+        })
+        .expect(200);
+
+      expect(
+        (
+          await osd.coreStart.savedObjects
+            .createInternalRepository([WORKSPACE_TYPE])
+            .get<{ permissions: Permissions }>(WORKSPACE_TYPE, result.body.result.id)
+        ).permissions
+      ).toEqual({ library_write: { groups: ['obs-admins'] }, write: { groups: ['obs-admins'] } });
     });
   });
 

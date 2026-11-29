@@ -20,12 +20,14 @@ import {
   selectDateRange,
   selectQueryExecutionButtonStatus,
   selectIsQueryEditorDirty,
+  selectQueryProgress,
 } from './query_editor';
 import { RootState } from '../../store';
 import { EditorMode, QueryExecutionStatus, QueryResultStatus } from '../../types';
 
 describe('query_editor selectors', () => {
   const createMockState = (queryEditorState: Partial<RootState['queryEditor']>): RootState => ({
+    // @ts-expect-error TS2322 TODO(ts-error): fixme
     queryEditor: {
       queryStatusMap: {},
       overallQueryStatus: {
@@ -88,6 +90,30 @@ describe('query_editor selectors', () => {
       const result = selectQueryStatusMap(state);
 
       expect(result).toEqual({});
+    });
+  });
+
+  describe('selectQueryProgress', () => {
+    it('returns the progress of the query that is still streaming', () => {
+      const progress = { recordsMatched: 3, recordsScanned: 30 };
+      const state = createMockState({
+        queryStatusMap: {
+          histogram: { status: QueryExecutionStatus.LOADING },
+          rows: { status: QueryExecutionStatus.LOADING, progress },
+        },
+      });
+
+      expect(selectQueryProgress(state)).toEqual(progress);
+    });
+
+    it('returns undefined when no query reports progress', () => {
+      const state = createMockState({
+        queryStatusMap: {
+          rows: { status: QueryExecutionStatus.READY },
+        },
+      });
+
+      expect(selectQueryProgress(state)).toBeUndefined();
     });
   });
 
@@ -214,8 +240,16 @@ describe('query_editor selectors', () => {
   });
 
   describe('selectIsLoading', () => {
-    it('should return true when execution status === LOADING', () => {
+    it('should return true when a query is LOADING', () => {
       const state = createMockState({
+        queryStatusMap: {
+          'source=logs': {
+            status: QueryExecutionStatus.LOADING,
+            elapsedMs: undefined,
+            startTime: undefined,
+            error: undefined,
+          },
+        },
         overallQueryStatus: {
           status: QueryExecutionStatus.LOADING,
           elapsedMs: undefined,
@@ -227,6 +261,28 @@ describe('query_editor selectors', () => {
       const result = selectIsLoading(state);
 
       expect(result).toBe(true);
+    });
+
+    // The overall status turns ERROR as soon as one query fails, while the others run on.
+    it('should return true while a query runs after another one failed', () => {
+      const state = createMockState({
+        queryStatusMap: {
+          'source=logs': {
+            status: QueryExecutionStatus.LOADING,
+            elapsedMs: undefined,
+            startTime: undefined,
+            error: undefined,
+          },
+        },
+        overallQueryStatus: {
+          status: QueryExecutionStatus.ERROR,
+          elapsedMs: 10,
+          startTime: undefined,
+          error: undefined,
+        },
+      });
+
+      expect(selectIsLoading(state)).toBe(true);
     });
 
     it('should return false when execution status !== LOADING', () => {

@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
@@ -23,6 +22,7 @@ const mockMaxLabel = `Max available (${mockProps.hitsCount})`;
 
 const TestHarness = (props: Partial<DiscoverDownloadCsvPopoverContentProps>) => {
   return (
+    // @ts-expect-error TS2769 TODO(ts-error): fixme
     <IntlProvider locale="en">
       <DiscoverDownloadCsvPopoverContent {...mockProps} {...props} />
     </IntlProvider>
@@ -79,6 +79,12 @@ describe('DiscoverDownloadCsvPopoverContent', () => {
     it('hides the max option if hitsCount <= rowsCount', () => {
       render(<TestHarness hitsCount={500} rowsCount={500} />);
       expect(screen.queryByTestId('dscDownloadCsvOptionMax')).not.toBeInTheDocument();
+    });
+
+    it('hides the max option and callout when showMax is false', () => {
+      render(<TestHarness hitsCount={501} rowsCount={500} shouldShowMaxExport={false} />);
+      expect(screen.queryByTestId('dscDownloadCsvOptionMax')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('dscDownloadCsvCallout')).not.toBeInTheDocument();
     });
 
     it('renders max as hitsCount if hitsCount < MAX_DOWNLOAD_CSV_COUNT', () => {

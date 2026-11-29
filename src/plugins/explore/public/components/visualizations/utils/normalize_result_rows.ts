@@ -4,11 +4,17 @@
  */
 
 import { OpenSearchSearchHit } from '../../../types/doc_views_types';
+import { NormalizedRow } from '../../data_transformations/types';
 import { FIELD_TYPE_MAP } from '../constants';
 import { VisColumn, VisFieldType } from '../types';
 
-export const normalizeResultRows = <T = unknown>(
-  rows: Array<OpenSearchSearchHit<T>>,
+export const normalizeSearchHits = <T = unknown>(
+  hits: Array<OpenSearchSearchHit<T>>
+): NormalizedRow[] =>
+  hits.map((hit) => ({ ...((hit._source as NormalizedRow | undefined) ?? {}) }));
+
+export const normalizeResultRows = (
+  rows: NormalizedRow[],
   schema: Array<{ type?: string; name?: string }>
 ) => {
   const columns: VisColumn[] = schema.map((field, index) => {
@@ -16,41 +22,24 @@ export const normalizeResultRows = <T = unknown>(
       id: index,
       schema: FIELD_TYPE_MAP[field.type || ''] || VisFieldType.Unknown,
       name: field.name || '',
-      column: `field-${index}`,
-      validValuesCount: 0,
-      uniqueValuesCount: 0,
+      column: field.name || '',
     };
   });
 
-  const transformedData = rows.map((row: OpenSearchSearchHit) => {
+  const transformedData = rows.map((row) => {
     const transformedRow: Record<string, any> = {};
     for (const column of columns) {
-      // Type assertion for _source since it's marked as unknown
-      const source = row._source as Record<string, any>;
-      transformedRow[column.column] = source[column.name];
+      transformedRow[column.column] = row[column.name];
     }
     return transformedRow;
   });
 
-  // count validValues and uniqueValues
-  const columnsWithStats: VisColumn[] = columns.map((column) => {
-    const values = transformedData.map((row) => row[column.column]);
-    const validValues = values.filter((v) => v !== null && v !== undefined);
-    const uniqueValues = new Set(validValues);
-    return {
-      ...column,
-      validValuesCount: validValues.length ?? 0,
-      uniqueValuesCount: uniqueValues.size ?? 0,
-    };
-  });
+  const numericalColumns = columns.filter((column) => column.schema === VisFieldType.Numerical);
+  const categoricalColumns = columns.filter((column) => column.schema === VisFieldType.Categorical);
+  const dateColumns = columns.filter((column) => column.schema === VisFieldType.Date);
 
-  const numericalColumns = columnsWithStats.filter(
-    (column) => column.schema === VisFieldType.Numerical
-  );
-  const categoricalColumns = columnsWithStats.filter(
-    (column) => column.schema === VisFieldType.Categorical
-  );
-  const dateColumns = columnsWithStats.filter((column) => column.schema === VisFieldType.Date);
+  // unknownColumns should only be used for table display, not for the auto-vis logic
+  const unknownColumns = columns.filter((column) => column.schema === VisFieldType.Unknown);
 
-  return { transformedData, numericalColumns, categoricalColumns, dateColumns };
+  return { transformedData, numericalColumns, categoricalColumns, dateColumns, unknownColumns };
 };

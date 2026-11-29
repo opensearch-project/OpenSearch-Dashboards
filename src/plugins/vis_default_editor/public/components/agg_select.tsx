@@ -40,6 +40,7 @@ import { DocLinksStart } from '../../../../core/public';
 import { useOpenSearchDashboards } from '../../../opensearch_dashboards_react/public';
 import { ComboBoxGroupedOptions } from '../utils';
 import { AGG_TYPE_ACTION_KEYS, AggTypeAction } from './agg_params_state';
+import { getAggHelpLink } from './agg_help_link';
 
 interface DefaultEditorAggSelectProps {
   aggError?: string;
@@ -84,7 +85,7 @@ function DefaultEditorAggSelect({
 
   let aggHelpLink: string | undefined;
   if (has(value, 'name')) {
-    aggHelpLink = services.docLinks.links.opensearch.aggregations.base;
+    aggHelpLink = getAggHelpLink(value.name, services.docLinks.links);
   }
 
   const helpLink = value && aggHelpLink && (
@@ -107,7 +108,7 @@ function DefaultEditorAggSelect({
         defaultMessage:
           'The index pattern {indexPatternTitle} does not have any aggregatable fields.',
         values: {
-          indexPatternTitle: indexPattern && indexPattern.title,
+          indexPatternTitle: indexPattern && (indexPattern.displayName || indexPattern.title),
         },
       })
     );
@@ -124,6 +125,7 @@ function DefaultEditorAggSelect({
     },
     [setValue]
   );
+  // @ts-expect-error TS7006 TODO(ts-error): fixme
   const onSearchChange = useCallback((searchValue) => setIsDirty(Boolean(searchValue)), []);
 
   const setTouched = useCallback(
@@ -131,6 +133,7 @@ function DefaultEditorAggSelect({
     [onChangeAggType]
   );
   const setValidity = useCallback(
+    // @ts-expect-error TS7006 TODO(ts-error): fixme
     (valid) => onChangeAggType({ type: AGG_TYPE_ACTION_KEYS.VALID, payload: valid }),
     [onChangeAggType]
   );

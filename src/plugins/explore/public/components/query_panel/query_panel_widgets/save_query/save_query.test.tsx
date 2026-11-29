@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -20,6 +19,9 @@ const mockTimeFilter = {
 const mockSavedQueryService = {
   saveQuery: jest.fn(),
   getSavedQuery: jest.fn(),
+};
+const mockQueryStringManager = {
+  getQuery: jest.fn(() => ({ query: 'fallback_query_text', language: 'PROMQL' })),
 };
 const mockSetEditorTextWithQuery = jest.fn();
 const mockLoadQueryActionCreator = jest.fn();
@@ -38,6 +40,7 @@ jest.doMock('../../../../../../opensearch_dashboards_react/public', () => ({
       data: {
         query: {
           savedQueries: mockSavedQueryService,
+          queryString: mockQueryStringManager,
         },
       },
       notifications: {
@@ -61,9 +64,11 @@ jest.doMock('../../utils', () => ({
   }),
 }));
 
+const mockGetEditorText = jest.fn(() => 'SELECT * FROM logs');
+
 jest.doMock('../../../../application/hooks', () => ({
   useSetEditorTextWithQuery: () => mockSetEditorTextWithQuery,
-  useEditorText: () => () => 'SELECT * FROM logs',
+  useEditorText: () => mockGetEditorText,
 }));
 
 jest.doMock('../../../../application/utils/state_management/actions/query_editor', () => ({
@@ -89,6 +94,11 @@ jest.doMock('../../../../application/utils/state_management/actions/query_action
 
 jest.doMock('../../../../application/utils/state_management/slices', () => ({
   clearResults: jest.fn(() => ({ type: 'results/clearResults' })),
+  clearQueryStatusMap: jest.fn(() => ({ type: 'queryEditor/clearQueryStatusMap' })),
+  setIsQueryEditorDirty: jest.fn((dirty: boolean) => ({
+    type: 'queryEditor/setIsQueryEditorDirty',
+    payload: dirty,
+  })),
   setSavedQuery: jest.fn(() => ({ type: 'legacy/setSavedQuery' })),
   setQueryState: jest.fn(() => ({ type: 'query/setQueryState' })),
   setDateRange: jest.fn(() => ({ type: 'query/setDateRange' })),
@@ -150,6 +160,46 @@ jest.doMock('../../../../../../data/public', () => {
         >
           Load Query
         </button>
+        <button
+          data-test-subj="mock-load-explicit-run-button"
+          onClick={() =>
+            onLoad({
+              id: 'explicit-query-id',
+              attributes: {
+                query: {
+                  query: 'fields @message',
+                  language: 'FakeQL',
+                  dataset: { id: 'd', title: 'd', type: 'EXPLICIT_RUN_TYPE' },
+                },
+              },
+            })
+          }
+        >
+          Load Explicit Run Query
+        </button>
+        <button
+          data-test-subj="mock-load-from-flyout-button"
+          onClick={() =>
+            // The flyout hands over the query with the dataset on screen, not the stored one.
+            onLoad({
+              id: 'flyout-query-id',
+              attributes: {
+                query: {
+                  query: 'stats count(*) by level',
+                  language: 'FakeQL',
+                  dataset: { id: 'test-dataset', title: 'test-dataset', type: 'INDEX_PATTERN' },
+                },
+                timefilter: {
+                  from: 'now-30m',
+                  to: 'now',
+                  refreshInterval: { pause: true, value: 0 },
+                },
+              },
+            })
+          }
+        >
+          Load From Flyout
+        </button>
         <button data-test-subj="mock-clear-button" onClick={onClearSavedQuery}>
           Clear Query
         </button>
@@ -208,6 +258,11 @@ describe('SaveQueryButton', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSelectIsPromptEditorMode.mockReturnValue(false);
+    mockGetEditorText.mockReturnValue('SELECT * FROM logs');
+    mockQueryStringManager.getQuery.mockReturnValue({
+      query: 'fallback_query_text',
+      language: 'PROMQL',
+    });
     mockSavedQueryService.saveQuery.mockResolvedValue({ id: 'saved-query-id' });
     mockSavedQueryService.getSavedQuery.mockResolvedValue({
       id: 'test-query-id',
@@ -314,13 +369,51 @@ describe('SaveQueryButton', () => {
           }),
         }),
         mockSetEditorTextWithQuery,
-        'SELECT * FROM test'
+        'SELECT * FROM test',
+        // The saved query has no dataset of its own here.
+        undefined
       );
       expect(mockTimeFilter.setRefreshInterval).toHaveBeenCalledWith({
         pause: false,
         value: 5000,
       });
     });
+  });
+
+  it('loads a saved query without running it when its dataset type requires an explicit Run', async () => {
+    (mockQueryStringManager as any).getDatasetService = jest.fn(() => ({
+      getType: (type: string) =>
+        type === 'EXPLICIT_RUN_TYPE' ? { meta: { requiresExplicitRun: true } } : undefined,
+    }));
+    renderWithStore();
+    fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+    fireEvent.click(screen.getByTestId('mock-load-explicit-run-button'));
+
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'query/setQueryState' });
+      expect(mockLoadQueryActionCreator).toHaveBeenCalled();
+    });
+    // The saved query's own dataset decides, not the current one.
+    expect(
+      mockLoadQueryActionCreator.mock.calls[mockLoadQueryActionCreator.mock.calls.length - 1][3]
+    ).toEqual(expect.objectContaining({ type: 'EXPLICIT_RUN_TYPE' }));
+    expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'query/executeQueries/pending' });
+    // The previous results are cleared and the query is staged for Run.
+    expect(mockDispatch).toHaveBeenCalledWith({ type: 'queryEditor/clearQueryStatusMap' });
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'queryEditor/setIsQueryEditorDirty',
+      payload: true,
+    });
+    delete (mockQueryStringManager as any).getDatasetService;
+  });
+
+  it('runs a loaded saved query of any other dataset type', async () => {
+    renderWithStore();
+    fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+    fireEvent.click(screen.getByTestId('mock-load-button'));
+    await waitFor(() =>
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'query/executeQueries/pending' })
+    );
   });
 
   it('clears saved query when clear is triggered', async () => {
@@ -505,6 +598,258 @@ describe('SaveQueryButton', () => {
       const saveButton = screen.getByTestId('mock-save-button');
       expect(saveButton).toBeDisabled();
       expect(screen.getByTestId('save-disabled-indicator')).toBeInTheDocument();
+    });
+  });
+
+  it('falls back to queryString.getQuery() when editor text is empty', async () => {
+    mockGetEditorText.mockReturnValue('');
+    mockQueryStringManager.getQuery.mockReturnValue({ query: 'up{job="api"}', language: 'PROMQL' });
+
+    renderWithStore();
+
+    const button = screen.getByTestId('queryPanelFooterSaveQueryButton');
+    fireEvent.click(button);
+
+    const saveButton = screen.getByTestId('mock-save-button');
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(mockSavedQueryService.saveQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            query: 'up{job="api"}',
+          }),
+        }),
+        expect.anything()
+      );
+    });
+  });
+
+  describe('the dataset of a saved query', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const slices = require('../../../../application/utils/state_management/slices');
+    const LOG_GROUPS = {
+      id: 'my-logs::us-west-2::group-a,group-b',
+      title: 'group-a, group-b',
+      type: 'EXPLICIT_RUN_TYPE',
+      language: 'FakeQL',
+    };
+    const INDEX_PATTERN = { id: 'test-dataset', title: 'test-dataset', type: 'INDEX_PATTERN' };
+
+    const registerTypes = () => {
+      (mockQueryStringManager as any).getDatasetService = jest.fn(() => ({
+        getType: (type: string) =>
+          type === 'EXPLICIT_RUN_TYPE'
+            ? { meta: { requiresExplicitRun: true } }
+            : type === 'INDEX_PATTERN'
+              ? { meta: {} }
+              : undefined,
+      }));
+    };
+
+    afterEach(() => {
+      delete (mockQueryStringManager as any).getDatasetService;
+    });
+
+    const save = async () => {
+      renderWithStore();
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-save-button'));
+      await waitFor(() => expect(mockSavedQueryService.saveQuery).toHaveBeenCalled());
+      return mockSavedQueryService.saveQuery.mock.calls[0][0].query;
+    };
+
+    it('is not saved for an index pattern, as before', async () => {
+      const saved = await save();
+      expect(saved).not.toHaveProperty('dataset');
+    });
+
+    it('is saved for any other dataset type, with the fields the saved query mapping has', async () => {
+      mockSelectQuery.mockReturnValueOnce({
+        query: 'stats count(*) by level',
+        language: 'FakeQL',
+        dataset: {
+          ...LOG_GROUPS,
+          signalType: 'logs',
+          displayName: 'Two log groups',
+          dataSource: {
+            id: 'conn',
+            title: 'My connection',
+            type: 'MY_SOURCE',
+            version: '',
+            meta: { name: 'conn', sessionId: 's1', region: 'us-west-2' },
+          },
+        } as any,
+      } as any);
+
+      const saved = await save();
+
+      expect(saved.dataset).toEqual({
+        ...LOG_GROUPS,
+        dataSource: {
+          id: 'conn',
+          title: 'My connection',
+          type: 'MY_SOURCE',
+          meta: { name: 'conn' },
+        },
+      });
+    });
+
+    it('is switched to on load, staged for an explicit Run, with the saved time range', async () => {
+      registerTypes();
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: {
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+        },
+      });
+      renderWithStore();
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      await waitFor(() =>
+        expect(slices.setQueryState).toHaveBeenCalledWith(
+          expect.objectContaining({ language: 'FakeQL', dataset: LOG_GROUPS })
+        )
+      );
+      expect(mockSetEditorTextWithQuery).toHaveBeenCalledWith('stats count(*) by level');
+      // The dataset change does the rest; nothing runs.
+      expect(mockLoadQueryActionCreator).not.toHaveBeenCalled();
+      expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'query/executeQueries/pending' });
+      expect(mockDispatch).toHaveBeenCalledWith({
+        type: 'queryEditor/setIsQueryEditorDirty',
+        payload: true,
+      });
+      // The time picker shows the saved range, which the staged query runs on.
+      expect(mockTimeFilter.setTime).toHaveBeenCalledWith({ from: 'now-30m', to: 'now' });
+    });
+
+    it('applies the saved time range under an explicit Run on the same dataset', async () => {
+      registerTypes();
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: {
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+        },
+      });
+      mockSelectQuery.mockReturnValue({
+        query: '',
+        language: 'FakeQL',
+        dataset: LOG_GROUPS,
+      } as any);
+      renderWithStore({ query: { query: '', language: 'FakeQL', dataset: LOG_GROUPS } });
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      await waitFor(() => expect(mockLoadQueryActionCreator).toHaveBeenCalled());
+      expect(mockTimeFilter.setTime).toHaveBeenCalledWith({ from: 'now-30m', to: 'now' });
+      expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'query/executeQueries/pending' });
+      mockSelectQuery.mockReset();
+      mockSelectQuery.mockReturnValue({
+        query: 'SELECT * FROM logs',
+        language: 'SQL',
+        dataset: INDEX_PATTERN,
+      });
+    });
+
+    it('keeps the dataset on screen when the stored one is the same, with all its fields', async () => {
+      // The stored copy holds only the fields the saved query mapping has; the dataset on screen
+      // has every field (e.g. signalType). Replacing it with the copy would be a dataset change.
+      registerTypes();
+      const onScreen = { ...LOG_GROUPS, signalType: 'logs', displayName: 'Two log groups' } as any;
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: {
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+        },
+      });
+      mockSelectQuery.mockReturnValue({ query: '', language: 'FakeQL', dataset: onScreen });
+      renderWithStore({ query: { query: '', language: 'FakeQL', dataset: onScreen } });
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      try {
+        await waitFor(() => expect(mockLoadQueryActionCreator).toHaveBeenCalled());
+        // The dataset on screen, not the stored copy, which has no signalType or displayName.
+        expect(slices.setQueryState).toHaveBeenCalledWith(
+          expect.objectContaining({ dataset: onScreen })
+        );
+        expect(mockLoadQueryActionCreator.mock.calls[0][3]).toEqual(onScreen);
+      } finally {
+        mockSelectQuery.mockReset();
+        mockSelectQuery.mockReturnValue({
+          query: 'SELECT * FROM logs',
+          language: 'SQL',
+          dataset: INDEX_PATTERN,
+        });
+      }
+    });
+
+    // A load reads the saved object first, so a second pick can resolve before the first.
+    it('applies only the latest pick when two loads resolve out of order', async () => {
+      registerTypes();
+      let resolveFirst: (value: unknown) => void = () => {};
+      mockSavedQueryService.getSavedQuery
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+        .mockResolvedValueOnce({
+          id: 'flyout-query-id',
+          attributes: { query: { query: 'second pick', language: 'FakeQL', dataset: LOG_GROUPS } },
+        });
+      renderWithStore();
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+      await waitFor(() => expect(slices.setQueryState).toHaveBeenCalledTimes(1));
+
+      // The first pick resolves last: it must not apply over the second.
+      resolveFirst({
+        id: 'flyout-query-id',
+        attributes: { query: { query: 'first pick', language: 'FakeQL', dataset: LOG_GROUPS } },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(slices.setQueryState).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not stored for an index pattern query: it loads on the dataset on screen and runs', async () => {
+      registerTypes();
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: { query: { query: 'stats count(*) by level', language: 'FakeQL' } },
+      });
+      renderWithStore();
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      await waitFor(() =>
+        expect(mockDispatch).toHaveBeenCalledWith({ type: 'query/executeQueries/pending' })
+      );
+      expect(slices.setQueryState).toHaveBeenCalledWith(
+        expect.objectContaining({ dataset: INDEX_PATTERN })
+      );
+      expect(mockLoadQueryActionCreator.mock.calls[0][3]).toEqual(INDEX_PATTERN);
+      expect(mockTimeFilter.setTime).not.toHaveBeenCalled();
+    });
+
+    it('is not switched to when its type is no longer registered', async () => {
+      registerTypes();
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: {
+          query: {
+            query: 'x',
+            language: 'FakeQL',
+            dataset: { id: 'gone', title: 'gone', type: 'UNREGISTERED_TYPE' },
+          },
+        },
+      });
+      renderWithStore();
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      await waitFor(() => expect(mockLoadQueryActionCreator).toHaveBeenCalled());
+      expect(slices.setQueryState).toHaveBeenCalledWith(
+        expect.objectContaining({ dataset: INDEX_PATTERN })
+      );
     });
   });
 });

@@ -41,18 +41,18 @@ describe('DataSetTable', () => {
     appName: 'testApp',
     uiSettings: {} as CoreStart['uiSettings'],
     savedObjects: {} as CoreStart['savedObjects'],
-    notifications: ({
+    notifications: {
       toasts: {
         addSuccess: jest.fn(),
         addError: jest.fn(),
       },
-    } as unknown) as CoreStart['notifications'],
+    } as unknown as CoreStart['notifications'],
     http: {} as CoreStart['http'],
     storage: {} as DataStorage,
     data: {} as DataPublicPluginStart,
-    overlays: ({
+    overlays: {
       openModal: jest.fn(),
-    } as unknown) as CoreStart['overlays'],
+    } as unknown as CoreStart['overlays'],
   };
 
   const mockProps: ComponentProps<typeof DatasetTable> = {
@@ -65,6 +65,7 @@ describe('DataSetTable', () => {
   };
 
   const renderWithIntl = (component: React.ReactNode) =>
+    // @ts-expect-error TS2769 TODO(ts-error): fixme
     render(<IntlProvider locale="en">{component}</IntlProvider>);
 
   beforeEach(() => {
@@ -80,6 +81,59 @@ describe('DataSetTable', () => {
     expect(screen.getByText('Description 1')).toBeInTheDocument();
     expect(screen.getByText('Description 2')).toBeInTheDocument();
     expect(screen.getByText('Load more')).toBeInTheDocument();
+  });
+
+  it('renders a child using its displayName when set, falling back to title when absent', () => {
+    const pathWithDisplayName: DataStructure[] = [
+      ...mockPath.slice(0, 2),
+      {
+        ...mockPath[2],
+        children: [
+          {
+            id: 'child1',
+            title: 'raw-title',
+            description: 'Description 1',
+            type: 'index',
+            meta: { displayName: 'Friendly Name' },
+          },
+          { id: 'child2', title: 'Child 2', description: 'Description 2', type: 'index' },
+        ],
+      },
+    ];
+
+    renderWithIntl(<DatasetTable {...mockProps} path={pathWithDisplayName} />);
+
+    expect(screen.getByText('Friendly Name')).toBeInTheDocument();
+    expect(screen.queryByText('raw-title')).not.toBeInTheDocument();
+    expect(screen.getByText('Child 2')).toBeInTheDocument();
+  });
+
+  it('renders children sorted alphabetically by display label, case-insensitively', () => {
+    const unsortedPath: DataStructure[] = [
+      ...mockPath.slice(0, 2),
+      {
+        ...mockPath[2],
+        children: [
+          { id: 'child-z', title: 'Zebra', type: 'index' },
+          { id: 'child-a', title: 'apple', type: 'index' },
+          // Its title would sort last, but its displayName should sort it in the middle.
+          {
+            id: 'child-friendly',
+            title: 'zzz-raw-title',
+            type: 'index',
+            meta: { displayName: 'Mango Display Name' },
+          },
+        ],
+      },
+    ];
+
+    const { container } = renderWithIntl(<DatasetTable {...mockProps} path={unsortedPath} />);
+
+    const renderedTitles = Array.from(container.querySelectorAll('.datasetTable__itemTitle')).map(
+      (el) => el.textContent
+    );
+
+    expect(renderedTitles).toEqual(['apple', 'Mango Display Name', 'Zebra']);
   });
 
   it('calls selectDataStructure when an index is selected', async () => {

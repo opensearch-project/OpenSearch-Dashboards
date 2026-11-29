@@ -34,7 +34,7 @@ import realHits from 'fixtures/real_hits.js';
 // @ts-ignore
 import stubbedLogstashFields from 'fixtures/logstash_fields';
 import { render, screen, fireEvent } from '@testing-library/react';
-import React from 'react';
+
 import { DiscoverSidebar, DiscoverSidebarProps } from './discover_sidebar';
 import { coreMock } from 'opensearch-dashboards/public/mocks';
 import { getStubDataView } from '../../../../data/public/data_views/data_view.stub';
@@ -75,7 +75,7 @@ jest.mock('../../helpers/use_flavor_id', () => ({
 }));
 
 jest.mock('./lib/get_index_pattern_field_list', () => ({
-  getIndexPatternFieldList: jest.fn((dataSet) => dataSet.fields),
+  getUnknownFieldList: jest.fn(() => []),
 }));
 
 jest.mock('./field_list', () => ({

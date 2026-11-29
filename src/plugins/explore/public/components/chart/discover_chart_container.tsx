@@ -4,7 +4,8 @@
  */
 
 import './discover_chart_container.scss';
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
+import { EuiLoadingChart } from '@elastic/eui';
 import { useSelector } from 'react-redux';
 import { ExploreFlavor } from '../../../common';
 import { ExploreServices } from '../../types';
@@ -18,6 +19,7 @@ import {
 import { prepareTraceCacheKeys } from '../../application/utils/state_management/actions/trace_query_actions';
 import { RootState } from '../../application/utils/state_management/store';
 import { selectShowHistogram } from '../../application/utils/state_management/selectors';
+import { resultsCache } from '../../application/utils/state_management/slices';
 import { Chart, createHistogramConfigs } from './utils';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { processTraceAggregationResults } from '../../application/utils/state_management/actions/processors/trace_aggregation_processor';
@@ -27,6 +29,17 @@ import {
   TracesChartProcessedResults,
 } from '../../application/utils/interfaces';
 import { TRACES_CHART_BAR_TARGET } from '../../application/utils/state_management/constants';
+import { QueryExecutionStatus } from '../../application/utils/state_management/types';
+
+/**
+ * Height the rendered chart settles at, per flavor, measured at 1600x1000. Reserved while the
+ * histogram query is in flight so the results below do not get pushed down when it arrives.
+ *
+ * An aggregation publishes nothing until it completes, so the chart can be seconds behind a table
+ * that is already showing rows — without this the table visibly jumps when it lands.
+ */
+const RESERVED_CHART_HEIGHT: Record<string, number> = { logs: 137, traces: 147 };
+const DEFAULT_RESERVED_CHART_HEIGHT = 137;
 
 export const DiscoverChartContainer = () => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
@@ -35,7 +48,6 @@ export const DiscoverChartContainer = () => {
 
   const { interval } = useSelector((state: RootState) => state.legacy);
   const query = useSelector((state: RootState) => state.query);
-  const results = useSelector((state: RootState) => state.results);
   const breakdownField = useSelector((state: RootState) => state.queryEditor.breakdownField);
   const queryStatusMap = useSelector((state: RootState) => state.queryEditor.queryStatusMap);
   const showHistogram = useSelector(selectShowHistogram);
@@ -66,7 +78,10 @@ export const DiscoverChartContainer = () => {
     return breakdownCacheKey;
   }, [hasBreakdownError, breakdownCacheKey, standardCacheKey]);
 
-  const rawResults = cacheKey ? results[cacheKey] : null;
+  const rawResultsMetadata = useSelector((state: RootState) =>
+    cacheKey ? state.results[cacheKey] : null
+  );
+  const rawResults = rawResultsMetadata ? (resultsCache.get(cacheKey) ?? null) : null;
 
   const actualInterval = useMemo(() => {
     if (flavorId === ExploreFlavor.Traces && dataset && services?.data && interval) {
@@ -94,9 +109,22 @@ export const DiscoverChartContainer = () => {
     return prepareTraceCacheKeys(query);
   }, [flavorId, query, dataset, services]);
 
-  const requestResults = requestCacheKey ? results[requestCacheKey] : null;
-  const errorResults = errorCacheKey ? results[errorCacheKey] : null;
-  const latencyResults = latencyCacheKey ? results[latencyCacheKey] : null;
+  const requestResultsMetadata = useSelector((state: RootState) =>
+    requestCacheKey ? state.results[requestCacheKey] : null
+  );
+  const errorResultsMetadata = useSelector((state: RootState) =>
+    errorCacheKey ? state.results[errorCacheKey] : null
+  );
+  const latencyResultsMetadata = useSelector((state: RootState) =>
+    latencyCacheKey ? state.results[latencyCacheKey] : null
+  );
+  const requestResults = requestResultsMetadata
+    ? (resultsCache.get(requestCacheKey!) ?? null)
+    : null;
+  const errorResults = errorResultsMetadata ? (resultsCache.get(errorCacheKey!) ?? null) : null;
+  const latencyResults = latencyResultsMetadata
+    ? (resultsCache.get(latencyCacheKey!) ?? null)
+    : null;
 
   // Get error states for each trace query
   const requestError = requestCacheKey ? queryStatusMap[requestCacheKey]?.error : null;
@@ -144,22 +172,44 @@ export const DiscoverChartContainer = () => {
     uiSettings,
   ]);
 
+  // Whether the query feeding this chart is still running. Covers both paths: a streamed histogram
+  // runs as its own job, and the synchronous one is dispatched fire-and-forget, so in either case
+  // the chart has no data for a while after the results below it do.
+  const isChartLoading =
+    flavorId === ExploreFlavor.Traces
+      ? [requestCacheKey, errorCacheKey, latencyCacheKey].some(
+          (key) => key && queryStatusMap[key]?.status === QueryExecutionStatus.LOADING
+        )
+      : !!cacheKey && queryStatusMap[cacheKey]?.status === QueryExecutionStatus.LOADING;
+
+  /** Reserved space while the chart's query runs, so the results below it do not shift. */
+  const pendingChart = () =>
+    isChartLoading ? (
+      <div
+        className="dscCanvas__chart dscCanvas__chartPlaceholder"
+        style={{ height: RESERVED_CHART_HEIGHT[flavorId ?? ''] ?? DEFAULT_RESERVED_CHART_HEIGHT }}
+        data-test-subj="dscChartLoadingPlaceholder"
+      >
+        <EuiLoadingChart size="l" />
+      </div>
+    ) : null;
+
+  // A non-time-based query has no histogram at all, so there is nothing to render or reserve.
   if (!isTimeBased) {
     return null;
   }
 
   if (!processedResults) {
-    return null;
+    return pendingChart();
   }
 
-  if (flavorId === ExploreFlavor.Traces) {
-    if (!(processedResults as TracesChartProcessedResults).requestChartData) {
-      return null;
-    }
-  } else {
-    if (!processedResults.hits.total || !(processedResults as ProcessedSearchResults).chartData) {
-      return null;
-    }
+  const hasChartData =
+    flavorId === ExploreFlavor.Traces
+      ? !!(processedResults as TracesChartProcessedResults).requestChartData
+      : !!processedResults.hits.total && !!(processedResults as ProcessedSearchResults).chartData;
+
+  if (!hasChartData) {
+    return pendingChart();
   }
 
   return (

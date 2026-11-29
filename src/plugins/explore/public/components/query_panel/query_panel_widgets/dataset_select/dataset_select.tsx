@@ -3,17 +3,34 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { Dataset, DEFAULT_DATA, EMPTY_QUERY } from '../../../../../../data/common';
+import {
+  getSourceTypeRegistry,
+  OPENSEARCH_SOURCE_TYPE_ID,
+} from '../../../../services/source_type_registry';
 import { convertIndexPatternTerminology } from '../../../../../../opensearch_dashboards_utils/public';
 import { ExploreServices } from '../../../../types';
-import { setQueryWithHistory } from '../../../../application/utils/state_management/slices';
-import { selectQuery } from '../../../../application/utils/state_management/selectors';
+import {
+  setIsSelectionStale,
+  setQueryState,
+  setQueryWithHistory,
+} from '../../../../application/utils/state_management/slices';
+import {
+  selectDataset,
+  selectIsPromptEditorMode,
+  selectQuery,
+} from '../../../../application/utils/state_management/selectors';
 import { useFlavorId } from '../../../../helpers/use_flavor_id';
-import { useClearEditors } from '../../../../application/hooks';
+import { useClearEditors, useEditorRef } from '../../../../application/hooks';
 import { EXPLORE_DEFAULT_LANGUAGE } from '../../../../../common';
+import {
+  isExplicitRunRefinement,
+  REFINE_SELECTION_META,
+  stageQueryForExplicitRun,
+} from '../../../../application/utils/requires_explicit_run';
 import './dataset_select_terminology.scss';
 import { ExploreFlavor } from '../../../../../common';
 
@@ -21,58 +38,19 @@ export const DatasetSelectWidget = () => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const flavorId = useFlavorId();
   const dispatch = useDispatch();
-  const currentQuery = useSelector(selectQuery);
   const clearEditors = useClearEditors();
+  const editorRef = useEditorRef();
+  // The query that last ran (redux), which the results are keyed by, and the editor's mode.
+  const lastQuery = useSelector(selectQuery);
+  const isPromptMode = useSelector(selectIsPromptEditorMode);
   const { isDatasetManagementEnabled } = services;
 
   const {
     data: {
       ui: { DatasetSelect },
       query: { queryString },
-      dataViews,
     },
   } = services;
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const handleDataset = async () => {
-      if (currentQuery.dataset) {
-        const dataView = await dataViews.get(
-          currentQuery.dataset.id,
-          currentQuery.dataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN
-        );
-
-        if (!dataView) {
-          await queryString.getDatasetService().cacheDataset(
-            currentQuery.dataset,
-            {
-              uiSettings: services.uiSettings,
-              savedObjects: services.savedObjects,
-              notifications: services.notifications,
-              http: services.http,
-              data: services.data,
-            },
-            false
-          );
-        }
-      }
-    };
-
-    try {
-      handleDataset();
-    } catch (error) {
-      if (isMounted) {
-        services.notifications?.toasts.addWarning(
-          `Error fetching dataset: ${(error as Error).message}`
-        );
-      }
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, [currentQuery, dataViews, queryString, services]);
 
   const handleDatasetSelect = useCallback(
     async (dataset: Dataset | undefined) => {
@@ -94,10 +72,57 @@ export const DatasetSelectWidget = () => {
           return;
         }
 
+        // Other log groups (or the like) of the same explicit-Run source that can run the current
+        // language: keep the user's query for them to run on the new selection. The query is the
+        // editor's text (the query panel remounts per dataset and would otherwise reload the last
+        // query that ran), but only in Query mode: in prompt mode the editor holds a prompt.
+        const refineLanguages = queryString
+          .getDatasetService()
+          .getType(dataset.type)
+          ?.supportedLanguages(dataset);
+        if (
+          isExplicitRunRefinement(queryString, lastQuery.dataset, dataset) &&
+          (!refineLanguages || refineLanguages.includes(lastQuery.language))
+        ) {
+          const editor = editorRef.current;
+          const draft = editor && !isPromptMode ? editor.getValue() : undefined;
+          const text = draft ?? lastQuery.query;
+          queryString.setQuery({ ...queryString.getQuery(), query: text, dataset });
+          // Not setQueryWithHistory: the query hasn't run, so it doesn't belong in the history.
+          dispatch({
+            ...setQueryState({ ...lastQuery, query: text, dataset }),
+            meta: REFINE_SELECTION_META,
+          });
+          // The results are keyed by the query that ran, so they can only be kept for that query.
+          // An edited draft is staged instead: no results, and the Run prompt.
+          if (text !== lastQuery.query) {
+            stageQueryForExplicitRun(dispatch);
+            dispatch(setIsSelectionStale(false));
+          }
+          return;
+        }
+
         const initialQuery = queryString.getInitialQueryByDataset(dataset);
+
+        // If the picked type can't run the current language, use PPL when it can, else the
+        // type's first language Explore can run. The data plugin would otherwise pick the first
+        // one, which for index patterns is kuery, which Explore can't run.
+        const typeLanguages = queryString
+          .getDatasetService()
+          .getType(dataset.type)
+          ?.supportedLanguages(dataset);
+        const language =
+          typeLanguages?.length && !typeLanguages.includes(initialQuery.language)
+            ? typeLanguages.includes(EXPLORE_DEFAULT_LANGUAGE)
+              ? EXPLORE_DEFAULT_LANGUAGE
+              : (typeLanguages.find((languageId) =>
+                  getSourceTypeRegistry().isExploreLanguage(languageId)
+                ) ?? EXPLORE_DEFAULT_LANGUAGE)
+            : initialQuery.language;
 
         queryString.setQuery({
           ...initialQuery,
+          language,
           query: EMPTY_QUERY.QUERY,
           dataset,
         });
@@ -114,10 +139,30 @@ export const DatasetSelectWidget = () => {
         });
       }
     },
-    [queryString, dispatch, clearEditors, services.notifications?.toasts]
+    [
+      queryString,
+      dispatch,
+      clearEditors,
+      editorRef,
+      lastQuery,
+      isPromptMode,
+      services.notifications?.toasts,
+    ]
   );
 
+  // The active source type decides the picker: its own datasetSelector if it has one, else the
+  // generic picker given its dataset types. Read from redux, like the language pill.
+  const activeDataset = useSelector(selectDataset);
+  const activeSourceType = getSourceTypeRegistry().getForDataset(activeDataset);
+  const activeSourceTypeId = activeSourceType.id;
+
+  const isRegisteredSource = activeSourceTypeId !== OPENSEARCH_SOURCE_TYPE_ID;
+
   const supportedTypes = useMemo(() => {
+    if (isRegisteredSource) {
+      return getSourceTypeRegistry().get(activeSourceTypeId)?.datasetTypes;
+    }
+
     if (flavorId === ExploreFlavor.Metrics) return ['PROMETHEUS'];
 
     return (
@@ -126,7 +171,7 @@ export const DatasetSelectWidget = () => {
         DEFAULT_DATA.SET_TYPES.INDEX_PATTERN,
       ]
     );
-  }, [services.supportedTypes, flavorId]);
+  }, [services.supportedTypes, flavorId, isRegisteredSource, activeSourceTypeId]);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -243,6 +288,22 @@ export const DatasetSelectWidget = () => {
     };
   }, [isDatasetManagementEnabled]);
 
+  // A source type can bring its own selector (e.g. region and multi-select pickers). Its choice
+  // still goes through handleDatasetSelect, so the language guard and initial query apply.
+  const { datasetSelector: SourceDatasetSelector } = activeSourceType;
+  if (SourceDatasetSelector) {
+    return (
+      <div ref={containerRef} className="exploreDatasetSelectWrapper">
+        <SourceDatasetSelector
+          dataset={activeDataset}
+          onSelect={handleDatasetSelect}
+          data={services.data}
+          flavor={flavorId}
+        />
+      </div>
+    );
+  }
+
   return (
     <div ref={containerRef} className="exploreDatasetSelectWrapper">
       <DatasetSelect
@@ -250,7 +311,7 @@ export const DatasetSelectWidget = () => {
         appName="explore"
         supportedTypes={supportedTypes}
         signalType={flavorId}
-        showNonTimeFieldDatasets={false}
+        showNonTimeFieldDatasets={true}
       />
     </div>
   );

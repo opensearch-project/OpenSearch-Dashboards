@@ -4,7 +4,36 @@
  */
 
 import { SavedObjectsClientContract } from 'src/core/public';
+import {
+  isMissingIndicesError,
+  isValidTimeField,
+  OTEL_SPAN_INDEX_PATTERNS,
+  pickTimeField,
+  TRACE_TIME_FIELD_CANDIDATES,
+} from '../../../data/common';
 import { IndexPatternsContract } from '../../../data/public';
+import {
+  getIndexPatternSignalTypes,
+  IndexPatternSignalType,
+} from './get_index_pattern_signal_types';
+
+const TRACES_SIGNAL_TYPE = 'traces';
+
+/**
+ * Build the set of data source ids that already have at least one trace dataset,
+ * from a precomputed list of index-pattern signal types.
+ */
+export const collectTraceDataSourceIds = (
+  signalTypes: IndexPatternSignalType[]
+): Set<string | undefined> => {
+  const traceDataSourceIds = new Set<string | undefined>();
+  signalTypes.forEach((pattern) => {
+    if (pattern.signalType === TRACES_SIGNAL_TYPE) {
+      traceDataSourceIds.add(pattern.dataSourceId);
+    }
+  });
+  return traceDataSourceIds;
+};
 
 export interface DetectionResult {
   tracesDetected: boolean;
@@ -19,12 +48,16 @@ export interface DetectionResult {
 
 /**
  * Auto-detect trace data following OpenTelemetry conventions
- * Checks for otel-v1-apm-span* (traces) and logs-otel-v1* (logs)
+ * Checks for otel-v2-apm-span* then otel-v1-apm-span* (traces) and logs-otel-v1* (logs)
  */
 export async function detectTraceData(
   savedObjectsClient: SavedObjectsClientContract,
   indexPatternsService: IndexPatternsContract,
-  dataSourceId?: string
+  dataSourceId?: string,
+  // When a caller scans many datasources at once, it can compute whether this
+  // datasource already has a trace dataset a single time and pass it in, so this
+  // function does not repeat the lookup per datasource.
+  hasExistingTraceDataset?: boolean
 ): Promise<DetectionResult> {
   const result: DetectionResult = {
     tracesDetected: false,
@@ -36,54 +69,71 @@ export async function detectTraceData(
     dataSourceId,
   };
 
-  // 1. Check if trace datasets already exist
-  try {
-    // Get all index patterns and filter by signalType
-    const allIndexPatterns = await indexPatternsService.getIds();
-
-    // Check each index pattern for signalType === 'traces'
-    for (const id of allIndexPatterns) {
-      try {
-        const indexPattern = await indexPatternsService.get(id);
-        // Only check patterns from the target datasource
-        if (
-          indexPattern.dataSourceRef?.id !== dataSourceId &&
-          (indexPattern.dataSourceRef?.id || dataSourceId)
-        ) {
-          continue;
-        }
-        if (indexPattern.signalType === 'traces') {
-          // Already have trace datasets, no need to auto-detect
-          return result;
-        }
-      } catch (getError: any) {
-        // Skip if can't load this pattern (might be deleted/stale reference)
-        continue;
-      }
+  // 1. Skip auto-detection if a trace dataset already exists for this datasource.
+  //    Resolve this via a single projected find (see getIndexPatternSignalTypes).
+  //    Callers scanning multiple datasources should pass `hasExistingTraceDataset`
+  //    (computed once) so the lookup is not repeated per datasource.
+  let traceDatasetAlreadyExists = hasExistingTraceDataset;
+  if (traceDatasetAlreadyExists === undefined) {
+    try {
+      const signalTypes = await getIndexPatternSignalTypes(savedObjectsClient);
+      // A pattern belongs to this datasource when its resolved data source id matches
+      // (both undefined means the local cluster). getIndexPatternSignalTypes resolves
+      // the id from references AND id-encoded formats, so remote patterns are not
+      // misattributed to the local cluster.
+      traceDatasetAlreadyExists = signalTypes.some(
+        (pattern) =>
+          pattern.signalType === TRACES_SIGNAL_TYPE && pattern.dataSourceId === dataSourceId
+      );
+    } catch {
+      // If loading fails, continue with detection
+      traceDatasetAlreadyExists = false;
     }
-  } catch (error) {
-    // If loading fails, continue with detection
   }
 
-  // 2. Check for conventional trace indices: otel-v1-apm-span*
-  try {
-    const traceFields = await indexPatternsService.getFieldsForWildcard({
-      pattern: 'otel-v1-apm-span*',
-      dataSourceId,
-    });
+  if (traceDatasetAlreadyExists) {
+    // Already have trace datasets for this datasource, no need to auto-detect
+    return result;
+  }
 
-    // Verify required trace fields exist
-    const hasSpanId = traceFields.some((f) => f.name === 'spanId');
-    const hasTraceId = traceFields.some((f) => f.name === 'traceId');
-    const hasEndTime = traceFields.some((f) => f.name === 'endTime');
+  // 2. Check for conventional trace indices, preferring otel-v2-apm-span* over
+  //    otel-v1-apm-span*. The first pattern with the required fields wins. This only runs
+  //    when the data source has no traces dataset yet (see step 1), so an existing v1
+  //    dataset is not switched to v2.
+  for (const pattern of OTEL_SPAN_INDEX_PATTERNS) {
+    try {
+      const traceFields = await indexPatternsService.getFieldsForWildcard({
+        pattern,
+        dataSourceId,
+      });
 
-    if (hasSpanId && hasTraceId && hasEndTime) {
-      result.tracesDetected = true;
-      result.tracePattern = 'otel-v1-apm-span*';
-      result.traceTimeField = 'endTime';
+      // Verify required trace fields exist
+      // @ts-expect-error TS7006 TODO(ts-error): fixme
+      const hasSpanId = traceFields.some((f) => f.name === 'spanId');
+      // @ts-expect-error TS7006 TODO(ts-error): fixme
+      const hasTraceId = traceFields.some((f) => f.name === 'traceId');
+
+      // Filter to date fields actually valid for a Date Histogram (aggregatable, non-nested),
+      // then apply trace-specific precedence (startTime → endTime).
+      const validDateFieldNames = traceFields
+        // @ts-expect-error TS7006 TODO(ts-error): fixme
+        .filter((f) => isValidTimeField(f))
+        // @ts-expect-error TS7006 TODO(ts-error): fixme
+        .map((f) => f.name);
+      const traceTimeField = pickTimeField(validDateFieldNames, TRACE_TIME_FIELD_CANDIDATES);
+
+      if (hasSpanId && hasTraceId && traceTimeField) {
+        result.tracesDetected = true;
+        result.tracePattern = pattern;
+        result.traceTimeField = traceTimeField;
+        break;
+      }
+    } catch (error) {
+      // Only a "no matching indices" result moves on to the next pattern. Any other failure
+      // (timeout, permissions, server error) stops trace detection, so a transient error on
+      // the v2 probe can't lock in a v1 dataset.
+      if (!isMissingIndicesError(error)) break;
     }
-  } catch (error) {
-    // No matching indices found, continue
   }
 
   // 3. Check for conventional log indices: logs-otel-v1*
@@ -94,8 +144,11 @@ export async function detectTraceData(
     });
 
     // Verify correlation fields exist
+    // @ts-expect-error TS7006 TODO(ts-error): fixme
     const hasTraceId = logFields.some((f) => f.name === 'traceId');
+    // @ts-expect-error TS7006 TODO(ts-error): fixme
     const hasSpanId = logFields.some((f) => f.name === 'spanId');
+    // @ts-expect-error TS7006 TODO(ts-error): fixme
     const hasTime = logFields.some((f) => f.name === 'time');
 
     if (hasTraceId && hasSpanId && hasTime) {
@@ -103,7 +156,7 @@ export async function detectTraceData(
       result.logPattern = 'logs-otel-v1*';
       result.logTimeField = 'time';
     }
-  } catch (error) {
+  } catch {
     // No matching indices found
   }
 
@@ -116,9 +169,28 @@ export async function detectTraceData(
  */
 export async function detectTraceDataAcrossDataSources(
   savedObjectsClient: SavedObjectsClientContract,
-  indexPatternsService: IndexPatternsContract
+  indexPatternsService: IndexPatternsContract,
+  // Optional precomputed index-pattern signal types. Callers that already fetched the
+  // list (e.g. TraceAutoDetectCallout, to decide whether to render) should pass it so
+  // we don't issue a duplicate find for the same data.
+  precomputedSignalTypes?: IndexPatternSignalType[]
 ): Promise<DetectionResult[]> {
   const results: DetectionResult[] = [];
+
+  // Determine, in a single find, which datasources already have a trace dataset so
+  // each per-datasource detection below can skip its own lookup (avoids an N+1 of
+  // finds). Reuse the caller's list when provided.
+  const traceDataSourceIds = new Set<string | undefined>();
+  let signalTypeLookupSucceeded = true;
+  try {
+    const signalTypes =
+      precomputedSignalTypes ?? (await getIndexPatternSignalTypes(savedObjectsClient));
+    collectTraceDataSourceIds(signalTypes).forEach((dsId) => traceDataSourceIds.add(dsId));
+  } catch {
+    // If the lookup fails, fall back to per-datasource detection (pass undefined so
+    // each detectTraceData resolves the check itself).
+    signalTypeLookupSucceeded = false;
+  }
 
   // 1. Fetch all data sources
   try {
@@ -133,7 +205,8 @@ export async function detectTraceDataAcrossDataSources(
         const detection = await detectTraceData(
           savedObjectsClient,
           indexPatternsService,
-          dataSource.id
+          dataSource.id,
+          signalTypeLookupSucceeded ? traceDataSourceIds.has(dataSource.id) : undefined
         );
 
         // If traces or logs detected, include datasource info and add to results
@@ -146,12 +219,12 @@ export async function detectTraceDataAcrossDataSources(
           };
           results.push(detectionWithSource);
         }
-      } catch (error) {
+      } catch {
         // Skip this datasource if detection fails
         continue;
       }
     }
-  } catch (error) {
+  } catch {
     // If fetching data sources fails, fall through
   }
 
@@ -162,7 +235,8 @@ export async function detectTraceDataAcrossDataSources(
       const localDetection = await detectTraceData(
         savedObjectsClient,
         indexPatternsService,
-        undefined
+        undefined,
+        signalTypeLookupSucceeded ? traceDataSourceIds.has(undefined) : undefined
       );
 
       if (localDetection.tracesDetected || localDetection.logsDetected) {
@@ -173,7 +247,7 @@ export async function detectTraceDataAcrossDataSources(
         };
         results.push(detectionWithSource);
       }
-    } catch (error) {
+    } catch {
       // Continue if local cluster check fails
     }
   }

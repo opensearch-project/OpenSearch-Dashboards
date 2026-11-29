@@ -13,6 +13,7 @@ import { Query } from '../../../data/common';
 import { SaveResult } from '../../../saved_objects/public';
 import { LegacyState, setSavedSearch } from '../application/utils/state_management/slices';
 import { updateLegacyPropertiesInSavedObject } from '../saved_explore/transforms';
+import { markSavedSearchOpenedBySave } from '../application/utils/saved_search_opened_by_save';
 
 export async function saveSavedExplore({
   savedExplore,
@@ -26,7 +27,7 @@ export async function saveSavedExplore({
 }: {
   savedExplore: SavedExplore;
   newTitle: string;
-  saveOptions: { isTitleDuplicateConfirmed: boolean; onTitleDuplicate: () => void };
+  saveOptions: { isTitleDuplicateConfirmed: boolean; onTitleDuplicate?: () => void };
   searchContext: ExecutionContextSearch;
   services: Partial<CoreStart> & ExploreServices;
   startSyncingQueryStateWithUrl: () => void;
@@ -77,7 +78,12 @@ export async function saveSavedExplore({
       });
 
       if (id !== originalId) {
-        services.scopedHistory?.push(`#/view/${encodeURIComponent(id)}`);
+        const currentHash = services.scopedHistory?.location.hash || '';
+        const hashSearch =
+          currentHash.indexOf('?') >= 0 ? currentHash.substring(currentHash.indexOf('?')) : '';
+        // The page already shows the saved search: opening its URL keeps the editor as it is.
+        markSavedSearchOpenedBySave(id);
+        services.scopedHistory?.push(`#/view/${encodeURIComponent(id)}${hashSearch}`);
       } else {
         // Update browser title and breadcrumbs
         chrome.docTitle.change(newTitle);

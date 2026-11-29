@@ -2,37 +2,22 @@
  * Copyright OpenSearch Contributors
  * SPDX-License-Identifier: Apache-2.0
  */
-import React from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { EuiSpacer } from '@elastic/eui';
+import { i18n } from '@osd/i18n';
+
+import { useSelector } from 'react-redux';
+import { CanvasPanel } from '../../../../../components/panel/canvas_panel';
+import { useDatasetContext } from '../../../../context';
+import { LoadingSpinner } from '../../../../legacy/discover/application/components/loading_spinner/loading_spinner';
+import { defaultPrepareQueryString } from '../../../../utils/state_management/actions/query_actions';
 import { selectQueryStatusMapByKey } from '../../../../utils/state_management/selectors';
 import { RootState } from '../../../../utils/state_management/store';
 import { QueryExecutionStatus } from '../../../../utils/state_management/types';
-import { CanvasPanel } from '../../../../../components/panel/canvas_panel';
-import { DiscoverNoIndexPatterns } from '../../../../legacy/discover/application/components/no_index_patterns/no_index_patterns';
-import { DiscoverUninitialized } from '../../../../legacy/discover/application/components/uninitialized/uninitialized';
-import { LoadingSpinner } from '../../../../legacy/discover/application/components/loading_spinner/loading_spinner';
-import { DiscoverNoResults } from '../../../../legacy/discover/application/components/no_results/no_results';
-import { useOpenSearchDashboards } from '../../../../../../../opensearch_dashboards_react/public';
-import { ExploreServices } from '../../../../../types';
-import {
-  executeQueries,
-  defaultPrepareQueryString,
-} from '../../../../utils/state_management/actions/query_actions';
-import { DiscoverChartContainer } from '../../../../../components/chart/discover_chart_container';
-import { useDatasetContext } from '../../../../context';
 import { ResizableVisControlAndTabs } from './resizable_vis_control_and_tabs';
+import { MetricsEmptyState } from '../../explore/components/metrics_empty_state';
+import { getSourceTypeRegistry } from '../../../../../services/source_type_registry';
 
 export const BottomRightContainer = () => {
-  const dispatch = useDispatch();
   const { dataset } = useDatasetContext();
-  const { services } = useOpenSearchDashboards<ExploreServices>();
-
-  const onRefresh = () => {
-    if (services) {
-      dispatch(executeQueries({ services }));
-    }
-  };
 
   const query = useSelector((state: RootState) => state.query);
   const status = useSelector((state: RootState) => {
@@ -45,31 +30,76 @@ export const BottomRightContainer = () => {
   if (dataset == null) {
     return (
       <CanvasPanel>
-        <>
-          <EuiSpacer size="xxl" />
-          <DiscoverNoIndexPatterns />
-        </>
-      </CanvasPanel>
-    );
-  }
-
-  if (status === QueryExecutionStatus.NO_RESULTS) {
-    return (
-      <CanvasPanel>
-        <DiscoverNoResults
-          queryString={services?.data?.query?.queryString}
-          query={services?.data?.query?.queryString?.getQuery()}
-          savedQuery={services?.data?.query?.savedQueries}
-          timeFieldName={dataset.timeFieldName}
+        <MetricsEmptyState
+          iconType="database"
+          title={i18n.translate('explore.metricsQuery.noDatasourceTitle', {
+            defaultMessage: 'Select a Prometheus data source',
+          })}
+          body={i18n.translate('explore.metricsQuery.noDatasourceBody', {
+            defaultMessage:
+              'Choose a Prometheus data source from the selector above to start running PromQL queries.',
+          })}
         />
       </CanvasPanel>
     );
   }
 
-  if (status === QueryExecutionStatus.UNINITIALIZED) {
+  // Any language's empty query gets the empty state here, including a registered source's
+  // language that runs an empty query (shouldSkipQueryExecution only covers PromQL and SQL).
+  const isEmptyQuery = typeof query.query !== 'string' || !query.query.trim();
+  if (isEmptyQuery) {
+    // Introduce the active language as this source runs it, so PromQL on Prometheus reads
+    // differently from PromQL on another store.
+    const languageId = query.language;
+    const registry = getSourceTypeRegistry();
+    const languageTitle = registry.getLanguageLabel(languageId, dataset);
+    const guide = registry.getLanguageGuide(languageId, dataset);
+    const sampleQueries = guide.sampleQueries ?? [];
+    // Mirrors the query panel: the PromQL rows have a builder and a code mode; a source's own
+    // editor or the single code editor may have neither.
+    const usesPromQLRows = registry.usesPromQLRows(languageId, dataset);
     return (
       <CanvasPanel>
-        <DiscoverUninitialized onRefresh={onRefresh} />
+        <MetricsEmptyState
+          title={i18n.translate('explore.metricsQuery.emptyTitle', {
+            defaultMessage: 'Write a {language} query to visualize metrics',
+            values: { language: languageTitle },
+          })}
+          description={guide.description}
+          body={
+            usesPromQLRows
+              ? sampleQueries.length
+                ? i18n.translate('explore.metricsQuery.emptyBody', {
+                    defaultMessage:
+                      'Build a query with the builder, switch to code mode, or adapt the samples below by replacing their metric and label names with your own.',
+                  })
+                : i18n.translate('explore.metricsQuery.emptyBodyNoSamples', {
+                    defaultMessage: 'Build a query with the builder, or switch to code mode.',
+                  })
+              : sampleQueries.length
+                ? i18n.translate('explore.metricsQuery.emptyBodySourceEditor', {
+                    defaultMessage:
+                      'Write a query in the editor above, or adapt the samples below by replacing their metric and label names with your own.',
+                  })
+                : i18n.translate('explore.metricsQuery.emptyBodySourceEditorNoSamples', {
+                    defaultMessage: 'Write a query in the editor above.',
+                  })
+          }
+          sampleQueries={sampleQueries}
+          sampleQueriesTitle={i18n.translate('explore.metricsQuery.sampleQueriesTitle', {
+            defaultMessage: 'Sample {language} queries',
+            values: { language: languageTitle },
+          })}
+          codeLanguage={guide.codeLanguage ?? 'text'}
+        />
+      </CanvasPanel>
+    );
+  }
+
+  if (status === QueryExecutionStatus.NO_RESULTS || status === QueryExecutionStatus.UNINITIALIZED) {
+    return (
+      <CanvasPanel>
+        <ResizableVisControlAndTabs />
       </CanvasPanel>
     );
   }

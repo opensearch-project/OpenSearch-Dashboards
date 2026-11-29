@@ -5,12 +5,15 @@
 
 import { ChatPlugin } from './plugin';
 import { ChatService } from './services/chat_service';
+import { StarterSuggestionsService } from '../../starter_suggestions/public';
 import { toMountPoint } from '../../opensearch_dashboards_react/public';
 import { BehaviorSubject, of } from 'rxjs';
+import { ChatMountService } from './services/chat_mount_service';
 
 // Mock dependencies
 jest.mock('./services/chat_service');
 jest.mock('../../opensearch_dashboards_react/public');
+jest.mock('./services/chat_mount_service');
 
 describe('ChatPlugin', () => {
   let plugin: ChatPlugin;
@@ -19,6 +22,7 @@ describe('ChatPlugin', () => {
   let mockCoreStart: any;
   let mockDeps: any;
   let mockCurrentAppId$: BehaviorSubject<string | undefined>;
+  let mockChromeVisible$: BehaviorSubject<boolean>;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -39,6 +43,7 @@ describe('ChatPlugin', () => {
 
     // Mock core start - start with non-explore app
     mockCurrentAppId$ = new BehaviorSubject<string | undefined>('dashboard');
+    mockChromeVisible$ = new BehaviorSubject<boolean>(true);
     mockCoreStart = {
       application: {
         currentAppId$: mockCurrentAppId$,
@@ -55,15 +60,30 @@ describe('ChatPlugin', () => {
         globalSearch: {
           registerSearchCommand: jest.fn(),
         },
+        getIsVisible$: jest.fn(() => mockChromeVisible$),
       },
       overlays: {
         sidecar: {
           getSidecarConfig$: jest.fn().mockReturnValue(of({ paddingSize: 400 })),
+          show: jest.fn(),
+          hide: jest.fn(),
         },
       },
       uiSettings: {},
-      chat: {},
+      chat: {
+        onWindowOpen: jest.fn().mockReturnValue(jest.fn()),
+        onWindowClose: jest.fn().mockReturnValue(jest.fn()),
+        setWindowState: jest.fn(),
+        getWindowState$: jest.fn().mockReturnValue(
+          of({
+            isWindowOpen: false,
+            windowMode: 'sidecar',
+            paddingSize: 400,
+          })
+        ),
+      },
       workspaces: {},
+      savedObjects: { client: {} },
     };
 
     // Mock dependencies
@@ -71,6 +91,7 @@ describe('ChatPlugin', () => {
       navigation: {} as any,
       contextProvider: {} as any,
       charts: {} as any,
+      starterSuggestions: new StarterSuggestionsService(),
     };
 
     // Mock toMountPoint
@@ -110,7 +131,8 @@ describe('ChatPlugin', () => {
       expect(ChatService).toHaveBeenCalledWith(
         mockCoreStart.uiSettings,
         mockCoreStart.chat,
-        mockCoreStart.workspaces
+        mockCoreStart.workspaces,
+        mockCoreStart.savedObjects.client
       );
     });
 
@@ -141,7 +163,8 @@ describe('ChatPlugin', () => {
       expect(ChatService).toHaveBeenCalledWith(
         mockCoreStart.uiSettings,
         mockCoreStart.chat,
-        mockCoreStart.workspaces
+        mockCoreStart.workspaces,
+        mockCoreStart.savedObjects.client
       );
       expect(startContract.chatService).toBeInstanceOf(ChatService);
       expect(mockCoreStart.chrome.navControls.registerPrimaryHeaderRight).toHaveBeenCalled();
@@ -153,7 +176,8 @@ describe('ChatPlugin', () => {
       expect(ChatService).toHaveBeenCalledWith(
         mockCoreStart.uiSettings,
         mockCoreStart.chat,
-        mockCoreStart.workspaces
+        mockCoreStart.workspaces,
+        mockCoreStart.savedObjects.client
       );
       expect(startContract.chatService).toBeInstanceOf(ChatService);
       expect(mockCoreStart.chrome.navControls.registerPrimaryHeaderRight).toHaveBeenCalled();
@@ -167,8 +191,9 @@ describe('ChatPlugin', () => {
       plugin.start(mockCoreStart, mockDeps);
 
       // Get the mount function that was registered
-      const registerCall = (mockCoreStart.chrome.navControls
-        .registerPrimaryHeaderRight as jest.Mock).mock.calls[0];
+      const registerCall = (
+        mockCoreStart.chrome.navControls.registerPrimaryHeaderRight as jest.Mock
+      ).mock.calls[0];
       mountFunction = registerCall[0].mount;
     });
 
@@ -216,7 +241,8 @@ describe('ChatPlugin', () => {
         expect(ChatService).toHaveBeenCalledWith(
           mockCoreStart.uiSettings,
           mockCoreStart.chat,
-          mockCoreStart.workspaces
+          mockCoreStart.workspaces,
+          mockCoreStart.savedObjects.client
         );
       });
     });
@@ -226,23 +252,18 @@ describe('ChatPlugin', () => {
     it('should pass correct props to ChatHeaderButton', () => {
       plugin.start(mockCoreStart, mockDeps);
 
-      const registerCall = (mockCoreStart.chrome.navControls
-        .registerPrimaryHeaderRight as jest.Mock).mock.calls[0];
+      const registerCall = (
+        mockCoreStart.chrome.navControls.registerPrimaryHeaderRight as jest.Mock
+      ).mock.calls[0];
       const mountFunction = registerCall[0].mount;
       const mockElement = document.createElement('div');
 
       mountFunction(mockElement);
 
-      // Trigger visibility by setting explore app
-      mockCurrentAppId$.next('explore-test');
-
       expect(toMountPoint).toHaveBeenCalledWith(
         expect.objectContaining({
           props: expect.objectContaining({
             core: mockCoreStart,
-            chatService: expect.any(ChatService),
-            contextProvider: mockDeps.contextProvider,
-            charts: mockDeps.charts,
           }),
         })
       );
@@ -288,11 +309,48 @@ describe('ChatPlugin', () => {
         clearConversation: true,
       });
     });
+
+    it('should return a selectable result that sends the current query', async () => {
+      const sendMessageWithWindowMock = jest.fn();
+      jest
+        .spyOn(ChatService.prototype, 'sendMessageWithWindow')
+        .mockImplementationOnce(sendMessageWithWindowMock);
+      plugin.start(mockCoreStart, mockDeps);
+
+      const registerCall = (mockCoreStart.chrome.globalSearch.registerSearchCommand as jest.Mock)
+        .mock.calls[0];
+      const commandConfig = registerCall[0];
+      const results = await commandConfig.run('test query');
+
+      expect(results).toEqual([
+        expect.objectContaining({
+          id: 'chat-with-ai',
+          label: 'Chat with AI',
+          placement: 'trailing',
+          execute: expect.any(Function),
+        }),
+      ]);
+
+      await results[0].execute();
+
+      expect(sendMessageWithWindowMock).toHaveBeenCalledWith('test query', [], {
+        clearConversation: true,
+      });
+    });
+
+    it('should return no selectable result for an empty query', async () => {
+      plugin.start(mockCoreStart, mockDeps);
+
+      const registerCall = (mockCoreStart.chrome.globalSearch.registerSearchCommand as jest.Mock)
+        .mock.calls[0];
+      const commandConfig = registerCall[0];
+
+      await expect(commandConfig.run('')).resolves.toEqual([]);
+    });
   });
 
   describe('localStorage persistence', () => {
     let mockLocalStorage: { [key: string]: string };
-    let mockChatService: any;
     let originalLocalStorage: Storage;
 
     beforeEach(() => {
@@ -315,14 +373,32 @@ describe('ChatPlugin', () => {
           }),
         },
         writable: true,
-        configurable: true,
+        configurable: true, // Required for jsdom 26: localStorage is non-configurable by default
       });
 
-      // Create a mock ChatService instance
-      mockChatService = {
-        setWindowState: jest.fn(),
-        onWindowStateChange: jest.fn().mockReturnValue(jest.fn()),
-      };
+      // Mock core.chat methods. setWindowState synchronously invokes the
+      // registered onWindowOpen callback when isWindowOpen becomes true —
+      // mirroring the real core ChatService, where windowState$.next(...)
+      // drives the onWindowOpen subscription synchronously in the same call
+      // stack (see src/core/public/chat/chat_service.ts). This is required
+      // for the isBootstrapping-guard tests below, which depend on the
+      // callback firing while the bootstrap setWindowState call is still on
+      // the stack.
+      mockCoreStart.chat.setWindowState = jest.fn((partialState: { isWindowOpen?: boolean }) => {
+        if (partialState.isWindowOpen === true) {
+          (mockCoreStart.chat.onWindowOpen as jest.Mock).mock.calls.forEach(
+            ([callback]: [() => void]) => callback()
+          );
+        }
+      });
+      mockCoreStart.chat.openWindow = jest.fn().mockResolvedValue(undefined);
+      mockCoreStart.chat.getWindowState$ = jest.fn().mockReturnValue(
+        of({
+          isWindowOpen: false,
+          windowMode: 'sidecar',
+          paddingSize: 400,
+        })
+      );
     });
 
     afterEach(() => {
@@ -330,7 +406,7 @@ describe('ChatPlugin', () => {
       Object.defineProperty(window, 'localStorage', {
         value: originalLocalStorage,
         writable: true,
-        configurable: true,
+        configurable: true, // Required for jsdom 26
       });
     });
 
@@ -342,14 +418,9 @@ describe('ChatPlugin', () => {
         paddingSize: 500,
       });
 
-      // Mock ChatService to return our controlled instance
-      (ChatService as jest.MockedClass<typeof ChatService>).mockImplementation(
-        () => mockChatService
-      );
-
       plugin.start(mockCoreStart, mockDeps);
 
-      expect(mockChatService.setWindowState).toHaveBeenCalledWith({
+      expect(mockCoreStart.chat.setWindowState).toHaveBeenCalledWith({
         isWindowOpen: true,
         windowMode: 'fullscreen',
         paddingSize: 500,
@@ -357,21 +428,17 @@ describe('ChatPlugin', () => {
     });
 
     it('should persist window state changes to localStorage', () => {
-      let stateChangeCallback: any;
-      mockChatService.onWindowStateChange = jest.fn((callback) => {
-        stateChangeCallback = callback;
-        return jest.fn();
+      const windowStateSubject = new BehaviorSubject({
+        isWindowOpen: false,
+        windowMode: 'sidecar' as const,
+        paddingSize: 400,
       });
-
-      // Mock ChatService to return our controlled instance
-      (ChatService as jest.MockedClass<typeof ChatService>).mockImplementation(
-        () => mockChatService
-      );
+      mockCoreStart.chat.getWindowState$ = jest.fn().mockReturnValue(windowStateSubject);
 
       plugin.start(mockCoreStart, mockDeps);
 
       // Simulate window state change
-      stateChangeCallback({ isWindowOpen: true, windowMode: 'sidecar', paddingSize: 400 });
+      windowStateSubject.next({ isWindowOpen: true, windowMode: 'sidecar', paddingSize: 400 });
 
       expect(window.localStorage.setItem).toHaveBeenCalledWith(
         'chat.windowState',
@@ -383,6 +450,13 @@ describe('ChatPlugin', () => {
       );
     });
 
+    it('should open chat window by default when no stored state exists', () => {
+      // No localStorage state set (first visit)
+      plugin.start(mockCoreStart, mockDeps);
+
+      expect(mockCoreStart.chat.setWindowState).toHaveBeenCalledWith({ isWindowOpen: true });
+    });
+
     it('should not restore invalid state from localStorage', () => {
       // Set invalid state in localStorage
       mockLocalStorage['chat.windowState'] = JSON.stringify({
@@ -390,17 +464,120 @@ describe('ChatPlugin', () => {
         windowMode: 'invalid-mode',
       });
 
-      // Mock ChatService to return our controlled instance
-      (ChatService as jest.MockedClass<typeof ChatService>).mockImplementation(
-        () => mockChatService
-      );
-
       plugin.start(mockCoreStart, mockDeps);
 
-      // Should not call setWindowState with invalid data from localStorage
-      // but will be called with paddingSize from sidecar config subscription
-      expect(mockChatService.setWindowState).toHaveBeenCalledTimes(1);
-      expect(mockChatService.setWindowState).toHaveBeenCalledWith({ paddingSize: 400 });
+      // Should not call setWindowState with invalid data from localStorage,
+      // but will fall back to the first-visit default open, plus be called
+      // with paddingSize from the sidecar config subscription
+      expect(mockCoreStart.chat.setWindowState).toHaveBeenCalledTimes(2);
+      expect(mockCoreStart.chat.setWindowState).toHaveBeenCalledWith({ isWindowOpen: true });
+      expect(mockCoreStart.chat.setWindowState).toHaveBeenCalledWith({ paddingSize: 400 });
+    });
+
+    it('should NOT request auto-focus for the bootstrap window-open triggered by first-visit default open', () => {
+      // No stored state — plugin falls back to the first-visit default open,
+      // which synchronously fires onWindowOpen while isBootstrapping is
+      // still true (see the setWindowState mock above).
+      const startContract = plugin.start(mockCoreStart, mockDeps);
+      const chatServiceInstance = startContract.chatService as jest.Mocked<ChatService>;
+
+      expect(chatServiceInstance.setShouldAutoFocusInput).toHaveBeenCalledWith(false);
+    });
+
+    it('should NOT request auto-focus for the bootstrap window-open triggered by restoring localStorage', () => {
+      mockLocalStorage['chat.windowState'] = JSON.stringify({
+        isWindowOpen: true,
+        windowMode: 'sidecar',
+        paddingSize: 400,
+      });
+
+      const startContract = plugin.start(mockCoreStart, mockDeps);
+      const chatServiceInstance = startContract.chatService as jest.Mocked<ChatService>;
+
+      // setWindowState (mocked above) synchronously fires onWindowOpen while
+      // isBootstrapping is still true, matching the real core ChatService.
+      expect(chatServiceInstance.setShouldAutoFocusInput).toHaveBeenCalledWith(false);
+    });
+
+    it('should request auto-focus for a window-open NOT triggered by bootstrap', () => {
+      mockLocalStorage['chat.windowState'] = JSON.stringify({
+        isWindowOpen: true,
+        windowMode: 'sidecar',
+        paddingSize: 400,
+      });
+
+      const startContract = plugin.start(mockCoreStart, mockDeps);
+      const chatServiceInstance = startContract.chatService as jest.Mocked<ChatService>;
+
+      // Bootstrap has already completed by the time start() returns.
+      // Simulate a later, explicit open (header button / quick-start /
+      // agent) — dispatched after the isBootstrapping guard has closed.
+      const onWindowOpenCallback = (mockCoreStart.chat.onWindowOpen as jest.Mock).mock.calls[0][0];
+      onWindowOpenCallback();
+
+      expect(chatServiceInstance.setShouldAutoFocusInput).toHaveBeenCalledWith(true);
+    });
+
+    it('should clear the auto-focus signal on window close', () => {
+      const startContract = plugin.start(mockCoreStart, mockDeps);
+      const chatServiceInstance = startContract.chatService as jest.Mocked<ChatService>;
+
+      const onWindowCloseCallback = (mockCoreStart.chat.onWindowClose as jest.Mock).mock
+        .calls[0][0];
+      onWindowCloseCallback();
+
+      expect(chatServiceInstance.setShouldAutoFocusInput).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('chat mount service integration', () => {
+    let mockChatMountServiceInstance: any;
+
+    beforeEach(() => {
+      mockChatMountServiceInstance = {
+        start: jest.fn(),
+        stop: jest.fn(),
+      };
+      (ChatMountService as jest.Mock).mockImplementation(() => mockChatMountServiceInstance);
+    });
+
+    it('should initialize and start chat mount service with correct dependencies', () => {
+      plugin.setup(mockCoreSetup);
+      plugin.start(mockCoreStart, mockDeps);
+
+      expect(ChatMountService).toHaveBeenCalledTimes(1);
+      expect(mockChatMountServiceInstance.start).toHaveBeenCalledWith({
+        core: mockCoreStart,
+        chatService: expect.any(ChatService),
+        contextProvider: mockDeps.contextProvider,
+        charts: mockDeps.charts,
+        suggestedActionsService: expect.any(Object),
+        confirmationService: expect.any(Object),
+        humanInputService: expect.any(Object),
+        starterSuggestionsService: expect.any(StarterSuggestionsService),
+      });
+    });
+
+    it('should stop chat mount service when plugin stops', () => {
+      plugin.setup(mockCoreSetup);
+      plugin.start(mockCoreStart, mockDeps);
+
+      expect(mockChatMountServiceInstance.stop).not.toHaveBeenCalled();
+
+      plugin.stop();
+
+      expect(mockChatMountServiceInstance.stop).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not initialize chat mount service when chat is disabled', () => {
+      mockInitializerContext.config.get = jest.fn().mockReturnValue({ enabled: false });
+      const testPlugin = new ChatPlugin(mockInitializerContext);
+
+      testPlugin.setup(mockCoreSetup);
+      testPlugin.start(mockCoreStart, mockDeps);
+
+      expect(ChatMountService).not.toHaveBeenCalled();
+      expect(mockChatMountServiceInstance.start).not.toHaveBeenCalled();
     });
   });
 });

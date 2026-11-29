@@ -18,6 +18,7 @@ import { Chart, LineSeries, Axis, Settings, Position, ScaleType } from '@elastic
 import { ChartData } from './types';
 import { createTooltipSettings } from './chart_config';
 import { useChartsTheme, useChartsBaseTheme, getGraphVisualizationTheme } from './theme_utils';
+import { isImeComposing } from '../../../../../core/public/utils';
 
 interface ExpandedViewProps {
   isOpen: boolean;
@@ -39,7 +40,7 @@ export const ExpandedView: React.FC<ExpandedViewProps> = ({
   // Handle ESC key press
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isImeComposing(event)) {
         onClose();
       }
     },
@@ -89,6 +90,7 @@ export const ExpandedView: React.FC<ExpandedViewProps> = ({
 
         <EuiModalBody style={{ padding: '16px', height: 'calc(80vh - 120px)' }}>
           <div style={{ width: '100%', height: '100%' }}>
+            {/* @ts-expect-error TS2322 TODO(ts-error): fixme */}
             <Chart size={{ width: '100%', height: '100%' }}>
               <Settings
                 theme={[graphTheme, chartsTheme, chartsBaseTheme]}

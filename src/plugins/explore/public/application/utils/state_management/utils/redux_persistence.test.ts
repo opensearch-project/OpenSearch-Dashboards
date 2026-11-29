@@ -16,10 +16,19 @@ import { ColorSchemas } from '../../../../components/visualizations/types';
 import { EditorMode, QueryExecutionStatus } from '../types';
 import { CORE_SIGNAL_TYPES } from '../../../../../../data/common';
 import { of } from 'rxjs';
+import { getPromptModeIsAvailable } from '../../get_prompt_mode_is_available';
+import { getSummaryAgentIsAvailable } from '../../get_summary_agent_is_available';
+
+jest.mock('../../get_prompt_mode_is_available', () => ({
+  getPromptModeIsAvailable: jest.fn(() => new Promise(() => {})),
+}));
+
+jest.mock('../../get_summary_agent_is_available', () => ({
+  getSummaryAgentIsAvailable: jest.fn(() => new Promise(() => {})),
+}));
 
 jest.mock('../../../../components/visualizations/metric/metric_vis_config', () => ({
   defaultMetricChartStyles: {
-    showTitle: true,
     title: '',
     fontSize: 60,
     useColor: false,
@@ -43,6 +52,7 @@ describe('redux_persistence', () => {
       },
       data: {
         query: {
+          getDefaultDataset: jest.fn().mockResolvedValue(undefined),
           queryString: {
             setQuery: jest.fn(),
             addToQueryHistory: jest.fn(),
@@ -76,6 +86,11 @@ describe('redux_persistence', () => {
           ),
         },
       },
+      savedObjects: {
+        client: {
+          find: jest.fn().mockResolvedValue({ savedObjects: [] }),
+        },
+      },
       uiSettings: {
         get: jest.fn((key) => {
           if (key === DEFAULT_COLUMNS_SETTING) return ['_source'];
@@ -99,6 +114,7 @@ describe('redux_persistence', () => {
           language: 'PPL',
           dataset: { id: 'test-dataset', title: 'test-dataset', type: 'INDEX_PATTERN' },
         },
+        // @ts-expect-error TS2741 TODO(ts-error): fixme
         ui: {
           activeTabId: '',
           showHistogram: true,
@@ -120,6 +136,7 @@ describe('redux_persistence', () => {
           savedQuery: undefined,
           lineCount: undefined,
         },
+        // @ts-expect-error TS2741 TODO(ts-error): fixme
         queryEditor: {
           queryStatusMap: {},
           overallQueryStatus: {
@@ -197,7 +214,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -228,7 +244,8 @@ describe('redux_persistence', () => {
       const result = await loadReduxState(mockServices);
 
       expect(result.query).toEqual(mockQueryState);
-      expect(result.ui).toEqual(mockAppState.ui);
+      // URL values are kept; sections the URL omits are filled with defaults.
+      expect(result.ui).toMatchObject(mockAppState.ui);
       expect(mockServices.data.query.queryString.setQuery).toHaveBeenCalledWith(mockQueryState);
     });
 
@@ -259,6 +276,35 @@ describe('redux_persistence', () => {
       expect(result.ui.activeTabId).toBe(''); // Should use preloaded UI state
     });
 
+    it('should merge a partial URL app state over the defaults instead of replacing them', async () => {
+      const mockQueryState = {
+        query: 'up',
+        language: 'PROMQL',
+        dataset: { id: 'prom', title: 'prom', type: 'PROMETHEUS' },
+      };
+      // e.g. a deep link that sets only the metrics page mode: `_a=(ui:(metricsPageMode:query),tab:())`
+      (mockServices.osdUrlStateStorage!.get as jest.Mock)
+        .mockReturnValueOnce(mockQueryState)
+        .mockReturnValueOnce({ ui: { metricsPageMode: 'query' }, tab: {} });
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.tab.patterns).toEqual({ patternsField: undefined, usingRegexPatterns: false });
+      expect(result.tab.logs).toEqual({});
+      expect(result.ui.metricsPageMode).toBe('query');
+      expect(result.ui.activeTabId).toBe('');
+    });
+
+    it('should keep tab values from the URL over the defaults', async () => {
+      (mockServices.osdUrlStateStorage!.get as jest.Mock)
+        .mockReturnValueOnce({ query: '', language: 'PPL', dataset: undefined })
+        .mockReturnValueOnce({ tab: { patterns: { patternsField: 'message' } } });
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.tab.patterns).toEqual({ patternsField: 'message', usingRegexPatterns: false });
+    });
+
     it('should handle errors and fallback to preloaded state', async () => {
       const servicesWithError = {
         ...mockServices,
@@ -280,6 +326,44 @@ describe('redux_persistence', () => {
     });
   });
 
+  describe('AI availability probes', () => {
+    const dataset = {
+      id: 'logs-dataset',
+      title: 'logs-*',
+      type: 'INDEX_PATTERN',
+      dataSource: { id: 'ds-1' },
+    };
+
+    beforeEach(() => {
+      (mockServices.data.query.queryString.getQuery as jest.Mock).mockReturnValue({ dataset });
+    });
+
+    it('getPreloadedState resolves with the flags off without waiting for the probes', async () => {
+      const result = await getPreloadedState(mockServices);
+
+      expect(result.query.dataset?.id).toBe('logs-dataset');
+      expect(result.queryEditor.promptModeIsAvailable).toBe(false);
+      expect(result.queryEditor.summaryAgentIsAvailable).toBe(false);
+      expect(result.queryEditor.editorMode).toBe(EditorMode.Query);
+      expect(getPromptModeIsAvailable).not.toHaveBeenCalled();
+      expect(getSummaryAgentIsAvailable).not.toHaveBeenCalled();
+    });
+
+    it('loadReduxState resolves from URL state without waiting for the probes', async () => {
+      (mockServices.osdUrlStateStorage!.get as jest.Mock).mockImplementation((key: string) =>
+        key === '_q' ? { query: 'source=logs', language: 'PPL', dataset } : null
+      );
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.query.dataset?.id).toBe('logs-dataset');
+      expect(result.queryEditor.promptModeIsAvailable).toBe(false);
+      expect(result.queryEditor.summaryAgentIsAvailable).toBe(false);
+      expect(getPromptModeIsAvailable).not.toHaveBeenCalled();
+      expect(getSummaryAgentIsAvailable).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getPreloadedState', () => {
     it('should return complete preloaded state with correct UI defaults', async () => {
       const result = await getPreloadedState(mockServices);
@@ -288,6 +372,7 @@ describe('redux_persistence', () => {
       expect(result.ui).toEqual({
         activeTabId: '',
         showHistogram: true,
+        hideEmptyFields: false,
       });
       expect(result.query.language).toBe(EXPLORE_DEFAULT_LANGUAGE);
       expect(result.query.query).toBe(''); // Should be empty string
@@ -400,7 +485,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -445,7 +529,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -501,96 +584,120 @@ describe('redux_persistence', () => {
   });
 
   describe('SignalType filtering', () => {
-    it('should accept Traces datasets for Traces flavor', async () => {
-      const tracesServices = {
+    // The selected dataset's signalType is populated by the dataset type's toDataset,
+    // so drive each case through the toDataset mock.
+    const buildServicesWithDatasetSignalType = (appId: string, signalType?: string) => {
+      const services = {
         ...mockServices,
-        core: { application: { currentAppId$: of('explore/traces') } },
-        data: {
-          ...mockServices.data,
-          dataViews: {
-            get: jest.fn(() => Promise.resolve({ signalType: CORE_SIGNAL_TYPES.TRACES })),
-          },
-        },
+        core: { application: { currentAppId$: of(appId) } },
       } as any;
 
-      (tracesServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
+      (services.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
         getType: jest.fn(() => ({
           fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'test' }] })),
-          toDataset: jest.fn(() => ({ id: 'test', title: 'test', type: 'INDEX_PATTERN' })),
+          toDataset: jest.fn(() => ({
+            id: 'test',
+            title: 'test',
+            type: 'INDEX_PATTERN',
+            signalType,
+          })),
         })),
       });
 
-      const result = await getPreloadedState(tracesServices);
+      return services;
+    };
+
+    it('should accept Traces datasets for Traces flavor', async () => {
+      const result = await getPreloadedState(
+        buildServicesWithDatasetSignalType('explore/traces', CORE_SIGNAL_TYPES.TRACES)
+      );
       expect(result.query.dataset).toBeDefined();
     });
 
     it('should reject non-Traces datasets for Traces flavor', async () => {
-      const tracesServices = {
-        ...mockServices,
-        core: { application: { currentAppId$: of('explore/traces') } },
-        data: {
-          ...mockServices.data,
-          dataViews: {
-            get: jest.fn(() => Promise.resolve({ signalType: CORE_SIGNAL_TYPES.LOGS })),
-          },
-        },
-      } as any;
-
-      (tracesServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
-        getType: jest.fn(() => ({
-          fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'test' }] })),
-          toDataset: jest.fn(() => ({ id: 'test', title: 'test', type: 'INDEX_PATTERN' })),
-        })),
-      });
-
-      const result = await getPreloadedState(tracesServices);
+      const result = await getPreloadedState(
+        buildServicesWithDatasetSignalType('explore/traces', CORE_SIGNAL_TYPES.LOGS)
+      );
       expect(result.query.dataset).toBeUndefined();
     });
 
     it('should accept non-Traces datasets for non-Traces flavor', async () => {
-      const logsServices = {
-        ...mockServices,
-        core: { application: { currentAppId$: of('explore/logs') } },
-        data: {
-          ...mockServices.data,
-          dataViews: {
-            get: jest.fn(() => Promise.resolve({ signalType: CORE_SIGNAL_TYPES.LOGS })),
-          },
-        },
-      } as any;
-
-      (logsServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
-        getType: jest.fn(() => ({
-          fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'test' }] })),
-          toDataset: jest.fn(() => ({ id: 'test', title: 'test', type: 'INDEX_PATTERN' })),
-        })),
-      });
-
-      const result = await getPreloadedState(logsServices);
+      const result = await getPreloadedState(
+        buildServicesWithDatasetSignalType('explore/logs', CORE_SIGNAL_TYPES.LOGS)
+      );
       expect(result.query.dataset).toBeDefined();
     });
 
     it('should reject Traces datasets for non-Traces flavor', async () => {
-      const logsServices = {
+      const result = await getPreloadedState(
+        buildServicesWithDatasetSignalType('explore/logs', CORE_SIGNAL_TYPES.TRACES)
+      );
+      expect(result.query.dataset).toBeUndefined();
+    });
+  });
+
+  describe('configured default dataset fallback', () => {
+    const createTracesServices = (defaultDataset: object) => {
+      const fetch = jest.fn(() => Promise.resolve({ children: [{ id: 'first-traces-dataset' }] }));
+      const services = {
         ...mockServices,
-        core: { application: { currentAppId$: of('explore/logs') } },
+        core: { application: { currentAppId$: of('explore/traces') } },
         data: {
           ...mockServices.data,
-          dataViews: {
-            get: jest.fn(() => Promise.resolve({ signalType: CORE_SIGNAL_TYPES.TRACES })),
+          query: {
+            ...mockServices.data.query,
+            getDefaultDataset: jest.fn().mockResolvedValue(defaultDataset),
+            queryString: {
+              ...mockServices.data.query.queryString,
+              getQuery: jest.fn(() => ({ dataset: undefined })),
+              getDatasetService: jest.fn(() => ({
+                getType: jest.fn(() => ({
+                  fetch,
+                  toDataset: jest.fn(() => ({
+                    id: 'first-traces-dataset',
+                    title: 'First traces dataset',
+                    type: 'INDEX_PATTERN',
+                    signalType: CORE_SIGNAL_TYPES.TRACES,
+                  })),
+                })),
+              })),
+            },
           },
         },
       } as any;
 
-      (logsServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
-        getType: jest.fn(() => ({
-          fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'test' }] })),
-          toDataset: jest.fn(() => ({ id: 'test', title: 'test', type: 'INDEX_PATTERN' })),
-        })),
-      });
+      return { services, fetch };
+    };
 
-      const result = await getPreloadedState(logsServices);
-      expect(result.query.dataset).toBeUndefined();
+    it('should prefer a compatible configured default over the first available dataset', async () => {
+      const defaultDataset = {
+        id: 'default-traces-dataset',
+        title: 'Default traces dataset',
+        type: 'INDEX_PATTERN',
+        signalType: CORE_SIGNAL_TYPES.TRACES,
+      };
+      const { services, fetch } = createTracesServices(defaultDataset);
+
+      const result = await getPreloadedState(services);
+
+      expect(result.query.dataset?.id).toBe(defaultDataset.id);
+      expect(services.data.query.getDefaultDataset).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('should fall back when the configured default is incompatible', async () => {
+      const defaultDataset = {
+        id: 'default-logs-dataset',
+        title: 'Default logs dataset',
+        type: 'INDEX_PATTERN',
+        signalType: CORE_SIGNAL_TYPES.LOGS,
+      };
+      const { services, fetch } = createTracesServices(defaultDataset);
+
+      const result = await getPreloadedState(services);
+
+      expect(result.query.dataset?.id).toBe('first-traces-dataset');
+      expect(fetch).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -763,7 +870,7 @@ describe('redux_persistence', () => {
         signalType: CORE_SIGNAL_TYPES.LOGS,
       });
 
-      // Mock dataset service to return a traces dataset
+      // Mock dataset service to return a traces dataset (signalType populated by toDataset).
       (tracesServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
         getType: jest.fn(() => ({
           fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'traces-dataset' }] })),
@@ -771,16 +878,9 @@ describe('redux_persistence', () => {
             id: 'traces-dataset',
             title: 'Traces Dataset',
             type: 'INDEX_PATTERN',
+            signalType: CORE_SIGNAL_TYPES.TRACES,
           })),
         })),
-      });
-
-      // Mock dataViews.get for the fetched traces dataset
-      (tracesServices.data.dataViews!.get as jest.Mock).mockImplementation((id) => {
-        if (id === 'traces-dataset') {
-          return Promise.resolve({ signalType: CORE_SIGNAL_TYPES.TRACES });
-        }
-        return Promise.resolve({ signalType: CORE_SIGNAL_TYPES.LOGS });
       });
 
       const result = await loadReduxState(tracesServices);
@@ -792,6 +892,7 @@ describe('redux_persistence', () => {
         type: 'INDEX_PATTERN',
         timeFieldName: undefined,
         dataSource: undefined,
+        signalType: CORE_SIGNAL_TYPES.TRACES,
       });
       // When dataset changes, query is cleared since it may be incompatible
       expect(result.query.query).toBe('');
@@ -806,22 +907,19 @@ describe('redux_persistence', () => {
       const mockQueryState = {
         query: 'source=traces',
         language: 'PPL',
-        dataset: { id: 'traces-dataset', title: 'Traces Dataset', type: 'INDEX_PATTERN' },
+        dataset: {
+          id: 'traces-dataset',
+          title: 'Traces Dataset',
+          type: 'INDEX_PATTERN',
+          signalType: CORE_SIGNAL_TYPES.TRACES, // Add signalType to dataset
+        },
       };
 
       (logsServices.osdUrlStateStorage!.get as jest.Mock)
         .mockReturnValueOnce(mockQueryState)
         .mockReturnValueOnce(null);
 
-      // Mock dataViews.get to return TRACES signal type (incompatible with logs)
-      (logsServices.data.dataViews!.get as jest.Mock).mockImplementation((id) => {
-        if (id === 'traces-dataset') {
-          return Promise.resolve({ signalType: CORE_SIGNAL_TYPES.TRACES });
-        }
-        return Promise.resolve({ signalType: CORE_SIGNAL_TYPES.LOGS });
-      });
-
-      // Mock dataset service to return a logs dataset
+      // Mock dataset service to return a logs dataset (signalType populated by toDataset).
       (logsServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
         getType: jest.fn(() => ({
           fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'logs-dataset' }] })),
@@ -829,6 +927,7 @@ describe('redux_persistence', () => {
             id: 'logs-dataset',
             title: 'Logs Dataset',
             type: 'INDEX_PATTERN',
+            signalType: CORE_SIGNAL_TYPES.LOGS,
           })),
         })),
       });
@@ -842,6 +941,7 @@ describe('redux_persistence', () => {
         type: 'INDEX_PATTERN',
         timeFieldName: undefined,
         dataSource: undefined,
+        signalType: CORE_SIGNAL_TYPES.LOGS,
       });
     });
 
@@ -849,45 +949,30 @@ describe('redux_persistence', () => {
       const mockQueryState = {
         query: 'source=logs | head 10',
         language: 'PPL',
-        dataset: { id: 'invalid-dataset', title: 'Invalid Dataset', type: 'INDEX_PATTERN' },
+        dataset: {
+          id: 'invalid-dataset',
+          title: 'Invalid Dataset',
+          type: 'INDEX_PATTERN',
+          // No signalType - will be treated as compatible with logs flavor
+        },
       };
 
       (mockServices.osdUrlStateStorage!.get as jest.Mock)
         .mockReturnValueOnce(mockQueryState)
         .mockReturnValueOnce(null);
 
-      // Mock dataViews.get to throw an error for invalid dataset, but succeed for fallback
-      (mockServices.data.dataViews!.get as jest.Mock).mockImplementation((id) => {
-        if (id === 'invalid-dataset') {
-          return Promise.reject(new Error('Dataset not found'));
-        }
-        if (id === 'fallback-dataset') {
-          return Promise.resolve({ signalType: CORE_SIGNAL_TYPES.LOGS });
-        }
-        return Promise.reject(new Error('Unknown dataset'));
-      });
-
-      // Mock dataset service to return a fallback dataset
-      (mockServices.data.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
-        getType: jest.fn(() => ({
-          fetch: jest.fn(() => Promise.resolve({ children: [{ id: 'fallback-dataset' }] })),
-          toDataset: jest.fn(() => ({
-            id: 'fallback-dataset',
-            title: 'Fallback Dataset',
-            type: 'INDEX_PATTERN',
-          })),
-        })),
-      });
-
       const result = await loadReduxState(mockServices);
 
-      // Should fall back to fetching a new dataset when validation fails
+      // Since the dataset has no signalType, it's compatible with logs flavor
+      // and should be used as-is (no need to fetch a fallback)
       expect(result.query.dataset).toEqual({
-        id: 'fallback-dataset',
-        title: 'Fallback Dataset',
+        id: 'invalid-dataset',
+        title: 'Invalid Dataset',
         type: 'INDEX_PATTERN',
         timeFieldName: undefined,
         dataSource: undefined,
+        language: undefined,
+        signalType: undefined,
       });
     });
   });

@@ -18,6 +18,11 @@ import {
 import { ChatPluginSetup, ChatPluginStart } from './types';
 import { defineRoutes } from './routes';
 import { ChatConfigType } from './config';
+import { WorkspacePluginStart } from '../../workspace/server';
+
+interface ChatServerStartDeps {
+  workspace?: WorkspacePluginStart;
+}
 
 /**
  * @experimental
@@ -27,6 +32,7 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
   private readonly logger: Logger;
   private readonly config$: Observable<ChatConfigType>;
   private capabilitiesResolver?: (request: OpenSearchDashboardsRequest) => Promise<Capabilities>;
+  private workspace?: WorkspacePluginStart;
 
   constructor(initializerContext: PluginInitializerContext) {
     this.logger = initializerContext.logger.get();
@@ -38,6 +44,7 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
     const config = await this.config$.pipe(first()).toPromise();
     const router = core.http.createRouter();
     const getCapabilitiesResolver = () => this.capabilitiesResolver;
+    const getWorkspace = () => this.workspace;
 
     // Register capability to indicate observability agent availability
     core.capabilities.registerProvider(() => ({
@@ -52,17 +59,23 @@ export class ChatPlugin implements Plugin<ChatPluginSetup, ChatPluginStart> {
       config.agUiUrl,
       getCapabilitiesResolver,
       config.mlCommonsAgentId,
-      config.observabilityAgentId
+      config.observabilityAgentId,
+      config.forwardCredentials,
+      getWorkspace
     );
 
-    return {};
+    return {
+      mlCommonsAgentId: config.mlCommonsAgentId,
+      observabilityAgentId: config.observabilityAgentId,
+    };
   }
 
-  public start(core: CoreStart) {
+  public start(core: CoreStart, deps: ChatServerStartDeps) {
     this.logger.debug('chat: Started');
 
     this.capabilitiesResolver = (request: OpenSearchDashboardsRequest) =>
       core.capabilities.resolveCapabilities(request);
+    this.workspace = deps.workspace;
 
     return {};
   }

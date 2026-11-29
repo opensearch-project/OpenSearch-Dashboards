@@ -65,6 +65,7 @@ export const processTraceAggregationResults = ({
     : {
         hits: { hits: [], total: 0, max_score: 0 },
         fieldCounts: {},
+        nonEmptyFieldCounts: {},
         dataset,
         elapsedMs: 0,
       };
@@ -123,13 +124,14 @@ export const processTraceAggregationResults = ({
           );
           if (histogramConfigs) {
             const dimensions = getDimensions(histogramConfigs, dataPlugin);
+            // @ts-expect-error TS2339 TODO(ts-error): fixme
             if (dimensions?.x?.format?.id) {
               xAxisFormat = dimensions.x.format as { id: string; params: { pattern: string } };
             }
           }
           // Cache the xAxisFormat
           histogramConfigCache.set(cacheKey, { xAxisFormat, bucketInterval, intervalMs });
-        } catch (error) {
+        } catch {
           // Fall back to default format if histogram config fails
         }
       }
@@ -172,7 +174,7 @@ export const processTraceAggregationResults = ({
     }
 
     result.bucketInterval = bucketInterval;
-  } catch (error) {
+  } catch {
     // Error during processing
   }
 
@@ -428,7 +430,8 @@ function processLatencyData(
       transformer: (value) => {
         // If the value is from avg_duration_nanos (which would be a large number),
         // convert from nanoseconds to milliseconds
-        return value > 1000000 ? value / 1000000 : value;
+        const ms = value > 1000000 ? value / 1000000 : value;
+        return Math.round(ms * 100) / 100; // Round to 2 decimal places
       },
       aggregationType: 'average',
     },

@@ -29,7 +29,7 @@
  */
 
 import './no_results.scss';
-import React, { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { I18nProvider } from '@osd/i18n/react';
 
 import {
@@ -47,6 +47,11 @@ import {
   SavedQuery,
   SavedQueryService,
 } from '../../../../../../../../data/public';
+import { MetricsEmptyState } from '../../../../../pages/metrics/explore/components/metrics_empty_state';
+import {
+  getExplorationSource,
+  getNoMetricsBody,
+} from '../../../../../pages/metrics/explore/utils/exploration_source';
 
 interface Props {
   queryString: QueryStringContract;
@@ -191,12 +196,16 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
     // Samples for the language
     const newSampleQueries: any = [];
     if (query?.language) {
-      const languageSampleQueries = queryString.getLanguageService()?.getLanguage(query.language)
-        ?.sampleQueries;
+      const languageSampleQueries = queryString
+        .getLanguageService()
+        ?.getLanguage(query.language)?.sampleQueries;
       if (Array.isArray(languageSampleQueries)) {
         newSampleQueries.push(...languageSampleQueries);
       }
     }
+    // Shown on their own unless the dataset type adds its samples below (a language can define
+    // samples while its dataset type defines none).
+    setSampleQueries(newSampleQueries);
 
     // Samples for the dataset type
     if (query?.dataset?.type) {
@@ -272,6 +281,23 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
         : []),
     ];
   }, [savedQueries, sampleQueries]);
+
+  if (query?.language === 'PROMQL') {
+    // Named and introduced as the query's source type does it (Prometheus for the built-in one).
+    const source = getExplorationSource(query.dataset);
+    return (
+      <I18nProvider>
+        <MetricsEmptyState
+          title={i18n.translate('explore.metricsExplore.emptyTitle', {
+            defaultMessage: 'No metrics found',
+          })}
+          body={getNoMetricsBody(source)}
+          sampleQueries={source.sampleQueries}
+          codeLanguage={source.codeLanguage}
+        />
+      </I18nProvider>
+    );
+  }
 
   return (
     <I18nProvider>

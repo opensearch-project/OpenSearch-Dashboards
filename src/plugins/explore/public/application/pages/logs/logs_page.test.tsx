@@ -4,11 +4,10 @@
  */
 
 import { configureStore } from '@reduxjs/toolkit';
-import { render, screen } from '@testing-library/react';
-import React, { FC } from 'react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
+import { FC } from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
-import { i18n } from '@osd/i18n';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { OpenSearchSearchHit } from '../../../types/doc_views_types';
 import { discoverPluginMock } from '../../legacy/discover/mocks';
@@ -45,8 +44,49 @@ jest.mock('../../../../../opensearch_dashboards_react/public', () => ({
   withOpenSearchDashboards: jest.fn((component: any) => component),
 }));
 
+// Surface whether the analyze props were passed (vs. gated to `undefined`) and
+// expose the `onModeChange` callback so tests can drive builder code/visual mode.
+interface StubAnalyzeProps {
+  analyzeIsOpen?: boolean;
+  onToggleAnalyze?: () => void;
+  hasAnalyzeResult?: boolean;
+  onModeChange?: (isCode: boolean) => void;
+}
+
+let latestOnModeChange: ((isCode: boolean) => void) | undefined;
+
 jest.mock('../../../components/query_panel', () => ({
-  QueryPanel: () => <div data-test-subj="query-panel">Query Panel</div>,
+  QueryPanel: ({ onToggleAnalyze }: StubAnalyzeProps) => (
+    <div data-test-subj="query-panel">
+      Query Panel
+      {onToggleAnalyze !== undefined && <span data-test-subj="query-panel-analyze-enabled" />}
+    </div>
+  ),
+}));
+
+jest.mock('./logs_query_panel', () => ({
+  LogsQueryPanel: ({ onToggleAnalyze, onModeChange }: StubAnalyzeProps) => {
+    latestOnModeChange = onModeChange;
+    return (
+      <div data-test-subj="logs-query-panel">
+        Logs Query Panel
+        {onToggleAnalyze !== undefined && (
+          <span data-test-subj="logs-query-panel-analyze-enabled" />
+        )}
+      </div>
+    );
+  },
+}));
+
+// Control the analyze panel open/loading/result state directly.
+const mockAnalyzeState = {
+  isOpen: false,
+  setIsOpen: jest.fn(),
+  hasResult: false,
+  isLoading: false,
+};
+jest.mock('../../../components/query_panel/query_panel_widgets', () => ({
+  useAnalyzePanelState: () => mockAnalyzeState,
 }));
 
 jest.mock('../../../components/container/bottom_container', () => ({
@@ -64,12 +104,6 @@ jest.mock('../../../components/container/bottom_container', () => ({
       </div>
       <div data-test-subj="dscBottomLeftCanvas">Bottom Left Canvas</div>
     </div>
-  ),
-}));
-
-jest.mock('../../../components/experience_banners/new_experience_banner', () => ({
-  NewExperienceBanner: () => (
-    <div data-test-subj="new-experience-banner">New Experience Banner</div>
   ),
 }));
 
@@ -162,10 +196,12 @@ describe('LogsPage', () => {
         query: queryReducer,
         queryEditor: queryEditorReducer,
       },
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
       preloadedState,
     });
   };
 
+  // @ts-expect-error TS2339 TODO(ts-error): fixme
   const TestHarness: FC<{ store: ReturnType<typeof createTestStore> }> = ({ children, store }) => {
     return (
       <MemoryRouter>
@@ -174,10 +210,18 @@ describe('LogsPage', () => {
     );
   };
 
-  beforeEach(() => {
+  const setupServices = ({
+    pplAnalyzeEnabled = false,
+    logsQueryBuilderEnabled = true,
+  }: { pplAnalyzeEnabled?: boolean; logsQueryBuilderEnabled?: boolean } = {}) => {
     const exploreServices = discoverPluginMock.createExploreServicesMock();
     const exploreServicesMock = exploreServices as jest.MaybeMockedDeep<typeof exploreServices>;
+    exploreServicesMock.pplAnalyzeEnabled = pplAnalyzeEnabled;
     exploreServicesMock.uiSettings.get.mockImplementation((_, defaultValue) => defaultValue);
+    exploreServicesMock.capabilities = {
+      ...exploreServicesMock.capabilities,
+      explore: { logsQueryBuilderEnabled },
+    };
 
     exploreServicesMock.keyboardShortcut = {
       useKeyboardShortcut: mockUseKeyboardShortcut,
@@ -189,6 +233,15 @@ describe('LogsPage', () => {
     (useOpenSearchDashboards as jest.Mock).mockReturnValue({
       services: exploreServicesMock,
     });
+    return exploreServicesMock;
+  };
+
+  beforeEach(() => {
+    mockAnalyzeState.isOpen = false;
+    mockAnalyzeState.hasResult = false;
+    mockAnalyzeState.isLoading = false;
+    latestOnModeChange = undefined;
+    setupServices();
   });
 
   afterEach(() => {
@@ -199,21 +252,38 @@ describe('LogsPage', () => {
   it('renders without crashing', () => {
     const store = createTestStore();
     render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
       <TestHarness store={store}>
         <LogsPage />
       </TestHarness>
     );
 
-    expect(screen.getByTestId('query-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('logs-query-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('query-panel')).not.toBeInTheDocument();
     expect(screen.getByTestId('bottom-container')).toBeInTheDocument();
-    expect(screen.getByTestId('new-experience-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('exploreNewExperienceBanner')).not.toBeInTheDocument();
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
+  });
+
+  it('renders the logs query builder panel when the query builder flag is enabled', () => {
+    setupServices({ logsQueryBuilderEnabled: true });
+    const store = createTestStore();
+    render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
+      <TestHarness store={store}>
+        <LogsPage />
+      </TestHarness>
+    );
+
+    expect(screen.getByTestId('logs-query-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('query-panel')).not.toBeInTheDocument();
   });
 
   it('passes setHeaderActionMenu prop to TopNav', () => {
     const mockSetHeaderActionMenu = jest.fn();
     const store = createTestStore();
     render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
       <TestHarness store={store}>
         <LogsPage setHeaderActionMenu={mockSetHeaderActionMenu} />
       </TestHarness>
@@ -226,19 +296,107 @@ describe('LogsPage', () => {
   it('renders when dataset is loading', () => {
     const store = createTestStore();
     render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
       <TestHarness store={store}>
         <LogsPage />
       </TestHarness>
     );
 
-    expect(screen.getByTestId('query-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('logs-query-panel')).toBeInTheDocument();
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
+  });
+
+  describe('PPL Analyze availability', () => {
+    const renderPage = () => {
+      const store = createTestStore();
+      return render(
+        // @ts-expect-error TS2322 TODO(ts-error): fixme
+        <TestHarness store={store}>
+          <LogsPage />
+        </TestHarness>
+      );
+    };
+
+    it('reads the analyze flag from services.pplAnalyzeEnabled, not capabilities', () => {
+      // The flag lives on services (static config), not on capabilities. Setting it
+      // only on capabilities must NOT enable analyze.
+      const services = setupServices({ pplAnalyzeEnabled: false, logsQueryBuilderEnabled: false });
+      (services.capabilities.explore as Record<string, unknown>).pplAnalyzeEnabled = true;
+
+      renderPage();
+
+      expect(screen.queryByTestId('query-panel-analyze-enabled')).not.toBeInTheDocument();
+    });
+
+    it('passes analyze props to QueryPanel when analyze is enabled and the builder is off', () => {
+      setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: false });
+
+      renderPage();
+
+      expect(screen.getByTestId('query-panel')).toBeInTheDocument();
+      expect(screen.getByTestId('query-panel-analyze-enabled')).toBeInTheDocument();
+    });
+
+    it('does not pass analyze props to QueryPanel when analyze is disabled', () => {
+      setupServices({ pplAnalyzeEnabled: false, logsQueryBuilderEnabled: false });
+
+      renderPage();
+
+      expect(screen.getByTestId('query-panel')).toBeInTheDocument();
+      expect(screen.queryByTestId('query-panel-analyze-enabled')).not.toBeInTheDocument();
+    });
+
+    it('shows the analyze region in builder code mode when analyze is open', () => {
+      setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: true });
+      mockAnalyzeState.isOpen = true;
+      mockAnalyzeState.isLoading = true;
+
+      renderPage();
+
+      // The builder mounts in code mode (onModeChange(true)); analyze is available,
+      // so the analyze region replaces the BottomContainer.
+      act(() => latestOnModeChange?.(true));
+
+      expect(screen.queryByTestId('bottom-container')).not.toBeInTheDocument();
+      expect(screen.getByText('Running query analysis…')).toBeInTheDocument();
+    });
+
+    it('hides the analyze region when the builder switches to visual mode', () => {
+      setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: true });
+      mockAnalyzeState.isOpen = true;
+      mockAnalyzeState.isLoading = true;
+
+      renderPage();
+
+      // Visual builder mode: analyze is not available even though it is open, so the
+      // BottomContainer is shown instead of the analyze region.
+      act(() => latestOnModeChange?.(false));
+
+      expect(screen.getByTestId('bottom-container')).toBeInTheDocument();
+      expect(screen.queryByText('Running query analysis…')).not.toBeInTheDocument();
+    });
+
+    it('renders a Cancel button while loading that closes the analyze panel', () => {
+      setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: false });
+      mockAnalyzeState.isOpen = true;
+      mockAnalyzeState.isLoading = true;
+
+      renderPage();
+
+      const cancelButton = screen.getByTestId('analyzeCancelButton');
+      expect(cancelButton).toBeInTheDocument();
+
+      fireEvent.click(cancelButton);
+      // Cancelling closes the panel (also cancels/clears the in-flight analysis).
+      expect(mockAnalyzeState.setIsOpen).toHaveBeenCalledWith(false);
+    });
   });
 
   describe('Keyboard Shortcuts', () => {
     it('registers all keyboard shortcuts correctly', () => {
       const store = createTestStore();
       render(
+        // @ts-expect-error TS2322 TODO(ts-error): fixme
         <TestHarness store={store}>
           <LogsPage />
         </TestHarness>
@@ -279,6 +437,7 @@ describe('LogsPage', () => {
       const dispatchSpy = jest.spyOn(store, 'dispatch');
 
       render(
+        // @ts-expect-error TS2322 TODO(ts-error): fixme
         <TestHarness store={store}>
           <LogsPage />
         </TestHarness>

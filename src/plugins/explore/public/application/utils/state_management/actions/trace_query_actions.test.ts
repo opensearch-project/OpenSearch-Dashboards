@@ -49,6 +49,7 @@ jest.mock('./utils', () => ({
 
 import {
   prepareTraceCacheKeys,
+  abortAllTraceQueries,
   executeTraceAggregationQueries,
   executeRequestCountQuery,
   executeErrorCountQuery,
@@ -269,9 +270,10 @@ describe('Trace Query Actions - Test Suite', () => {
   });
 
   describe('prepareTraceCacheKeys', () => {
-    const mockDefaultPreparePplQuery = languagesModule.defaultPreparePplQuery as jest.MockedFunction<
-      typeof languagesModule.defaultPreparePplQuery
-    >;
+    const mockDefaultPreparePplQuery =
+      languagesModule.defaultPreparePplQuery as jest.MockedFunction<
+        typeof languagesModule.defaultPreparePplQuery
+      >;
 
     it('should correctly prepare query string for RED metrics (regression test)', () => {
       mockDefaultPreparePplQuery.mockReturnValue({
@@ -296,10 +298,12 @@ describe('Trace Query Actions - Test Suite', () => {
   describe('Trace Aggregation Queries', () => {
     let mockGetState: jest.Mock;
     let mockDispatch: jest.Mock;
-    const mockBuildRequestCountQuery = jest.requireMock('./trace_aggregation_builder')
-      .buildRequestCountQuery;
-    const mockBuildErrorCountQuery = jest.requireMock('./trace_aggregation_builder')
-      .buildErrorCountQuery;
+    const mockBuildRequestCountQuery = jest.requireMock(
+      './trace_aggregation_builder'
+    ).buildRequestCountQuery;
+    const mockBuildErrorCountQuery = jest.requireMock(
+      './trace_aggregation_builder'
+    ).buildErrorCountQuery;
     const mockBuildLatencyQuery = jest.requireMock('./trace_aggregation_builder').buildLatencyQuery;
 
     beforeEach(() => {
@@ -398,7 +402,9 @@ describe('Trace Query Actions - Test Suite', () => {
 
         // Redux Toolkit wraps errors in rejected actions instead of throwing
         expect(result.type).toBe('query/executeTraceAggregationQueries/rejected');
+        // @ts-expect-error TS2339 TODO(ts-error): fixme
         expect(result.error).toBeDefined();
+        // @ts-expect-error TS2339 TODO(ts-error): fixme
         expect(result.error.message).toBe('Request count query failed');
       });
 
@@ -435,6 +441,22 @@ describe('Trace Query Actions - Test Suite', () => {
     });
 
     describe('executeRequestCountQuery', () => {
+      it('is aborted by abortAllTraceQueries while in flight', async () => {
+        mockSearchSource.fetch.mockReturnValue(new Promise(() => undefined));
+        executeRequestCountQuery({
+          services: mockServices,
+          cacheKey: 'trace-requests:source=traces',
+          baseQuery: 'source=traces',
+          config: createTraceConfig(),
+        })(mockDispatch, mockGetState, undefined);
+        // Let it reach the fetch, past the dataset lookup.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        abortAllTraceQueries();
+
+        expect(mockAbortController.abort).toHaveBeenCalledTimes(1);
+      });
+
       it('should execute request count query successfully', async () => {
         const params = {
           services: mockServices,

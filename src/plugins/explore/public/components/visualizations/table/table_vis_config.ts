@@ -51,13 +51,17 @@ export const defaultTableChartStyles: TableChartStyle = {
 };
 
 export const createTableConfig = (): VisualizationType<'table'> => ({
-  name: 'table',
+  name: 'Table',
+  icon: 'visTable',
   type: 'table',
+  metadata: {
+    description: 'Raw tabular display.',
+  },
+  getRules: () => [],
   ui: {
     style: {
       defaults: defaultTableChartStyles,
       render: (props) => React.createElement(TableVisStyleControls, props),
     },
-    availableMappings: [],
   },
 });

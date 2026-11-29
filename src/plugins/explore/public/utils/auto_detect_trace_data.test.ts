@@ -5,6 +5,7 @@
 
 import { SavedObjectsClientContract } from 'src/core/public';
 import { IndexPatternsContract } from '../../../data/public';
+import { IndexPatternMissingIndices } from '../../../data/common/index_patterns/lib/errors';
 import { detectTraceData, detectTraceDataAcrossDataSources } from './auto_detect_trace_data';
 
 describe('detectTraceData', () => {
@@ -12,8 +13,10 @@ describe('detectTraceData', () => {
   let mockIndexPatternsService: jest.Mocked<IndexPatternsContract>;
 
   beforeEach(() => {
-    // Create mock saved objects client
-    mockSavedObjectsClient = {} as jest.Mocked<SavedObjectsClientContract>;
+    // Create mock saved objects client (find backs the existing-trace-dataset check)
+    mockSavedObjectsClient = {
+      find: jest.fn().mockResolvedValue({ savedObjects: [] }),
+    } as any;
 
     // Create mock index patterns service
     mockIndexPatternsService = {
@@ -28,10 +31,10 @@ describe('detectTraceData', () => {
   });
 
   it('should return empty result when trace datasets already exist', async () => {
-    mockIndexPatternsService.getIds.mockResolvedValue(['existing-trace-id']);
-    mockIndexPatternsService.get.mockResolvedValue({
-      id: 'existing-trace-id',
-      signalType: 'traces',
+    mockSavedObjectsClient.find.mockResolvedValue({
+      savedObjects: [
+        { id: 'existing-trace-id', attributes: { signalType: 'traces' }, references: [] },
+      ],
     } as any);
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -45,14 +48,17 @@ describe('detectTraceData', () => {
       logTimeField: null,
       dataSourceId: undefined,
     });
-    expect(mockIndexPatternsService.getIds).toHaveBeenCalled();
-    expect(mockIndexPatternsService.get).toHaveBeenCalledWith('existing-trace-id');
+    // Existence check is a single find, not a per-pattern get loop
+    expect(mockSavedObjectsClient.find).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'index-pattern', fields: ['signalType'] })
+    );
     // Should not check for wildcard patterns since trace datasets exist
     expect(mockIndexPatternsService.getFieldsForWildcard).not.toHaveBeenCalled();
   });
 
   it('should detect trace data when otel-v1-apm-span* indices exist with required fields', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -61,7 +67,7 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -76,8 +82,160 @@ describe('detectTraceData', () => {
     });
   });
 
+  describe('otel v2 span template', () => {
+    const spanFields = [
+      { name: 'spanId', type: 'string' },
+      { name: 'traceId', type: 'string' },
+      { name: 'startTime', type: 'date', aggregatable: true },
+    ];
+
+    it('should detect otel-v2-apm-span* when only v2 indices exist', async () => {
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
+      mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+        if (pattern === 'otel-v2-apm-span*') return spanFields as any;
+        throw new IndexPatternMissingIndices('No matching indices');
+      });
+
+      const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+      expect(result.tracesDetected).toBe(true);
+      expect(result.tracePattern).toBe('otel-v2-apm-span*');
+      expect(result.traceTimeField).toBe('startTime');
+    });
+
+    it('should prefer otel-v2-apm-span* and skip the v1 probe when both exist', async () => {
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
+      mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+        if (pattern === 'otel-v2-apm-span*' || pattern === 'otel-v1-apm-span*') {
+          return spanFields as any;
+        }
+        throw new IndexPatternMissingIndices('No matching indices');
+      });
+
+      const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+      expect(result.tracePattern).toBe('otel-v2-apm-span*');
+      expect(mockIndexPatternsService.getFieldsForWildcard).not.toHaveBeenCalledWith(
+        expect.objectContaining({ pattern: 'otel-v1-apm-span*' })
+      );
+    });
+
+    it('should not fall back to v1 when the v2 probe fails for another reason', async () => {
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
+      mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+        if (pattern === 'otel-v2-apm-span*') throw new Error('Request timed out');
+        if (pattern === 'otel-v1-apm-span*') return spanFields as any;
+        throw new IndexPatternMissingIndices('No matching indices');
+      });
+
+      const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+      expect(result.tracesDetected).toBe(false);
+      expect(result.tracePattern).toBeNull();
+      expect(mockIndexPatternsService.getFieldsForWildcard).not.toHaveBeenCalledWith(
+        expect.objectContaining({ pattern: 'otel-v1-apm-span*' })
+      );
+    });
+
+    it('should fall back to otel-v1-apm-span* when v2 lacks required fields', async () => {
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
+      mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+        if (pattern === 'otel-v2-apm-span*') return [{ name: 'traceId', type: 'string' }] as any;
+        if (pattern === 'otel-v1-apm-span*') return spanFields as any;
+        throw new IndexPatternMissingIndices('No matching indices');
+      });
+
+      const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+      expect(result.tracesDetected).toBe(true);
+      expect(result.tracePattern).toBe('otel-v1-apm-span*');
+    });
+  });
+
+  it('should prefer startTime over endTime as the trace time field when both exist', async () => {
+    mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+      if (pattern === 'otel-v1-apm-span*') {
+        return [
+          { name: 'spanId', type: 'string' },
+          { name: 'traceId', type: 'string' },
+          { name: 'startTime', type: 'date' },
+          { name: 'endTime', type: 'date' },
+        ] as any;
+      }
+      throw new IndexPatternMissingIndices('No matching indices');
+    });
+
+    const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+    expect(result.tracesDetected).toBe(true);
+    expect(result.tracePattern).toBe('otel-v1-apm-span*');
+    expect(result.traceTimeField).toBe('startTime');
+  });
+
+  it('should fall back to endTime when startTime is absent', async () => {
+    mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+      if (pattern === 'otel-v1-apm-span*') {
+        return [
+          { name: 'spanId', type: 'string' },
+          { name: 'traceId', type: 'string' },
+          { name: 'endTime', type: 'date' },
+        ] as any;
+      }
+      throw new IndexPatternMissingIndices('No matching indices');
+    });
+
+    const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+    expect(result.tracesDetected).toBe(true);
+    expect(result.traceTimeField).toBe('endTime');
+  });
+
+  it('should detect traces when only startTime exists (no endTime)', async () => {
+    mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+      if (pattern === 'otel-v1-apm-span*') {
+        return [
+          { name: 'spanId', type: 'string' },
+          { name: 'traceId', type: 'string' },
+          { name: 'startTime', type: 'date' },
+        ] as any;
+      }
+      throw new IndexPatternMissingIndices('No matching indices');
+    });
+
+    const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+    expect(result.tracesDetected).toBe(true);
+    expect(result.traceTimeField).toBe('startTime');
+  });
+
+  it('should not detect traces when neither startTime nor endTime exists', async () => {
+    mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+      if (pattern === 'otel-v1-apm-span*') {
+        return [
+          { name: 'spanId', type: 'string' },
+          { name: 'traceId', type: 'string' },
+        ] as any;
+      }
+      throw new IndexPatternMissingIndices('No matching indices');
+    });
+
+    const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
+
+    expect(result.tracesDetected).toBe(false);
+    expect(result.traceTimeField).toBeNull();
+  });
+
   it('should not detect traces when required fields are missing', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         // Missing traceId field
@@ -86,7 +244,7 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -98,6 +256,7 @@ describe('detectTraceData', () => {
 
   it('should detect log data when logs-otel-v1* indices exist with required fields', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'logs-otel-v1*') {
         return [
@@ -106,7 +265,7 @@ describe('detectTraceData', () => {
           { name: 'time', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -123,6 +282,7 @@ describe('detectTraceData', () => {
 
   it('should not detect logs when required fields are missing', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'logs-otel-v1*') {
         // Missing spanId field
@@ -131,7 +291,7 @@ describe('detectTraceData', () => {
           { name: 'time', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -143,6 +303,7 @@ describe('detectTraceData', () => {
 
   it('should detect both traces and logs when both exist', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -158,7 +319,7 @@ describe('detectTraceData', () => {
           { name: 'time', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -174,7 +335,7 @@ describe('detectTraceData', () => {
   it('should return empty result when no matching indices exist', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
     mockIndexPatternsService.getFieldsForWildcard.mockRejectedValue(
-      new Error('No matching indices')
+      new IndexPatternMissingIndices('No matching indices')
     );
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -193,6 +354,7 @@ describe('detectTraceData', () => {
   it('should pass dataSourceId to getFieldsForWildcard when provided', async () => {
     const dataSourceId = 'test-datasource-id';
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -201,7 +363,7 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService, dataSourceId);
@@ -213,7 +375,8 @@ describe('detectTraceData', () => {
   });
 
   it('should handle errors when checking existing index patterns', async () => {
-    mockIndexPatternsService.getIds.mockRejectedValue(new Error('Failed to get IDs'));
+    mockSavedObjectsClient.find.mockRejectedValue(new Error('Failed to load index patterns'));
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -222,7 +385,7 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -232,20 +395,14 @@ describe('detectTraceData', () => {
     expect(result.tracePattern).toBe('otel-v1-apm-span*');
   });
 
-  it('should skip index patterns that fail to load', async () => {
-    mockIndexPatternsService.getIds.mockResolvedValue(['id-1', 'id-2', 'id-3']);
-    mockIndexPatternsService.get.mockImplementation(async (id) => {
-      if (id === 'id-1') {
-        throw new Error('Failed to load');
-      }
-      if (id === 'id-2') {
-        return { id: 'id-2', signalType: 'logs' } as any;
-      }
-      if (id === 'id-3') {
-        return { id: 'id-3', signalType: 'metrics' } as any;
-      }
-      return {} as any;
-    });
+  it('should continue detection when only non-trace datasets exist', async () => {
+    mockSavedObjectsClient.find.mockResolvedValue({
+      savedObjects: [
+        { id: 'id-2', attributes: { signalType: 'logs' }, references: [] },
+        { id: 'id-3', attributes: { signalType: 'metrics' }, references: [] },
+      ],
+    } as any);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -254,18 +411,18 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
 
     // Should continue with detection since no trace signalType was found
     expect(result.tracesDetected).toBe(true);
-    expect(mockIndexPatternsService.get).toHaveBeenCalledTimes(3);
   });
 
   it('should handle traces with extra fields beyond the required ones', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -277,7 +434,7 @@ describe('detectTraceData', () => {
           { name: 'resource.attributes', type: 'object' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -289,6 +446,7 @@ describe('detectTraceData', () => {
 
   it('should handle logs with extra fields beyond the required ones', async () => {
     mockIndexPatternsService.getIds.mockResolvedValue([]);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'logs-otel-v1*') {
         return [
@@ -300,7 +458,7 @@ describe('detectTraceData', () => {
           { name: 'attributes', type: 'object' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -311,16 +469,13 @@ describe('detectTraceData', () => {
   });
 
   it('should return empty result when existing datasets have different signalType', async () => {
-    mockIndexPatternsService.getIds.mockResolvedValue(['logs-id', 'metrics-id']);
-    mockIndexPatternsService.get.mockImplementation(async (id) => {
-      if (id === 'logs-id') {
-        return { id: 'logs-id', signalType: 'logs' } as any;
-      }
-      if (id === 'metrics-id') {
-        return { id: 'metrics-id', signalType: 'metrics' } as any;
-      }
-      return {} as any;
-    });
+    mockSavedObjectsClient.find.mockResolvedValue({
+      savedObjects: [
+        { id: 'logs-id', attributes: { signalType: 'logs' }, references: [] },
+        { id: 'metrics-id', attributes: { signalType: 'metrics' }, references: [] },
+      ],
+    } as any);
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -336,7 +491,7 @@ describe('detectTraceData', () => {
           { name: 'time', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const result = await detectTraceData(mockSavedObjectsClient, mockIndexPatternsService);
@@ -348,18 +503,17 @@ describe('detectTraceData', () => {
 
   it('should not skip detection when trace dataset exists in different datasource', async () => {
     // Setup: datasource A has trace datasets, but we're checking datasource B
-    mockIndexPatternsService.getIds.mockResolvedValue(['trace-from-datasource-a']);
-    mockIndexPatternsService.get.mockImplementation(async (id) => {
-      if (id === 'trace-from-datasource-a') {
-        return {
+    mockSavedObjectsClient.find.mockResolvedValue({
+      savedObjects: [
+        {
           id: 'trace-from-datasource-a',
-          signalType: 'traces',
-          dataSourceRef: { id: 'datasource-a', type: 'data-source' },
-        } as any;
-      }
-      return {} as any;
-    });
+          attributes: { signalType: 'traces' },
+          references: [{ id: 'datasource-a', type: 'data-source', name: 'dataSource' }],
+        },
+      ],
+    } as any);
 
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -368,7 +522,7 @@ describe('detectTraceData', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     // Call with datasource-b, should NOT early return because trace dataset is from datasource-a
@@ -382,6 +536,51 @@ describe('detectTraceData', () => {
     expect(result.tracesDetected).toBe(true);
     expect(result.tracePattern).toBe('otel-v1-apm-span*');
     expect(result.dataSourceId).toBe('datasource-b');
+  });
+
+  it('attributes id-encoded remote trace patterns to their data source, not local cluster', async () => {
+    const remoteDataSourceId = '12345678-1234-1234-1234-123456789012';
+    // A traces pattern on a remote data source whose id is encoded in the saved-object
+    // id (<dataSourceId>_<...> where the data source id is a UUID prefix), NO references.
+    mockSavedObjectsClient.find.mockResolvedValue({
+      savedObjects: [
+        {
+          id: `${remoteDataSourceId}_span-pattern`,
+          attributes: { signalType: 'traces' },
+          references: [],
+        },
+      ],
+      total: 1,
+    } as any);
+
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
+      if (pattern === 'otel-v1-apm-span*') {
+        return [
+          { name: 'spanId', type: 'string' },
+          { name: 'traceId', type: 'string' },
+          { name: 'endTime', type: 'date' },
+        ] as any;
+      }
+      throw new IndexPatternMissingIndices('No matching indices');
+    });
+
+    // For the remote data source the existing trace dataset is recognized -> skip detection
+    const remoteResult = await detectTraceData(
+      mockSavedObjectsClient,
+      mockIndexPatternsService,
+      remoteDataSourceId
+    );
+    expect(remoteResult.tracesDetected).toBe(false);
+    expect(mockIndexPatternsService.getFieldsForWildcard).not.toHaveBeenCalled();
+
+    // For the local cluster that remote pattern must NOT count -> detection proceeds
+    const localResult = await detectTraceData(
+      mockSavedObjectsClient,
+      mockIndexPatternsService,
+      undefined
+    );
+    expect(localResult.tracesDetected).toBe(true);
   });
 });
 
@@ -429,6 +628,7 @@ describe('detectTraceDataAcrossDataSources', () => {
       ],
     } as any);
 
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(async ({ pattern }) => {
       if (pattern === 'otel-v1-apm-span*') {
         return [
@@ -437,7 +637,7 @@ describe('detectTraceDataAcrossDataSources', () => {
           { name: 'endTime', type: 'date' },
         ] as any;
       }
-      throw new Error('No matching indices');
+      throw new IndexPatternMissingIndices('No matching indices');
     });
 
     const results = await detectTraceDataAcrossDataSources(
@@ -468,6 +668,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (pattern === 'otel-v1-apm-span*') {
           return [
@@ -476,7 +677,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -519,6 +720,7 @@ describe('detectTraceDataAcrossDataSources', () => {
 
     // Only ds1 has traces
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (dataSourceId === 'ds1' && pattern === 'otel-v1-apm-span*') {
           return [
@@ -527,7 +729,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -553,6 +755,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         // No traces in data sources, but traces in local cluster
         if (dataSourceId === undefined && pattern === 'otel-v1-apm-span*') {
@@ -562,7 +765,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -591,6 +794,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         // Both data source and local cluster have traces
         if (pattern === 'otel-v1-apm-span*') {
@@ -600,7 +804,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -631,6 +835,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (dataSourceId === 'ds1') {
           throw new Error('Connection failed');
@@ -642,7 +847,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -661,6 +866,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     mockSavedObjectsClient.find.mockRejectedValue(new Error('Failed to fetch data sources'));
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (dataSourceId === undefined && pattern === 'otel-v1-apm-span*') {
           return [
@@ -669,7 +875,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -695,6 +901,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (pattern === 'otel-v1-apm-span*') {
           return [
@@ -710,7 +917,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'time', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 
@@ -742,7 +949,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockRejectedValue(
-      new Error('No matching indices')
+      new IndexPatternMissingIndices('No matching indices')
     );
 
     const results = await detectTraceDataAcrossDataSources(
@@ -782,6 +989,7 @@ describe('detectTraceDataAcrossDataSources', () => {
     } as any);
 
     mockIndexPatternsService.getFieldsForWildcard.mockImplementation(
+      // @ts-expect-error TS2339 TODO(ts-error): fixme
       async ({ pattern, dataSourceId }) => {
         if (pattern === 'otel-v1-apm-span*') {
           return [
@@ -790,7 +998,7 @@ describe('detectTraceDataAcrossDataSources', () => {
             { name: 'endTime', type: 'date' },
           ] as any;
         }
-        throw new Error('No matching indices');
+        throw new IndexPatternMissingIndices('No matching indices');
       }
     );
 

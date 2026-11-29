@@ -87,6 +87,7 @@ import { normalizeSortRequest } from './normalize_sort_request';
 import { filterDocvalueFields } from './filter_docvalue_fields';
 import { fieldWildcardFilter } from '../../../../opensearch_dashboards_utils/common';
 import { IIndexPattern } from '../../index_patterns';
+import { Dataset } from '../../datasets';
 import {
   DATA_FRAME_TYPES,
   FetchStatusResponse,
@@ -96,6 +97,7 @@ import {
   IDataFramePollingResponse,
   IDataFrameResponse,
   QueryStartedResponse,
+  QueryFailedStatusResponse,
   QuerySuccessStatusResponse,
   convertResult,
   createDataFrame,
@@ -120,7 +122,7 @@ import {
 import { getHighlightRequest } from '../../../common/field_formats';
 import { fetchSoon } from './legacy';
 import { extractReferences } from './extract_references';
-import { handleQueryResults } from '../../utils/helpers';
+import { getFailedQueryMessage, handleQueryResults } from '../../utils/helpers';
 
 /** @internal */
 export const searchSourceRequiredUiSettings = [
@@ -145,9 +147,8 @@ export interface SearchSourceDependencies extends FetchHandlers {
   // search options required here and returning a promise instead of observable.
   search: <
     SearchStrategyRequest extends IOpenSearchDashboardsSearchRequest = IOpenSearchSearchRequest,
-    SearchStrategyResponse extends
-      | IOpenSearchDashboardsSearchResponse
-      | IDataFrameResponse = IOpenSearchSearchResponse
+    SearchStrategyResponse extends IOpenSearchDashboardsSearchResponse | IDataFrameResponse =
+      IOpenSearchSearchResponse,
   >(
     request: SearchStrategyRequest,
     options: ISearchOptions
@@ -157,6 +158,14 @@ export interface SearchSourceDependencies extends FetchHandlers {
     set: (dataFrame: IDataFrame) => void;
     clear: () => void;
   };
+  /**
+   * Optional hook to prime the index-pattern cache for a dataset that has no backing
+   * saved object (e.g. INDEXES, S3, Prometheus). Invoked by `createSearchSource` when
+   * it encounters a non-INDEX_PATTERN dataset whose id is not already cached. Wired
+   * up in `data/public` plugin start via `datasetService.cacheDataset`; left
+   * undefined on the server or in tests that don't care about hydration.
+   */
+  hydrateDataset?: (dataset: Dataset) => Promise<void>;
 }
 
 /** @public **/
@@ -355,11 +364,14 @@ export class SearchSource {
     const indexPattern = this.getField('index');
 
     let response;
-    if (getConfig(UI_SETTINGS.COURIER_BATCH_SEARCHES)) {
+
+    // Unsupported queries' type will be processed as unsupported and legacyFetch cannot parse {type: 'unsupported'} correctly
+    // need to call fetchExternalSearch before COURIER_BATCH_SEARCHES check
+    if (this.isUnsupportedRequest(searchRequest)) {
+      response = await this.fetchExternalSearch(searchRequest, options);
+    } else if (getConfig(UI_SETTINGS.COURIER_BATCH_SEARCHES)) {
       searchRequest.dataSourceId = indexPattern?.dataSourceRef?.id;
       response = await this.legacyFetch(searchRequest, options);
-    } else if (this.isUnsupportedRequest(searchRequest)) {
-      response = await this.fetchExternalSearch(searchRequest, options);
     } else {
       searchRequest.dataSourceId = indexPattern?.dataSourceRef?.id;
       response = await this.fetchSearch(searchRequest, options);
@@ -468,6 +480,7 @@ export class SearchSource {
               throw new Error('Cannot poll results for undefined query status config');
             }
 
+            const { onPartialResults } = options;
             results = await handleQueryResults({
               pollQueryResults: async () =>
                 search(
@@ -475,7 +488,35 @@ export class SearchSource {
                   options
                 ) as Promise<FetchStatusResponse>,
               queryId: queryStatusConfig.queryId,
+              interval: options.pollInterval,
+              // A still-running poll response only carries a data frame when its source returns
+              // rows before completion; anything else (a bare status) has nothing to render.
+              ...(onPartialResults && {
+                onPollResponse: (pollResponse: FetchStatusResponse) => {
+                  const partialFrame = (pollResponse as { body?: IDataFrame }).body;
+                  if (!partialFrame?.fields) return;
+                  // A partial that can't be converted or rendered is skipped; the query goes on.
+                  try {
+                    onPartialResults(
+                      convertResult({
+                        response: pollResponse as IDataFrameResponse,
+                        fields: this.getFields(),
+                        options,
+                      }),
+                      partialFrame
+                    );
+                  } catch {
+                    // The final result is converted and reported as usual.
+                  }
+                },
+              }),
             });
+          } else if (typeof status === 'string' && status.toLowerCase() === 'failed') {
+            // A strategy can fail the query synchronously at start (e.g. a pre-flight validation
+            // or a rejected start call). Surface its message instead of a generic state error,
+            // the same way a failure reported while polling is surfaced.
+            const failedError: unknown = (response as QueryFailedStatusResponse).body?.error;
+            throw new Error(getFailedQueryMessage(failedError));
           } else {
             throw new Error('Invalid query state');
           }

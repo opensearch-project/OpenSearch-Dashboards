@@ -3,14 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
 import { AskAIEmbeddableAction } from './ask_ai_embeddable_action';
 import { ExploreEmbeddable } from '../embeddable/explore_embeddable';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 
 // Mock html2canvas
-jest.mock('html2canvas');
+jest.mock('html2canvas-pro');
 
 // Mock the loading overlay component
 jest.mock('./ask_ai_embeddable_action', () => {
@@ -57,7 +56,7 @@ describe('AskAIEmbeddableAction', () => {
     };
 
     // Mock embeddable
-    mockEmbeddable = ({
+    mockEmbeddable = {
       id: 'test-embeddable-id',
       getTitle: jest.fn().mockReturnValue('Test Visualization'),
       type: 'explore',
@@ -82,7 +81,7 @@ describe('AskAIEmbeddableAction', () => {
         },
       },
       node: document.createElement('div'),
-    } as unknown) as ExploreEmbeddable;
+    } as unknown as ExploreEmbeddable;
 
     // Create action instance
     action = new AskAIEmbeddableAction(mockCore, mockContextProvider);
@@ -148,6 +147,7 @@ describe('AskAIEmbeddableAction', () => {
       document.body.appendChild(mockElement);
 
       // Mock html2canvas
+      // @ts-expect-error TS2352 TODO(ts-error): fixme
       (html2canvas as jest.Mock).mockResolvedValue({
         toDataURL: jest.fn().mockReturnValue('data:image/png;base64,mockImageData'),
       });
@@ -162,17 +162,25 @@ describe('AskAIEmbeddableAction', () => {
       document.body.innerHTML = '';
     });
 
-    it('should add context to context provider', async () => {
+    it('should send visualization context to chat', async () => {
       await action.execute({ embeddable: mockEmbeddable });
 
       await waitFor(() => {
-        expect(mockContextProvider.getAssistantContextStore).toHaveBeenCalled();
-        expect(mockContextProvider.getAssistantContextStore().addContext).toHaveBeenCalledWith(
-          expect.objectContaining({
-            id: expect.stringContaining('visualization-'),
-            description: expect.stringContaining('Test Visualization'),
-            categories: ['visualization', 'dashboard', 'chat'],
-          })
+        expect(mockCore.chat.sendMessageWithWindow).toHaveBeenCalledWith(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: 'binary',
+              mimeType: 'image/jpeg',
+              data: 'mockImageData',
+            }),
+            expect.objectContaining({
+              type: 'text',
+              name: 'visualization_context',
+              text: expect.stringContaining('Test Visualization'),
+            }),
+          ]),
+          [],
+          { dataSourceId: undefined }
         );
       });
     });

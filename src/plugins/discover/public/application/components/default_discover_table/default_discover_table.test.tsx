@@ -3,9 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { act, render, waitFor, screen } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, screen } from '@testing-library/react';
 import { DefaultDiscoverTable } from './default_discover_table';
 import { OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { coreMock } from '../../../../../../core/public/mocks';
@@ -41,6 +40,7 @@ describe('DefaultDiscoverTable', () => {
       { name: 'textField', type: 'text' },
       { name: 'longField', type: 'long' },
       { name: '@timestamp', type: 'date' },
+      { name: 'created_at', type: 'date' },
     ],
     coreMock.createSetup()
   );
@@ -53,14 +53,16 @@ describe('DefaultDiscoverTable', () => {
         textField: `value${key}`,
         longField: key,
         '@timestamp': new Date((1720000000 + key) * 1000),
+        created_at: new Date((1720000000 + key) * 1000),
       },
     };
   });
 
-  const getDefaultDiscoverTable = (hitsOverride?: OpenSearchSearchHit[]) => (
+  const getDefaultDiscoverTable = (hitsOverride?: OpenSearchSearchHit[], showPagination = false) => (
+    // @ts-expect-error TS2769 TODO(ts-error): fixme
     <IntlProvider locale="en">
       <DefaultDiscoverTable
-        columns={['textField', 'longField', '@timestamp']}
+        columns={['textField', 'longField', '@timestamp', 'created_at']}
         rows={(hitsOverride ?? hits) as OpenSearchSearchHit[]}
         indexPattern={indexPattern}
         sort={[]}
@@ -69,6 +71,7 @@ describe('DefaultDiscoverTable', () => {
         onMoveColumn={jest.fn()}
         onAddColumn={jest.fn()}
         onFilter={jest.fn()}
+        showPagination={showPagination}
       />
     </IntlProvider>
   );
@@ -93,6 +96,19 @@ describe('DefaultDiscoverTable', () => {
 
     const tableRows = container.querySelectorAll('tbody tr');
     expect(tableRows.length).toBe(10);
+  });
+
+  it('returns to the first page and displays fresh rows when new results arrive', () => {
+    const { container, rerender } = render(getDefaultDiscoverTable(undefined, true));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), {
+      target: { value: '50' },
+    });
+    fireEvent.click(screen.getByTestId('pagination-button-next'));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(50);
+    expect(screen.getByTestId('pagination-button-previous')).toBeEnabled();
+
+    rerender(getDefaultDiscoverTable(hits.slice(75) as OpenSearchSearchHit[], true));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
   });
 
   it('should load more rows when scrolling to the bottom', async () => {
@@ -154,5 +170,20 @@ describe('DefaultDiscoverTable', () => {
       );
       expect(progressSentinel).toBeInTheDocument();
     });
+  });
+
+  it('should apply eui-textNoWrap to all fields of type date to prevent wrapping', () => {
+    const { container } = render(getDefaultDiscoverTable());
+    const firstRow = container.querySelector('tbody tr');
+    expect(firstRow).toBeInTheDocument();
+    const cells = firstRow!.querySelectorAll('td[data-test-subj="docTableField"]');
+    // columns: ['textField', 'longField', '@timestamp', 'created_at']
+    // textField and longField break
+    expect(cells[0].className).toContain('eui-textBreakAll');
+    expect(cells[1].className).toContain('eui-textBreakAll');
+    // @timestamp (timeFieldName) does not wrap
+    expect(cells[2].className).toContain('eui-textNoWrap');
+    // created_at (additional date field) does not wrap
+    expect(cells[3].className).toContain('eui-textNoWrap');
   });
 });

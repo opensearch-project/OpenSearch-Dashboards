@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { isEqual } from 'lodash';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   EuiButton,
@@ -80,8 +81,27 @@ export interface DetailedDataset extends Dataset {
 export interface DatasetSelectProps {
   onSelect: (dataset: Dataset | undefined) => void;
   supportedTypes?: string[];
-  signalType: string | null;
+  // signalType can support string, null and string[]
+  // if it is an array, it will fetch all the mentioned signal type
+  // in such case created dataset should not have signal type labeled
+  signalType: string | null | string[];
   showNonTimeFieldDatasets?: boolean;
+  appName?: string;
+  /**
+   * When provided, the component operates in "controlled" mode:
+   * - The selected dataset is determined by this prop instead of `queryString.getQuery().dataset`
+   * - This avoids calling `queryString.setQuery()` which would trigger global searches
+   * - Useful when embedding DatasetSelect in contexts like Dashboard variable editors
+   *   where modifying the global query state is undesirable
+   */
+  controlledSelectedDataset?: DetailedDataset;
+  /**
+   * Force controlled mode. Defaults to inferring it from
+   * `controlledSelectedDataset !== undefined`, which lets a controlled consumer
+   * fall back to the global `queryString` dataset when its selection is undefined.
+   * Pass this to stay controlled regardless of the current selection.
+   */
+  isControlled?: boolean;
 }
 
 interface ViewDatasetsModalProps {
@@ -91,12 +111,10 @@ interface ViewDatasetsModalProps {
   services: IDataPluginServices;
 }
 
-const isDatasetCompatibleWithSignalType = (
+const checkDatasetCompatibleWithSignalType = (
   dataset: DetailedDataset,
-  signalType: string | null
+  signalType: string
 ): boolean => {
-  if (!signalType) return true;
-
   if (signalType === CORE_SIGNAL_TYPES.TRACES) {
     return dataset.signalType === CORE_SIGNAL_TYPES.TRACES;
   } else if (signalType === CORE_SIGNAL_TYPES.LOGS) {
@@ -105,6 +123,19 @@ const isDatasetCompatibleWithSignalType = (
     return dataset.signalType === CORE_SIGNAL_TYPES.METRICS || !dataset.signalType;
   }
   return true;
+};
+
+const isDatasetCompatibleWithSignalType = (
+  dataset: DetailedDataset,
+  signalType: string | null | string[]
+): boolean => {
+  if (!signalType) return true;
+
+  if (Array.isArray(signalType)) {
+    const result = signalType.some((type) => checkDatasetCompatibleWithSignalType(dataset, type));
+    return result;
+  }
+  return checkDatasetCompatibleWithSignalType(dataset, signalType);
 };
 
 const ViewDatasetsModal: React.FC<ViewDatasetsModalProps> = ({
@@ -141,6 +172,7 @@ const ViewDatasetsModal: React.FC<ViewDatasetsModalProps> = ({
   const handleDatasetClick = useCallback(
     (dataset: DetailedDataset) => {
       onClose();
+      // @ts-expect-error TS18048 TODO(ts-error): fixme
       application.navigateToApp('datasets', {
         path: `/patterns/${dataset.id}`,
       });
@@ -256,6 +288,7 @@ const ViewDatasetsModal: React.FC<ViewDatasetsModalProps> = ({
             onClick: () => handleDatasetClick(dataset),
             style: { cursor: 'pointer' },
           })}
+          // @ts-expect-error TS2739 TODO(ts-error): fixme
           pagination={{
             pageSize: 10,
             pageSizeOptions: [10],
@@ -274,11 +307,16 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
   supportedTypes,
   signalType,
   showNonTimeFieldDatasets = true,
+  controlledSelectedDataset,
+  isControlled: isControlledProp,
 }) => {
+  const isControlled = isControlledProp ?? controlledSelectedDataset !== undefined;
   const { services } = useOpenSearchDashboards<IDataPluginServices>();
   const isMounted = useRef(true);
   const hasCompletedInitialLoad = useRef(false);
   const previousSignalType = useRef(signalType);
+  const controlledSelectedDatasetRef = useRef(controlledSelectedDataset);
+  controlledSelectedDatasetRef.current = controlledSelectedDataset;
   const [isOpen, setIsOpen] = useState(false);
   const [datasets, setDatasets] = useState<DetailedDataset[]>([]);
   const [selectedDataset, setSelectedDataset] = useState<DetailedDataset | undefined>();
@@ -295,8 +333,14 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
   const currentDataset = currentQuery.dataset;
 
   // Handle signal type changes (e.g., navigating from logs to traces)
+  const normalize = (value: string | string[] | null) =>
+    Array.isArray(value) ? [...new Set(value)].sort() : value;
+
   useEffect(() => {
-    const signalTypeChanged = previousSignalType.current !== signalType;
+    const signalTypeChanged = !isEqual(
+      normalize(previousSignalType.current),
+      normalize(signalType)
+    );
     if (signalTypeChanged) {
       previousSignalType.current = signalType;
       // Reset initial load flag AND clear datasets to force refetch with new signal type
@@ -305,7 +349,17 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
     }
   }, [signalType]);
 
+  // Controlled mode: sync selectedDataset from prop
   useEffect(() => {
+    if (isControlled) {
+      setSelectedDataset(controlledSelectedDataset);
+    }
+  }, [isControlled, controlledSelectedDataset]);
+
+  // Uncontrolled mode: sync selectedDataset from queryString
+  useEffect(() => {
+    if (isControlled) return; // Skip in controlled mode
+
     const updateSelectedDataset = async () => {
       if (!currentDataset) {
         setSelectedDataset(undefined);
@@ -313,8 +367,10 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
       }
 
       // If datasets array is empty during a refetch, don't update selection
-      // This prevents clearing the dataset when fetchDatasets temporarily clears the array
-      if (datasets.length === 0 && hasCompletedInitialLoad.current) {
+      // This prevents clearing the dataset when fetchDatasets temporarily clears the array.
+      // Once the refetch has finished an empty list is final, so fall through to the fallback
+      // (otherwise a dataset that is not in the list, e.g. from the URL, shows "Select dataset").
+      if (datasets.length === 0 && hasCompletedInitialLoad.current && isLoading) {
         return;
       }
 
@@ -332,15 +388,24 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
         return;
       }
 
+      // FALLBACK: Dataset not in list (e.g., from URL, saved query, or non-index-pattern type)
+      // Only fetch if initial load is complete to avoid race with fetchDatasets()
+      if (!hasCompletedInitialLoad.current) {
+        return;
+      }
+
+      // For non-index-pattern datasets (e.g., PROMETHEUS), try to enrich with DataView details
+      // Use onlyCheckCache=true for non-index-pattern types since they may not have DataViews
       const onlyCheckCache = currentDataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN;
       const dataView = await dataViews.get(currentDataset.id, onlyCheckCache);
 
-      // If dataView is not in cache (onlyCheckCache returns undefined), fallback to currentDataset
+      // If dataView is not in cache (onlyCheckCache returns undefined), use currentDataset as-is
       if (!dataView) {
         setSelectedDataset(currentDataset as DetailedDataset);
         return;
       }
 
+      // Enrich the dataset with DataView details
       const detailedDataset = {
         ...currentDataset,
         description: dataView.description,
@@ -352,18 +417,15 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
 
       if (isCompatible) {
         setSelectedDataset(detailedDataset);
-      } else {
-        // Don't clear incompatible dataset - just ignore it
-        // This handles cases where flyouts temporarily change the query dataset
-        // (e.g., trace flyout querying related logs changes dataset from traces to logs)
-        // Keep the current UI state - don't update selectedDataset
       }
     };
     updateSelectedDataset();
   }, [
+    isControlled,
     currentDataset,
     dataViews,
     datasets,
+    isLoading,
     signalType,
     queryString,
     currentQuery.language,
@@ -382,23 +444,42 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
     setDatasets([]);
 
     try {
-      const datasetIds = await dataViews.getIds(true);
       const fetchedDatasets: DetailedDataset[] = [];
 
-      for (const id of datasetIds) {
-        const dataView = await dataViews.get(id);
-        const dataset = await dataViews.convertToDataset(dataView);
-
-        fetchedDatasets.push({
-          ...dataset,
-          description: dataView.description,
-          displayName: dataView.displayName,
-          signalType: dataView.signalType,
-        });
+      // Index patterns: fetch lightweight metadata (title, time field, data source, signal type,
+      // description, type) through the type config instead of materializing a full DataView per
+      // pattern. The heavy field list is not needed to render the list and is fetched lazily when a
+      // dataset is actually selected, so this scales to workspaces with many index patterns.
+      // `schemaMappings` is intentionally not carried here — the list/tooltip don't use it, and the
+      // consumers that do (e.g. trace-log correlation) re-resolve the dataset by id themselves.
+      const indexPatternType = datasetService.getType(DEFAULT_DATA.SET_TYPES.INDEX_PATTERN);
+      if (indexPatternType?.fetch) {
+        try {
+          const indexPatternRoot: DataStructure = {
+            id: indexPatternType.id,
+            title: indexPatternType.title,
+            type: DEFAULT_DATA.SET_TYPES.INDEX_PATTERN,
+          };
+          // Skip query-editor meta enrichment: the list only needs core dataset metadata, and
+          // that enrichment can block on per-data-source language lookups.
+          const result = await indexPatternType.fetch(services, [indexPatternRoot], {
+            skipQueryEditorMeta: true,
+          });
+          // toDataset populates displayName/signalType/description/type from the pattern's meta.
+          result.children?.forEach((child) => {
+            fetchedDatasets.push(
+              indexPatternType.toDataset([indexPatternRoot, child]) as DetailedDataset
+            );
+          });
+        } catch (error) {
+          // Don't let an index-pattern fetch failure wipe out the other dataset types below.
+          // eslint-disable-next-line no-console
+          console.error('[DatasetSelect] Error fetching index patterns:', error);
+        }
       }
 
-      // Check if we need to fetch from dataset types that do not use data views (e.g., PROMETHEUS)
-      // These types have their own fetch mechanism via the type config
+      // Other dataset types that do not use data views (e.g., PROMETHEUS) have their own fetch
+      // mechanism via the type config.
       await Promise.all(
         supportedTypes?.map(async (type) => {
           if ([DEFAULT_DATA.SET_TYPES.INDEX_PATTERN, DEFAULT_DATA.SET_TYPES.INDEX].includes(type))
@@ -406,26 +487,41 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
           const typeConfig = datasetService.getType(type);
           if (!typeConfig?.fetch) return;
           const datasetRoot: DataStructure = { id: typeConfig.id, title: typeConfig.title, type };
-          const result = await typeConfig.fetch(services, [datasetRoot]);
-          result.children?.forEach((child) => {
-            const dataset = typeConfig.toDataset([datasetRoot, child]);
-            fetchedDatasets.push({
-              ...dataset,
-              displayName: child.title,
-              signalType: dataset.signalType,
+          try {
+            const result = await typeConfig.fetch(services, [datasetRoot]);
+            // Children that need further navigation (e.g. containers whose datasets are one
+            // level down) are not datasets themselves; those types are only selectable through
+            // the advanced selector.
+            if (result.hasNext) return;
+            result.children?.forEach((child) => {
+              const dataset = typeConfig.toDataset([datasetRoot, child]);
+              fetchedDatasets.push({
+                ...dataset,
+                displayName: child.title,
+              });
             });
-          });
+          } catch (error) {
+            // Like the index patterns above: one failing type must not hide the others.
+            // eslint-disable-next-line no-console
+            console.error(`[DatasetSelect] Error fetching datasets of type ${type}:`, error);
+          }
         }) || []
       );
 
       const onFilter = (detailedDataset: DetailedDataset) => {
-        // Filter by signal type
-        const signalTypeMatch =
-          signalType === CORE_SIGNAL_TYPES.TRACES
-            ? detailedDataset.signalType === CORE_SIGNAL_TYPES.TRACES
-            : signalType === CORE_SIGNAL_TYPES.METRICS
-            ? detailedDataset.signalType === CORE_SIGNAL_TYPES.METRICS
-            : detailedDataset.signalType !== CORE_SIGNAL_TYPES.TRACES;
+        const types = Array.isArray(signalType) ? signalType : [signalType];
+
+        const signalTypeMatch = types.some((type) => {
+          if (type === CORE_SIGNAL_TYPES.TRACES) {
+            return detailedDataset.signalType === CORE_SIGNAL_TYPES.TRACES;
+          }
+
+          if (type === CORE_SIGNAL_TYPES.METRICS) {
+            return detailedDataset.signalType === CORE_SIGNAL_TYPES.METRICS;
+          }
+
+          return detailedDataset.signalType !== CORE_SIGNAL_TYPES.TRACES;
+        });
 
         if (!signalTypeMatch) {
           return false;
@@ -442,7 +538,11 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
           !typeConfig?.meta?.supportedAppNames ||
           typeConfig.meta.supportedAppNames.includes(services.appName);
 
-        return appNameMatch;
+        if (!appNameMatch) return false;
+
+        if (!datasetService.isDatasetAllowed(detailedDataset, services.appName)) return false;
+
+        return true;
       };
 
       const filteredDatasets = fetchedDatasets.filter(onFilter);
@@ -452,21 +552,29 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
         new Map(filteredDatasets.map((dataset) => [dataset.id, dataset])).values()
       );
 
-      let defaultDataView;
-      try {
-        defaultDataView = await dataViews.getDefault();
-        if (defaultDataView) {
-          setDefaultDatasetId(defaultDataView.id);
-        }
-      } catch (error) {
-        // Default dataset not found (stale reference), continue without it
-        // eslint-disable-next-line no-console
-        console.warn('[DatasetSelect] Default dataset not found, using first available:', error);
+      // Sort alphabetically by display label, matching the label shown in the selector
+      deduplicatedDatasets.sort((a, b) =>
+        (a.displayName || a.title).localeCompare(b.displayName || b.title, undefined, {
+          sensitivity: 'base',
+        })
+      );
+
+      // Read the default dataset id from settings rather than building a full DataView just to
+      // read its id. A stale id simply means no "Default" badge and the first-available fallback,
+      // which is the same behavior the previous getDefault() failure path had.
+      const defaultDatasetIdSetting = services.uiSettings?.get('defaultIndex') as
+        string | undefined;
+      if (defaultDatasetIdSetting) {
+        setDefaultDatasetId(defaultDatasetIdSetting);
       }
       const defaultDataset =
-        deduplicatedDatasets.find((d) => d.id === defaultDataView?.id) ?? deduplicatedDatasets[0];
-      // Get fresh current dataset value at execution time
-      const currentlySelectedDataset = queryString.getQuery().dataset;
+        deduplicatedDatasets.find((d) => d.id === defaultDatasetIdSetting) ??
+        deduplicatedDatasets[0];
+      // Get fresh current dataset value at execution time. In controlled mode the
+      // selection lives in the consumer's prop, not in the global query state.
+      const currentlySelectedDataset = isControlled
+        ? controlledSelectedDatasetRef.current
+        : queryString.getQuery().dataset;
 
       // Only auto-select datasets on initial load when there's no dataset selected
       // During refetches (e.g., when flyouts open), we don't want to trigger dataset changes
@@ -495,7 +603,6 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
       }
     }
   }, [
-    dataViews,
     signalType,
     onSelect,
     queryString,
@@ -503,6 +610,7 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
     services,
     supportedTypes,
     showNonTimeFieldDatasets,
+    isControlled,
   ]);
 
   useEffect(() => {
@@ -641,7 +749,7 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
                 <AdvancedSelector
                   useConfiguratorV2
                   alwaysShowDatasetFields
-                  signalType={signalType || undefined}
+                  signalType={(typeof signalType === 'string' && signalType) || undefined}
                   services={services}
                   showNonTimeFieldDatasets={showNonTimeFieldDatasets}
                   onSelect={async (query: Partial<Query>, saveDataset) => {
@@ -652,14 +760,16 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
                           await datasetService.saveDataset(
                             query.dataset,
                             services,
-                            signalType || undefined
+                            (typeof signalType === 'string' && signalType) || undefined,
+                            // Re-selection: reuse an existing dataset instead of failing on a dup.
+                            true
                           );
                         } else {
                           await datasetService.cacheDataset(
                             query.dataset,
                             services,
                             false,
-                            signalType || undefined
+                            (typeof signalType === 'string' && signalType) || undefined
                           );
                         }
                         const dataView = await data.dataViews.get(
@@ -673,7 +783,7 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
                             // Convert dataView back to dataset to get the correct type
                             const updatedDataset = await dataViews.convertToDataset(dataView);
                             onSelect(updatedDataset);
-                            // Clear cache to ensure getIds() returns fresh results including the newly saved dataset
+                            // Clear the saved-objects cache so the refetch below picks up the newly saved dataset.
                             dataViews.clearCache();
                             await fetchDatasets();
                           } else {
@@ -915,7 +1025,10 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
           gutterSize="s"
           className="datasetSelect__footer"
         >
-          {signalType === CORE_SIGNAL_TYPES.METRICS ? metricsFooterContent : defaultFooterContent}
+          {signalType === CORE_SIGNAL_TYPES.METRICS ||
+          (Array.isArray(signalType) && signalType.includes(CORE_SIGNAL_TYPES.METRICS))
+            ? metricsFooterContent
+            : defaultFooterContent}
         </EuiFlexGroup>
       </EuiPopoverFooter>
     </EuiPopover>

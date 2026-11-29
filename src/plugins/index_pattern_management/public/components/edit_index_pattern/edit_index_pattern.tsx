@@ -29,7 +29,7 @@
  */
 
 import { filter } from 'lodash';
-import React, { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { withRouter, RouteComponentProps } from 'react-router-dom';
 import {
   EuiFlexGroup,
@@ -40,10 +40,17 @@ import {
   EuiLink,
   EuiCallOut,
   EuiPanel,
+  EuiCompressedFieldText,
+  EuiCompressedFormRow,
+  EuiSmallButton,
 } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import { FormattedMessage } from '@osd/i18n/react';
-import { IndexPattern, IndexPatternField } from '../../../../../plugins/data/public';
+import {
+  IndexPattern,
+  IndexPatternField,
+  isPayloadTooLargeError,
+} from '../../../../../plugins/data/public';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { IndexPatternManagmentContext } from '../../types';
 import { Tabs } from './tabs';
@@ -102,6 +109,7 @@ export const EditIndexPattern = withRouter(
       chrome,
       data,
       docLinks,
+      notifications,
       navigationUI: { HeaderControl },
       application,
     } = useOpenSearchDashboards<IndexPatternManagmentContext>().services;
@@ -111,6 +119,8 @@ export const EditIndexPattern = withRouter(
     );
     const [defaultIndex, setDefaultIndex] = useState<string>(uiSettings.get('defaultIndex'));
     const [tags, setTags] = useState<any[]>([]);
+    const [displayName, setDisplayName] = useState<string>(indexPattern.displayName || '');
+    const isDisplayNameDirty = displayName !== (indexPattern.displayName || '');
 
     useEffect(() => {
       setFields(indexPattern.getNonScriptedFields());
@@ -135,12 +145,47 @@ export const EditIndexPattern = withRouter(
       }
     }, [uiSettings, indexPattern.id]);
 
+    const saveDisplayName = useCallback(async () => {
+      const previousDisplayName = indexPattern.displayName;
+      try {
+        indexPattern.displayName = displayName || undefined;
+        await data.indexPatterns.updateSavedObject(indexPattern);
+      } catch {
+        indexPattern.displayName = previousDisplayName;
+        notifications.toasts.addDanger(
+          i18n.translate('indexPatternManagement.editIndexPattern.saveDisplayNameError', {
+            defaultMessage: 'Failed to save display name.',
+          })
+        );
+      }
+    }, [data.indexPatterns, displayName, indexPattern, notifications.toasts]);
+
     const refreshFields = () => {
       overlays.openConfirm(confirmMessage, confirmModalOptionsRefresh).then(async (isConfirmed) => {
         if (isConfirmed) {
-          await data.indexPatterns.refreshFields(indexPattern);
-          await data.indexPatterns.updateSavedObject(indexPattern);
+          const previousFields = indexPattern.fields.getAll().map((field) => field.spec);
+          try {
+            await data.indexPatterns.refreshFields(indexPattern);
+            await data.indexPatterns.updateSavedObject(indexPattern);
+          } catch (err) {
+            // Keep the in-memory (cached) pattern in sync with what is actually saved
+            indexPattern.fields.replaceAll(previousFields);
+            // The index patterns service already shows a dedicated toast for HTTP 413
+            if (!isPayloadTooLargeError(err)) {
+              notifications.toasts.addError(err, {
+                title: i18n.translate(
+                  'indexPatternManagement.editIndexPattern.refreshFieldsError',
+                  {
+                    defaultMessage: 'Unable to refresh the field list.',
+                  }
+                ),
+              });
+            }
+          }
           setFields(indexPattern.getNonScriptedFields());
+          setConflictedFields(
+            indexPattern.fields.getAll().filter((field) => field.type === 'conflict')
+          );
         }
       });
     };
@@ -200,7 +245,43 @@ export const EditIndexPattern = withRouter(
       defaultMessage: 'Index pattern details',
     });
 
-    chrome.docTitle.change(indexPattern.title);
+    chrome.docTitle.change(indexPattern.getDisplayName());
+
+    const renderDisplayNameEditor = () => (
+      <EuiFlexGroup alignItems="flexEnd" gutterSize="s">
+        <EuiFlexItem>
+          <EuiCompressedFormRow
+            label={i18n.translate('indexPatternManagement.editIndexPattern.displayNameLabel', {
+              defaultMessage: 'Display name',
+            })}
+            helpText={i18n.translate(
+              'indexPatternManagement.editIndexPattern.displayNameHelpText',
+              {
+                defaultMessage: 'A friendly name shown in the UI instead of the index pattern.',
+              }
+            )}
+          >
+            <EuiCompressedFieldText
+              value={displayName}
+              onChange={(e) => {
+                setDisplayName(e.target.value);
+              }}
+              placeholder={indexPattern.title}
+              data-test-subj="editIndexPatternDisplayNameInput"
+            />
+          </EuiCompressedFormRow>
+        </EuiFlexItem>
+        {isDisplayNameDirty && (
+          <EuiFlexItem grow={false}>
+            <EuiSmallButton fill onClick={saveDisplayName} data-test-subj="saveDisplayNameButton">
+              {i18n.translate('indexPatternManagement.editIndexPattern.saveDisplayNameButton', {
+                defaultMessage: 'Save',
+              })}
+            </EuiSmallButton>
+          </EuiFlexItem>
+        )}
+      </EuiFlexGroup>
+    );
 
     const showTagsSection = Boolean(indexPattern.timeFieldName || (tags && tags.length > 0));
 
@@ -211,7 +292,7 @@ export const EditIndexPattern = withRouter(
         <FormattedMessage
           id="indexPatternManagement.editIndexPattern.timeFilterLabel.timeFilterDetail"
           defaultMessage="This page lists every field in the {indexPatternTitle} index and the field's associated core type as recorded by OpenSearch. To change a field type, use the OpenSearch"
-          values={{ indexPatternTitle: <strong>{indexPattern.title}</strong> }}
+          values={{ indexPatternTitle: <strong>{indexPattern.getDisplayName()}</strong> }}
         />
       );
 
@@ -219,7 +300,7 @@ export const EditIndexPattern = withRouter(
         <HeaderControl
           controls={[
             {
-              description: (descriptionText as unknown) as string,
+              description: descriptionText as unknown as string,
               links: [
                 {
                   href: docLinks.links.opensearch.indexTemplates.base,
@@ -289,6 +370,8 @@ export const EditIndexPattern = withRouter(
         />
         {showTagsSection && renderBadges()}
         {renderDescription()}
+        <EuiSpacer size="s" />
+        {renderDisplayNameEditor()}
         {conflictedFields.length > 0 && (
           <>
             <EuiSpacer />
@@ -319,6 +402,8 @@ export const EditIndexPattern = withRouter(
           {showTagsSection && renderBadges()}
           <EuiSpacer size="m" />
           {renderDescription()}
+          <EuiSpacer size="s" />
+          {renderDisplayNameEditor()}
           {conflictedFields.length > 0 && (
             <>
               <EuiSpacer />

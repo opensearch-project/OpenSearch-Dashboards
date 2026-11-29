@@ -33,6 +33,7 @@ describe('useDatasetFields', () => {
       meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
     } as any;
 
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, false));
 
     expect(result.current.allFields).toEqual([]);
@@ -41,6 +42,7 @@ describe('useDatasetFields', () => {
   });
 
   it('returns empty arrays when datasetType is undefined', () => {
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, undefined, true));
 
     expect(result.current.allFields).toEqual([]);
@@ -56,6 +58,7 @@ describe('useDatasetFields', () => {
       meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
     } as any;
 
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, true));
 
     // Wait for the async fetch to complete
@@ -72,6 +75,38 @@ describe('useDatasetFields', () => {
     expect(mockFetchFields).toHaveBeenCalledWith(mockBaseDataset);
   });
 
+  it('excludes nested and non-aggregatable date fields from dateFields', async () => {
+    // Mirrors an otel trace index: startTime/endTime are valid, events.time is a date
+    // inside a nested object and must not be offered as a time field.
+    const traceFields = [
+      { name: 'startTime', type: 'date', aggregatable: true },
+      { name: 'endTime', type: 'date', aggregatable: true },
+      {
+        name: 'events.time',
+        type: 'date',
+        aggregatable: false,
+        subType: { nested: { path: 'events' } },
+      },
+      { name: 'nonAggDate', type: 'date', aggregatable: false },
+    ];
+    const mockFetchFields = jest.fn().mockResolvedValue(traceFields);
+    const mockDatasetType = {
+      fetchFields: mockFetchFields,
+      supportedLanguages: () => ['PPL'],
+      meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
+    } as any;
+
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
+    const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, true));
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+      // allFields keeps everything; only dateFields is filtered for the time-field picker
+      expect(result.current.allFields).toEqual(traceFields);
+      expect(result.current.dateFields.map((f) => f.name)).toEqual(['startTime', 'endTime']);
+    });
+  });
+
   it('sets loading state during fetch', async () => {
     const mockFetchFields = jest.fn().mockImplementation(
       () =>
@@ -85,6 +120,7 @@ describe('useDatasetFields', () => {
       meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
     } as any;
 
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, true));
 
     // Loading state is managed internally, wait for completion
@@ -102,6 +138,7 @@ describe('useDatasetFields', () => {
       meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
     } as any;
 
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, true));
 
     await waitFor(() => {
@@ -119,6 +156,7 @@ describe('useDatasetFields', () => {
       meta: { isFieldLoadAsync: false, supportsTimeFilter: true },
     } as any;
 
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
     const { result } = renderHook(() => useDatasetFields(mockBaseDataset, mockDatasetType, true));
 
     await waitFor(() => {
@@ -137,6 +175,7 @@ describe('useDatasetFields', () => {
     } as any;
 
     const { result, rerender } = renderHook(
+      // @ts-expect-error TS2345 TODO(ts-error): fixme
       ({ dataset }) => useDatasetFields(dataset, mockDatasetType, true),
       {
         initialProps: { dataset: mockBaseDataset },
@@ -174,6 +213,7 @@ describe('useDatasetFields', () => {
     } as any;
 
     const { result, rerender } = renderHook(
+      // @ts-expect-error TS2345 TODO(ts-error): fixme
       ({ type }) => useDatasetFields(mockBaseDataset, type, true),
       {
         initialProps: { type: mockDatasetType1 },
@@ -203,6 +243,7 @@ describe('useDatasetFields', () => {
     } as any;
 
     const { result, rerender } = renderHook(
+      // @ts-expect-error TS2345 TODO(ts-error): fixme
       ({ supports }) => useDatasetFields(mockBaseDataset, mockDatasetType, supports),
       {
         initialProps: { supports: true },

@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { EuiFlexGroup, EuiFlexItem } from '@elastic/eui';
 import { SearchProps } from './explore_embeddable';
-import { VisualizationNoResults } from '../../../visualizations/public';
+import { VisualizationNoResults, VisualizationRequestError } from '../../../visualizations/public';
 // TODO: refactor it to now use legacy getServices
 import {
   getDocViewsRegistry,
@@ -15,9 +15,23 @@ import {
 import { DataTable } from '../components/data_table/data_table';
 import { TableVis } from '../components/visualizations/table/table_vis';
 import { TableChartStyle } from '../components/visualizations/table/table_vis_config';
-import { getLegacyDisplayedColumns } from '../helpers/data_table_helper';
+import { processDisplayedColumns } from '../helpers/use_displayed_columns';
 import { SAMPLE_SIZE_SETTING } from '../../common';
-import { EchartsRender } from '../components/visualizations/echarts_render';
+
+/** How many rows carry each field, as Discover counts them for its fields list. */
+const getFieldCounts = (rows: any[], indexPattern: NonNullable<SearchProps['indexPattern']>) => {
+  const fieldCounts: Record<string, number> = {};
+  for (const row of rows) {
+    const flattened =
+      typeof indexPattern.flattenHit === 'function'
+        ? indexPattern.flattenHit(row)
+        : (row?._source ?? {});
+    for (const fieldName of Object.keys(flattened)) {
+      fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
+    }
+  }
+  return fieldCounts;
+};
 
 interface ExploreEmbeddableProps {
   searchProps: SearchProps;
@@ -25,25 +39,26 @@ interface ExploreEmbeddableProps {
 
 export const ExploreEmbeddableComponent = ({ searchProps }: ExploreEmbeddableProps) => {
   const services = getServices();
-  const {
-    expressions: { ReactExpressionRenderer },
-  } = services;
 
   // Get docViewsRegistry for DataTable
   const docViewsRegistry = useMemo(() => getDocViewsRegistry(), []);
 
-  // Convert columns to LegacyDisplayedColumn format for DataTable
+  // Process the saved columns the way Discover's table does: drop columns that neither the
+  // dataset nor the returned rows have, falling back to _source, so a panel never shows only "-".
+  // The embeddable updates one searchProps object in place and renders it again, so the memo
+  // depends on the fields it reads, not on the object.
+  const { columns, indexPattern, rows } = searchProps;
   const displayedColumns = useMemo(() => {
-    if (!searchProps.columns || !searchProps.indexPattern) {
+    if (!columns || !indexPattern) {
       return [];
     }
-    return getLegacyDisplayedColumns(
-      searchProps.columns,
-      searchProps.indexPattern,
-      !searchProps.displayTimeColumn,
-      false // isShortDots
+    return processDisplayedColumns(
+      columns,
+      indexPattern,
+      services.uiSettings,
+      rows?.length ? { fieldCounts: getFieldCounts(rows, indexPattern) } : undefined
     );
-  }, [searchProps.columns, searchProps.indexPattern, searchProps.displayTimeColumn]);
+  }, [columns, indexPattern, rows, services.uiSettings]);
 
   // Get sample size from UI settings
   const sampleSize = services.uiSettings.get(SAMPLE_SIZE_SETTING);
@@ -81,6 +96,16 @@ export const ExploreEmbeddableComponent = ({ searchProps }: ExploreEmbeddablePro
   }, [searchProps]);
 
   const getEmbeddableContent = () => {
+    if (searchProps?.error) {
+      return (
+        <EuiFlexItem>
+          <VisualizationRequestError
+            error={searchProps.error.message || searchProps.error.name || 'An error occurred'}
+          />
+        </EuiFlexItem>
+      );
+    }
+
     if (searchProps?.rows?.length === 0) {
       return (
         <EuiFlexItem>
@@ -113,27 +138,17 @@ export const ExploreEmbeddableComponent = ({ searchProps }: ExploreEmbeddablePro
           columns={searchProps.tableData?.columns ?? []}
           rows={searchProps.tableData?.rows ?? []}
           styleOptions={searchProps.styleOptions as TableChartStyle}
+          variables={searchProps.variables}
           disableActions={true}
         />
       );
     }
 
-    if (searchProps.spec && !searchProps.spec.$schema) {
-      return (
-        <EchartsRender spec={searchProps.spec} onSelectTimeRange={searchProps.onSelectTimeRange} />
-      );
+    if (searchProps.chartRender) {
+      return searchProps.chartRender();
     }
 
-    return (
-      <ReactExpressionRenderer
-        expression={searchProps.expression ?? ''}
-        searchContext={searchProps.searchContext}
-        key={JSON.stringify(searchProps.searchContext) + searchProps.expression}
-        onEvent={(e) => {
-          searchProps.onExpressionEvent?.(e);
-        }}
-      />
-    );
+    return null;
   };
 
   return (
