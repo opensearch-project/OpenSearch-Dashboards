@@ -23,6 +23,7 @@ import {
   EuiText,
 } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
+import DOMPurify from 'dompurify';
 
 import './field_value_popover.scss';
 
@@ -80,8 +81,12 @@ export function FieldValuePopover({
       className={`dscFieldValuePopover__valueDisplay ${valueClassName}`.trim()}
       data-test-subj={dataTestSubj}
     >
-      {/* eslint-disable-next-line react/no-danger */}
-      {typeof value === 'string' ? <span dangerouslySetInnerHTML={{ __html: value }} /> : value}
+      {typeof value === 'string' ? (
+        // eslint-disable-next-line react/no-danger
+        <span dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(value) }} />
+      ) : (
+        value
+      )}
     </div>
   );
 

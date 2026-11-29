@@ -55,17 +55,17 @@ Then create the RPM from the built output if needed.
 
 ## 4. Configuration (opensearch_dashboards.yml)
 
-After installing the RPM, configure OpenSearch Dashboards to connect to your OpenSearch cluster. Place your settings in `/etc/opensearch-dashboards/opensearch_dashboards.yml` (or the equivalent path on your system). Example that matches your provided YAML:
+After installing the RPM, configure OpenSearch Dashboards to connect to your OpenSearch cluster. Place your settings in `/etc/opensearch-dashboards/opensearch_dashboards.yml` (or the equivalent path on your system).
 
 ```yaml
 server.port: 5601
 server.host: "0.0.0.0"
-status.allowAnonymous: true
 
 opensearch.hosts: [https://localhost:9200]
-opensearch.ssl.verificationMode: none
-opensearch.username: kibanaserver
-opensearch.password: kibanaserver
+opensearch.ssl.verificationMode: full
+opensearch.ssl.certificateAuthorities: ["/etc/opensearch-dashboards/certs/opensearch-ca.pem"]
+opensearch.username: "${OPENSEARCH_DASHBOARDS_USERNAME}"
+opensearch.password: "${OPENSEARCH_DASHBOARDS_PASSWORD}"
 opensearch.requestHeadersWhitelist: [authorization, securitytenant]
 
 opensearch_security.multitenancy.enabled: false
@@ -74,7 +74,7 @@ opensearch_security.readonly_mode.roles: [kibana_read_only]
 opensearch_security.cookie.secure: false
 ```
 
-Adjust `opensearch.hosts`, credentials, and security settings to match your OpenSearch cluster.
+Set `OPENSEARCH_DASHBOARDS_USERNAME` and `OPENSEARCH_DASHBOARDS_PASSWORD` in the Dashboards service environment. Use a hostname covered by the OpenSearch server certificate and point `opensearch.ssl.certificateAuthorities` to the CA that signed it.
 
 ## 5. Run OpenSearch Dashboards
 
