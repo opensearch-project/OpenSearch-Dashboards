@@ -58,7 +58,10 @@ describe('DefaultDiscoverTable', () => {
     };
   });
 
-  const getDefaultDiscoverTable = (hitsOverride?: OpenSearchSearchHit[], showPagination = false) => (
+  const getDefaultDiscoverTable = (
+    hitsOverride?: OpenSearchSearchHit[],
+    showPagination = false
+  ) => (
     // @ts-expect-error TS2769 TODO(ts-error): fixme
     <IntlProvider locale="en">
       <DefaultDiscoverTable
