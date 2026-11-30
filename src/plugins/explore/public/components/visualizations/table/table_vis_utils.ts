@@ -120,6 +120,14 @@ export const toGridSorting = (
 
 const isEmptyValue = (value: unknown) => value === null || value === undefined || value === '';
 
+const tableValueCollator = new Intl.Collator(undefined, { numeric: true });
+
+const toSortableNumber = (value: unknown): number => {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string' || value.trim() === '') return NaN;
+  return Number(value);
+};
+
 const toSortableTime = (value: unknown): number => {
   if (typeof value === 'number') return value;
   if (value instanceof Date) return value.getTime();
@@ -132,15 +140,15 @@ const toSortableTime = (value: unknown): number => {
  */
 export const compareTableValues = (a: unknown, b: unknown, schema?: VisFieldType): number => {
   if (schema === VisFieldType.Numerical) {
-    const nA = Number(a);
-    const nB = Number(b);
+    const nA = toSortableNumber(a);
+    const nB = toSortableNumber(b);
     if (Number.isFinite(nA) && Number.isFinite(nB)) return nA - nB;
   } else if (schema === VisFieldType.Date) {
     const tA = toSortableTime(a);
     const tB = toSortableTime(b);
     if (Number.isFinite(tA) && Number.isFinite(tB)) return tA - tB;
   }
-  return cellValueText(a).localeCompare(cellValueText(b), undefined, { numeric: true });
+  return tableValueCollator.compare(cellValueText(a), cellValueText(b));
 };
 
 /**

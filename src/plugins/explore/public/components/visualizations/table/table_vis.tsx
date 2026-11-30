@@ -76,13 +76,20 @@ export const TableVis = React.memo(
       sortedColumns.map(({ column }) => column)
     );
 
-    const [gridSortingColumns, setGridSortingColumns] = useState(() =>
-      toGridSorting(styleOptions?.sortColumns, sortedColumns)
+    const savedSortingColumns = useMemo(
+      () => toGridSorting(styleOptions?.sortColumns, sortedColumns),
+      [styleOptions?.sortColumns, sortedColumns]
     );
+    const [localSortingColumns, setLocalSortingColumns] = useState(savedSortingColumns);
+    const usesSavedSorting = onStyleChange !== undefined || disableActions === true;
 
     useEffect(() => {
-      setGridSortingColumns(toGridSorting(styleOptions?.sortColumns, sortedColumns));
-    }, [sortedColumns, styleOptions?.sortColumns]);
+      if (!usesSavedSorting) {
+        setLocalSortingColumns(savedSortingColumns);
+      }
+    }, [usesSavedSorting, savedSortingColumns]);
+
+    const gridSortingColumns = usesSavedSorting ? savedSortingColumns : localSortingColumns;
 
     // Update visibleColumns when sortedColumns changes, preserving user's visibility choices
     useEffect(() => {
@@ -178,6 +185,12 @@ export const TableVis = React.memo(
       return sortedColumns.map((col) => ({
         id: col.column,
         displayAsText: col.name,
+        schema:
+          col.schema === VisFieldType.Numerical
+            ? 'numeric'
+            : col.schema === VisFieldType.Date
+              ? 'datetime'
+              : undefined,
         actions: disableActions ? false : undefined,
         display: (
           <TableColumnHeader
@@ -230,7 +243,7 @@ export const TableVis = React.memo(
 
     const onSort = useCallback(
       (sortingColumns: EuiDataGridSorting['columns']) => {
-        setGridSortingColumns(sortingColumns);
+        setLocalSortingColumns(sortingColumns);
         onStyleChange?.({
           sortColumns: sortingColumns.flatMap(({ id, direction }) => {
             const name = sortedColumns.find((c) => c.column === id)?.name;
@@ -244,8 +257,15 @@ export const TableVis = React.memo(
     const sortingKey = JSON.stringify(gridSortingColumns);
 
     useEffect(() => {
+      setPagination((paginationState) => ({
+        ...paginationState,
+        pageIndex: 0,
+      }));
+    }, [sortingKey]);
+
+    useEffect(() => {
       setPagination({ pageIndex: 0, pageSize });
-    }, [filteredRows.length, pageSize, sortingKey]);
+    }, [filteredRows.length, pageSize]);
 
     const renderCellValue = useCallback(
       ({ rowIndex, columnId, setCellProps }: EuiDataGridCellValueElementProps) => {
