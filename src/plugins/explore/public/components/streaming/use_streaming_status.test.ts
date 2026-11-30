@@ -10,6 +10,7 @@ let mockActiveTabId = 'logs';
 const mockTabKeys: Record<string, string | undefined> = {
   statistics: 'stats-key',
   visualization: 'tab-key',
+  finished: 'finished-key',
   logs: undefined,
 };
 
@@ -38,6 +39,7 @@ const statusMap: Record<string, unknown> = {
   'results-key': { streaming: { isPolling: true, fractionDone: 0.4 } },
   'tab-key': { status: 'ready' },
   'stats-key': { streaming: { isPolling: false, fractionDone: 0.8, aborted: true } },
+  'finished-key': { streaming: { isPolling: false, fractionDone: 1 } },
 };
 
 jest.mock('react', () => ({
@@ -121,6 +123,16 @@ describe('usePageStreamingStatus', () => {
 
     expect(cacheKey).toBe('stats-key');
     expect(streaming).toEqual(expect.objectContaining({ aborted: true, fractionDone: 0.8 }));
+    expect(isPolling).toBe(false);
+  });
+
+  it("stays on the tab's query once it finishes, even while the results query still runs", () => {
+    // The tab shows the aggregation, so the bar ends with it; Stop stays offered for the rest.
+    mockActiveTabId = 'finished';
+
+    const { cacheKey, isPolling } = usePageStreamingStatus();
+
+    expect(cacheKey).toBe('finished-key');
     expect(isPolling).toBe(false);
   });
 

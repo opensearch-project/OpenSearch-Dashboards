@@ -1817,7 +1817,9 @@ describe('Query Actions - Comprehensive Test Suite', () => {
         const dispatch = await run();
 
         expect(tabStreams()).toHaveLength(1);
-        const [{ queryString }] = tabStreams();
+        const [{ queryString, runningResult }] = tabStreams();
+        // Its values are replaced, not extended, so a stopped run must not keep them.
+        expect(runningResult).toBe(true);
         expect(queryString).toContain('WHERE `ts` >=');
         expect(queryString).toMatch(/\| stats avg\(bytes\)$/);
         expect(ranOnStandardPath(dispatch)).toBe(false);
@@ -1828,6 +1830,28 @@ describe('Query Actions - Comprehensive Test Suite', () => {
 
         expect(tabStreams()).toHaveLength(0);
         expect(ranOnStandardPath(dispatch)).toBe(true);
+      });
+
+      it('is stopped with the rest of the run', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+        const abortTab = jest.fn();
+        streamSpy.mockImplementation(
+          ((args: any) => () =>
+            Object.assign(
+              args.cacheKey === TAB_QUERY ? new Promise(() => {}) : Promise.resolve({}),
+              {
+                abort: args.cacheKey === TAB_QUERY ? abortTab : jest.fn(),
+              }
+            )) as any
+        );
+
+        void run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(tabStreams()).toHaveLength(1);
+
+        abortAllStreamingQueries();
+
+        expect(abortTab).toHaveBeenCalledTimes(1);
       });
 
       it('re-runs it on the standard path when the engine cannot stream', async () => {

@@ -22,7 +22,7 @@ const LONG_NUMERALS_SETTING = 'data:withLongNumerals';
 import { QueryExecutionStatus, QueryResultStatus, StreamingQueryStatus } from '../types';
 import { RootState } from '../store';
 import { setIndividualQueryStatus } from '../slices/query_editor/query_editor_slice';
-import { setResults } from '../slices';
+import { clearResultsByKey, setResults } from '../slices';
 import { snapshotToHistogramBuckets } from '../../streaming/snapshot_to_histogram';
 import { StreamRowAccumulator } from '../../streaming/stream_row_accumulator';
 import { FieldValueFormatter, snapshotToSearchResult } from '../../streaming/snapshot_to_result';
@@ -47,6 +47,12 @@ export interface ExecuteStreamingQueryArgs {
    * query is the aggregation (`… | stats count() by span(field, interval)`).
    */
   asHistogram?: { aggId: string };
+  /**
+   * The rows are an aggregation's running values, which the final result replaces rather than
+   * extends, so they are never kept as an answer: they are cleared when the run is stopped or fails,
+   * and a run that cannot finish falls back to the standard path.
+   */
+  runningResult?: boolean;
   dataSourceId?: string;
   onFirstRows?: () => void;
 }
@@ -103,6 +109,7 @@ export const executeStreamingQuery = createAsyncThunk<
       queryString,
       indexName,
       asHistogram,
+      runningResult,
       dataSourceId,
       isCurrent,
       onFirstRows,
@@ -198,12 +205,17 @@ export const executeStreamingQuery = createAsyncThunk<
       );
     };
 
+    const dropRunningResult = () => {
+      if (runningResult && (!isCurrent || isCurrent())) dispatch(clearResultsByKey(cacheKey));
+    };
+
     /**
      * Marks the query as no longer in flight, preserving the counts already shown. Every exit path
      * must call this: `isPolling` drives the elapsed timer, progress bar and Stop button.
      */
     const finalise = (aborted = false, interrupted = false) => {
       if (isCurrent && !isCurrent()) return;
+      if (aborted || interrupted) dropRunningResult();
       dispatch(
         setIndividualQueryStatus({
           cacheKey,
@@ -240,6 +252,7 @@ export const executeStreamingQuery = createAsyncThunk<
      */
     const failWith = (error: NonNullable<QueryResultStatus['error']>) => {
       if (isCurrent && !isCurrent()) return;
+      dropRunningResult();
       dispatch(
         setIndividualQueryStatus({
           cacheKey,
@@ -354,8 +367,10 @@ export const executeStreamingQuery = createAsyncThunk<
       // When nothing is on screen, the caller can re-run on the non-streaming path instead of showing
       // a failure. A job can publish snapshots without rows for a while, e.g. a sort that returns
       // rows only at the end, or a user allowed to submit but not to fetch (403 on every poll).
-      const onScreen = asHistogram ? bucketsShown : rows.heldRows.length > 0;
+      // Running values are not results, so a run that cannot finish re-runs on the standard path.
+      const onScreen = asHistogram ? bucketsShown : !runningResult && rows.heldRows.length > 0;
       const canFallBack = !onScreen && (!isCurrent || isCurrent());
+      if (canFallBack) dropRunningResult();
       if (error instanceof PPLStreamJobNotFoundError) {
         // Lost with its node, since `keep_alive` only starts once a job finishes. Already gone, so
         // there is nothing to release.

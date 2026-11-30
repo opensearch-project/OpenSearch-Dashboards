@@ -847,6 +847,7 @@ export const executeQueries = createAsyncThunk<
           queryString: streamingQuery,
           indexName: query.dataset?.title,
           dataSourceId: query.dataset?.dataSource?.id,
+          runningResult: true,
           isCurrent: () => isCurrentStreamingRun(cacheKey, token),
         })
       );
