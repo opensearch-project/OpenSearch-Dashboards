@@ -27,6 +27,12 @@ import { Subject, Subscription } from 'rxjs';
 // Mock the query actions
 jest.mock('../state_management/actions/query_actions', () => ({
   executeQueries: jest.fn().mockReturnValue({ type: 'EXECUTE_QUERIES' }),
+  defaultPrepareQueryString: jest.fn(() => 'results-key'),
+}));
+
+let mockStreamingKeys: string[] = [];
+jest.mock('../streaming/streaming_abort_registry', () => ({
+  isStreamingQueryAbortable: (cacheKey: string) => mockStreamingKeys.includes(cacheKey),
 }));
 
 jest.mock('../state_management/slices', () => ({
@@ -46,6 +52,7 @@ interface MockRootState {
   query: QueryState;
   ui: any;
   results: any;
+  queryEditor?: any;
 }
 
 describe('useTimefilterSubscription', () => {
@@ -93,6 +100,7 @@ describe('useTimefilterSubscription', () => {
         query: queryReducer,
         ui: uiReducer,
         results: resultsReducer,
+        queryEditor: (state = initialState.queryEditor ?? { queryStatusMap: {} }) => state,
       },
       preloadedState,
     });
@@ -163,6 +171,96 @@ describe('useTimefilterSubscription', () => {
       expect(mockClearQueryStatusMap).toHaveBeenCalledTimes(3);
       expect(mockExecuteQueries).toHaveBeenCalledTimes(3);
       expect(mockDispatch).toHaveBeenCalledTimes(9); // 3 actions × 3 events
+    });
+  });
+
+  // A refresh interval shorter than the query would otherwise supersede every run before it renders.
+  describe('while the results query is still streaming', () => {
+    const withStreaming = (streaming: Record<string, unknown>) =>
+      ({
+        query: {
+          ...queryInitialState,
+          query: 'source=logs',
+          language: 'PPL',
+          dataset: { id: 'test-dataset', title: 'Test Dataset', type: 'INDEX_PATTERN' },
+        },
+        queryEditor: { queryStatusMap: { 'results-key': { streaming } } },
+      }) as any;
+
+    beforeEach(() => {
+      mockStreamingKeys = ['results-key'];
+    });
+
+    afterEach(() => {
+      mockStreamingKeys = [];
+    });
+
+    it('skips the refresh while rows are still arriving, and resumes once the run ends', () => {
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: true, rowsFetched: 40, total: 500 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).not.toHaveBeenCalled();
+      expect(mockClearResults).not.toHaveBeenCalled();
+
+      mockStreamingKeys = [];
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips while nothing has rendered yet, before the total is known', () => {
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: true, rowsFetched: 0, total: 0 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).not.toHaveBeenCalled();
+    });
+
+    // A slow query: the client has read every row produced so far, but more are coming.
+    it('skips while the client has caught up with a query that is still producing rows', () => {
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: true, rowsFetched: 40, total: 40 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).not.toHaveBeenCalled();
+    });
+
+    it('refreshes once the run has finished', () => {
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: false, rowsFetched: 40, total: 40 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).toHaveBeenCalledTimes(1);
+    });
+
+    // No client-side row cap: a run that is still polling may still add rows, however many it shows.
+    it('skips while polling, however many rows the table already shows', () => {
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: true, rowsFetched: 250000, total: 250000 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).not.toHaveBeenCalled();
+    });
+
+    it('still refreshes while some other query streams', () => {
+      mockStreamingKeys = ['another-key'];
+      renderHookWithProvider(
+        mockServices,
+        withStreaming({ isPolling: true, rowsFetched: 40, total: 500 })
+      );
+
+      autoRefreshSubject.next({});
+      expect(mockExecuteQueries).toHaveBeenCalledTimes(1);
     });
   });
 

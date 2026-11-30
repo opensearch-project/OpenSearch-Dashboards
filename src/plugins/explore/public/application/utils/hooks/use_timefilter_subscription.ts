@@ -4,12 +4,30 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector, useDispatch, useStore } from 'react-redux';
 import { ExploreServices } from '../../../types';
 import { RootState } from '../state_management/store';
-import { executeQueries } from '../state_management/actions/query_actions';
+import {
+  defaultPrepareQueryString,
+  executeQueries,
+} from '../state_management/actions/query_actions';
 import { clearQueryStatusMap, clearResults } from '../state_management/slices';
 import { datasetRequiresExplicitRun } from '../requires_explicit_run';
+import { isStreamingQueryAbortable } from '../streaming/streaming_abort_registry';
+
+// A refresh would supersede the run, and with an interval shorter than the query nothing would
+// ever render. So refreshes wait while the run is still polling: rows may still arrive, even when
+// the client has caught up with what the query has produced so far.
+const isTableStillFilling = (state: RootState): boolean => {
+  let cacheKey: string;
+  try {
+    cacheKey = defaultPrepareQueryString(state.query);
+  } catch {
+    return false;
+  }
+  if (!isStreamingQueryAbortable(cacheKey)) return false;
+  return Boolean(state.queryEditor?.queryStatusMap?.[cacheKey]?.streaming?.isPolling);
+};
 
 /**
  * Hook to handle auto-refresh subscription only.
@@ -21,6 +39,7 @@ import { datasetRequiresExplicitRun } from '../requires_explicit_run';
  */
 export const useTimefilterSubscription = (services: ExploreServices) => {
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
   const query = useSelector((state: RootState) => state.query);
   const hasRunCurrentQuery = useSelector(
     (state: RootState) =>
@@ -37,7 +56,7 @@ export const useTimefilterSubscription = (services: ExploreServices) => {
     const subscription = services.data.query.timefilter.timefilter
       .getAutoRefreshFetch$()
       .subscribe(() => {
-        if (!query.dataset) return;
+        if (!query.dataset || isTableStillFilling(store.getState())) return;
         if (
           !hasRunCurrentQueryRef.current &&
           datasetRequiresExplicitRun(services.data.query.queryString, query.dataset)
@@ -53,5 +72,5 @@ export const useTimefilterSubscription = (services: ExploreServices) => {
     return () => {
       subscription.unsubscribe();
     };
-  }, [services, dispatch, query]);
+  }, [services, dispatch, store, query]);
 };
