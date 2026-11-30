@@ -65,6 +65,7 @@ import {
   buildSQLTopBreakdownQuery,
   processRawResultsForHistogram,
   createHistogramConfigWithInterval,
+  queryHasRunningAggregation,
   queryIsAggregation,
   queryIsBucketCountable,
 } from './utils';
@@ -412,6 +413,46 @@ const getStreamingConfig = async (
     // because the fallback is otherwise indistinguishable from streaming simply being disabled.
     // eslint-disable-next-line no-console
     console.warn('[STREAMING] Falling back to the non-streaming path:', error);
+    return undefined;
+  }
+};
+
+/**
+ * The streaming query for a tab's aggregation, or undefined to run it on the standard path. Only a
+ * query whose running result the engine reports is streamed: every other aggregation arrives whole
+ * either way, and the standard path cancels it on the cluster when stopped, which releasing an
+ * async job does not (opensearch-project/sql#6004).
+ */
+const getStreamingTabQuery = (
+  state: RootState,
+  services: ExploreServices,
+  flavorId: ExploreFlavor | null,
+  tabQueryString: string
+): string | undefined => {
+  try {
+    const query = state.query;
+    const engineType = query.dataset?.dataSource?.engineType ?? query.dataset?.dataSource?.type;
+    if (
+      flavorId === ExploreFlavor.Metrics ||
+      !queryHasRunningAggregation(tabQueryString) ||
+      !isStreamingEligible(services, {
+        language: query.language,
+        engineType,
+        datasetType: query.dataset?.type,
+      })
+    ) {
+      return undefined;
+    }
+    return enrichStreamingQuery({
+      queryString: tabQueryString,
+      timeFieldName: query.dataset?.timeFieldName,
+      timeRange: services.data.query.timefilter.timefilter.getTime(),
+      engineType,
+      skipDefaultSort: true,
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[STREAMING] Running the tab query on the non-streaming path:', error);
     return undefined;
   }
 };
@@ -788,30 +829,41 @@ export const executeQueries = createAsyncThunk<
       activeTabCacheKey !== defaultCacheKey &&
       !results[activeTabCacheKey];
 
+    // For tabs, the cache key IS the query string. Dispatched synchronously either way, so the tab
+    // reports LOADING before the run's own status is cleared below.
+    const runTabQuery = (cacheKey: string) => {
+      const standard = () =>
+        dispatch(executeTabQuery({ services, cacheKey, queryString: cacheKey }));
+      const streamingQuery = getStreamingTabQuery(state, services, flavorId, cacheKey);
+      if (!streamingQuery) return standard();
+
+      const token = {};
+      let abortTab: () => void = () => undefined;
+      registerStreamingAbort(cacheKey, () => abortTab(), token);
+      const run = dispatch(
+        executeStreamingQuery({
+          services,
+          cacheKey,
+          queryString: streamingQuery,
+          indexName: query.dataset?.title,
+          dataSourceId: query.dataset?.dataSource?.id,
+          isCurrent: () => isCurrentStreamingRun(cacheKey, token),
+        })
+      );
+      abortTab = () => run.abort();
+      return run
+        .finally(() => unregisterStreamingAbort(cacheKey, token))
+        .then((outcome) => (isStreamUnavailable(outcome) ? standard() : outcome));
+    };
+
     // Execute visualization tab query independently
     if (needsVisualizationTabQuery) {
-      tabPromises.push(
-        dispatch(
-          executeTabQuery({
-            services,
-            cacheKey: visualizationTabCacheKey,
-            queryString: visualizationTabCacheKey, // For tabs, cache key IS the query string
-          })
-        )
-      );
+      tabPromises.push(runTabQuery(visualizationTabCacheKey));
     }
 
     // Execute active tab query if needed and different from default and visualization tab
     if (needsActiveTabQuery) {
-      tabPromises.push(
-        dispatch(
-          executeTabQuery({
-            services,
-            cacheKey: activeTabCacheKey,
-            queryString: activeTabCacheKey, // For tabs, cache key IS the query string
-          })
-        )
-      );
+      tabPromises.push(runTabQuery(activeTabCacheKey));
     }
   } finally {
     // Each tab query now counts as LOADING under its own key, so the run's status can go. That

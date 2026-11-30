@@ -155,6 +155,30 @@ describe('Utils - Histogram Breakdown Support', () => {
     });
   });
 
+  describe('queryHasRunningAggregation', () => {
+    it.each([
+      'source=logs | stats avg(bytes), sum(bytes)',
+      'source=logs | where status = 500 | stats count() as errors',
+      'source=logs | STATS max(bytes)',
+      // A `by` inside a string is not a grouping clause.
+      "source=logs | where message = 'sent by host' | stats count()",
+    ])('streams %s', (query) => {
+      expect(utils.queryHasRunningAggregation(query)).toBe(true);
+    });
+
+    it.each([
+      'source=logs | stats count() by status',
+      'source=logs | stats count() by span(@timestamp, 1h)',
+      // The last stage is not the aggregation, so the engine computes on top of it.
+      'source=logs | stats count() as c | eval d = c * 2',
+      'source=logs | eventstats count()',
+      'source=logs | fields host, bytes',
+      'source=logs',
+    ])('does not stream %s', (query) => {
+      expect(utils.queryHasRunningAggregation(query)).toBe(false);
+    });
+  });
+
   describe('queryIsAggregation', () => {
     it.each([
       'source=logs | stats count() by status',
