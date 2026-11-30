@@ -19,13 +19,24 @@ import {
   defaultAggregationFor,
   pplVisualBuilder,
 } from './visual_builder_language';
-import { PPLBuilderState, emptyState } from './types';
+import { Aggregation, PPLBuilderState, WhereFilter, emptyState } from './types';
 import { SearchBox } from './search_box';
 import { AggregationRow } from './aggregation_row';
 import { SortRow } from './sort_row';
 import { GroupByRow } from './group_by_row';
 import { WhereRow } from './where_row';
 import { AddMetricMenu } from './add_metric_menu';
+import {
+  BuilderProfile,
+  ProfileFilterPreset,
+  activeScopeId,
+  applyScope,
+  availableFor,
+  isScopeFilter,
+  prioritizeFields,
+} from './builder_profile';
+import { QuickFilterMenu, ScopeSwitch } from './profile_controls';
+import { FieldLabelContext, createFieldLabeler } from './field_labels';
 import { useFieldData } from './use_field_data';
 import { useDatasetContext } from '../../../context';
 import { ControlGroup, GhostAddButton } from '../../../components/query_builder';
@@ -40,6 +51,8 @@ interface PPLBuilderProps {
   fieldsRefreshKey?: string | null;
   onQueryChange: (query: string, state: PPLBuilderState) => void;
   onRun?: () => void;
+  /** Curates the builder for one kind of data: scope switch, quick filters, metrics, fields. */
+  profile?: BuilderProfile;
 }
 
 const CHART_BAR_TARGET = 15;
@@ -51,6 +64,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   fieldsRefreshKey,
   onQueryChange,
   onRun,
+  profile,
 }) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { dataset: contextDataset } = useDatasetContext();
@@ -71,6 +85,30 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     isUntypedSourceField,
     getValues,
   } = useFieldData(dataset, { getFields: language.getFields, refreshKey: fieldsRefreshKey });
+
+  // A profile puts the fields that matter for its data first and offers only presets whose
+  // fields the dataset has.
+  const pickerFieldNames = useMemo(
+    () => (profile ? prioritizeFields(fieldNames, profile.fieldPriority) : fieldNames),
+    [profile, fieldNames]
+  );
+  const pickerGroupByNames = useMemo(
+    () =>
+      profile ? prioritizeFields(groupByFieldNames, profile.groupBySuggestions) : groupByFieldNames,
+    [profile, groupByFieldNames]
+  );
+  const profileScopes = useMemo(
+    () => (profile ? availableFor(profile.scopes, fieldNames) : []),
+    [profile, fieldNames]
+  );
+  const profileFilterPresets = useMemo(
+    () => (profile ? availableFor(profile.filterPresets, fieldNames) : []),
+    [profile, fieldNames]
+  );
+  const profileMeasures = useMemo(
+    () => (profile ? availableFor(profile.measures, fieldNames) : undefined),
+    [profile, fieldNames]
+  );
 
   const deriveAutoInterval = useCallback((): string => {
     if (!dataset?.timeFieldName) return '1m';
@@ -160,8 +198,44 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     [onRun]
   );
 
+  const activeScope = useMemo(
+    () => (profile ? activeScopeId(profileScopes, state.filters) : undefined),
+    [profile, profileScopes, state.filters]
+  );
+  const isScopeChip = useCallback(
+    (filter: WhereFilter) => !!profile && isScopeFilter(profileScopes, activeScope, filter),
+    [profile, profileScopes, activeScope]
+  );
+  const fieldLabeler = useMemo(() => createFieldLabeler(profile?.fieldLabels), [profile]);
+  const onScopeChange = useCallback(
+    (scopeId: string) =>
+      dispatch({
+        type: 'INIT',
+        state: { ...state, filters: applyScope(profileScopes, state.filters, scopeId) },
+      }),
+    [profileScopes, state]
+  );
+  const onAddQuickFilter = useCallback(
+    (preset: ProfileFilterPreset) => dispatch({ type: 'ADD_FILTER', filter: preset.filter }),
+    []
+  );
+  const onAddMeasure = useCallback(
+    (agg: Partial<Aggregation>) => dispatch({ type: 'ADD_AGGREGATION', agg }),
+    []
+  );
+
   const builder = (
     <div className="plqBuilder" data-test-subj="pplBuilder" onKeyDown={onKeyDown}>
+      {profile && activeScope && profileScopes.length > 1 && (
+        <div className="plqRow">
+          <ScopeSwitch
+            label={profile.scopeLabel}
+            scopes={profileScopes}
+            activeId={activeScope}
+            onChange={onScopeChange}
+          />
+        </div>
+      )}
       <div className="plqRow">
         <span className="plqRow__label">
           {i18n.translate('explore.pplBuilder.searchFor', { defaultMessage: 'Search for' })}
@@ -169,7 +243,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         <div className="plqSearchBoxWrap">
           <SearchBox
             value={state.searchExpression}
-            fieldNames={fieldNames}
+            fieldNames={pickerFieldNames}
+            placeholder={profile?.searchPlaceholder}
             onRequestValues={getValues}
             onChange={onSearchChange}
             onRun={onRun}
@@ -182,12 +257,14 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       <div className="plqRow plqRow--builder">
         <WhereRow
           filters={state.filters}
-          fieldNames={fieldNames}
+          fieldNames={pickerFieldNames}
           getFieldType={getFieldType}
           isUntypedSourceField={isUntypedSourceField}
           getValues={getValues}
           dispatch={dispatch}
+          isHidden={profile ? isScopeChip : undefined}
         />
+        {profile && <QuickFilterMenu presets={profileFilterPresets} onAdd={onAddQuickFilter} />}
 
         {hasAggregation ? (
           <ControlGroup
@@ -209,12 +286,16 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             ))}
             <AddMetricMenu
               hasMetrics
+              measures={profileMeasures}
+              onAddMeasure={onAddMeasure}
               onAdd={(fn) => dispatch({ type: 'ADD_AGGREGATION', agg: { fn } })}
               dataTestSubj="pplBuilderAddAggregation"
             />
           </ControlGroup>
         ) : (
           <AddMetricMenu
+            measures={profileMeasures}
+            onAddMeasure={onAddMeasure}
             onAdd={(fn) => dispatch({ type: 'ADD_AGGREGATION', agg: { fn } })}
             dataTestSubj="pplBuilderAddAggregation"
           />
@@ -223,7 +304,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         {showGroupBy ? (
           <GroupByRow
             groupBy={state.groupBy}
-            options={groupByFieldNames}
+            options={pickerGroupByNames}
             timeFieldName={timeFieldName}
             autoInterval={autoInterval}
             onAddSpan={addSpan}
@@ -246,5 +327,9 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   );
 
   // The rows' menus read the language's options from this context.
-  return <VisualBuilderContext.Provider value={language}>{builder}</VisualBuilderContext.Provider>;
+  return (
+    <VisualBuilderContext.Provider value={language}>
+      <FieldLabelContext.Provider value={fieldLabeler}>{builder}</FieldLabelContext.Provider>
+    </VisualBuilderContext.Provider>
+  );
 };

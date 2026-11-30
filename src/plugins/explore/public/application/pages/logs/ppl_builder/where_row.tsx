@@ -16,6 +16,7 @@ import {
   filterOperatorsFor,
   useVisualBuilder,
 } from './visual_builder_language';
+import { useFieldLabel } from './field_labels';
 import {
   ControlGroup,
   GhostAddButton,
@@ -31,6 +32,8 @@ interface WhereRowProps {
   isUntypedSourceField?: (field: string) => boolean;
   getValues: (field: string, searchTerm?: string) => Promise<string[]>;
   dispatch: React.Dispatch<BuilderAction>;
+  /** Filters another control already shows (a profile's scope); they get no chip. */
+  isHidden?: (filter: WhereFilter) => boolean;
 }
 
 const NOT_FROM_SOURCE = () => false;
@@ -88,15 +91,19 @@ const AddFilterMenu: React.FC<{
 }> = ({ fieldNames, onPick, anchor }) => {
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const fieldLabel = useFieldLabel();
   const options: SearchMenuOption[] = useMemo(
     () =>
       fieldNames.map((field) => ({
         key: field,
-        label: field,
+        label: fieldLabel(field),
+        // A plain name keeps the field's path next to it, and search matches either.
+        description: fieldLabel(field) !== field ? field : undefined,
+        filterText: fieldLabel(field) !== field ? `${fieldLabel(field)} ${field}` : undefined,
         onSelect: () => onPickRef.current(field),
         dataTestSubj: `pplBuilderFilterFieldOption-${field}`,
       })),
-    [fieldNames]
+    [fieldNames, fieldLabel]
   );
   return (
     <SearchPopoverMenu
@@ -454,6 +461,7 @@ const WhereChip: React.FC<{
   dispatch,
 }) => {
   const language = useVisualBuilder();
+  const fieldLabel = useFieldLabel();
   // Use this chip's field type so the tooltip quotes values as the query does.
   const tooltip =
     language.filterText(filter, () => fieldType) ??
@@ -485,7 +493,7 @@ const WhereChip: React.FC<{
           <EuiToolTip content={tooltip} position="top">
             <ChipCaretButton
               className="plqWhereChip__field"
-              label={filter.field}
+              label={fieldLabel(filter.field)}
               ariaLabel={i18n.translate('explore.pplBuilder.filterFieldFor', {
                 defaultMessage: 'Field for filter {index}',
                 values: { index: index + 1 },
@@ -529,6 +537,7 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   isUntypedSourceField = NOT_FROM_SOURCE,
   getValues,
   dispatch,
+  isHidden,
 }) => {
   const language = useVisualBuilder();
   const addFilter = (field: string) => {
@@ -539,7 +548,10 @@ export const WhereRow: React.FC<WhereRowProps> = ({
     dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
   };
 
-  if (filters.length === 0) {
+  // Filters a profile's scope control stands for aren't shown again as chips.
+  const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
+
+  if (visibleCount === 0) {
     return (
       <span className="plqWhere" data-test-subj="pplBuilderWhere">
         <AddFilterMenu
@@ -563,19 +575,21 @@ export const WhereRow: React.FC<WhereRowProps> = ({
       label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
       dataTestSubj="pplBuilderWhere"
     >
-      {filters.map((filter, index) => (
-        <WhereChip
-          key={filter.id}
-          filter={filter}
-          index={index}
-          fieldType={getFieldType(filter.field)}
-          fieldNames={fieldNames}
-          getFieldType={getFieldType}
-          isUntypedSourceField={isUntypedSourceField}
-          getValues={getValues}
-          dispatch={dispatch}
-        />
-      ))}
+      {filters.map((filter, index) =>
+        isHidden?.(filter) ? null : (
+          <WhereChip
+            key={filter.id}
+            filter={filter}
+            index={index}
+            fieldType={getFieldType(filter.field)}
+            fieldNames={fieldNames}
+            getFieldType={getFieldType}
+            isUntypedSourceField={isUntypedSourceField}
+            getValues={getValues}
+            dispatch={dispatch}
+          />
+        )
+      )}
       <AddFilterMenu
         fieldNames={fieldNames}
         onPick={addFilter}

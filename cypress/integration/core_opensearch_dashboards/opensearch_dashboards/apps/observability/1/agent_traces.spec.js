@@ -204,6 +204,72 @@ const agentTracesTestSuite = () => {
       );
     });
 
+    describe('query builder', () => {
+      const switchToBuilder = () => {
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilder').should('be.visible');
+      };
+
+      it('toggles between Code and Builder', () => {
+        selectDatasetAndWaitForData();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+      });
+
+      it('scopes to agent spans and offers token metrics', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderScope-agent').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-inputTokens')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderAddGroupBy').click();
+        cy.getElementByTestId('pplBuilderFieldOption-attributes.gen_ai.request.model')
+          .should('be.visible')
+          .click();
+        cy.get('body').type('{esc}');
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+
+        cy.getElementByTestId('agentTracesTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Visualization');
+      });
+
+      it('collapses the metrics bar and shows the Visualization tab for an aggregation', () => {
+        selectDatasetAndWaitForData();
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
+
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderAgg-0').should('be.visible');
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+
+        cy.getElementByTestId('agentTracesTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Visualization');
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('not.exist');
+
+        // Dropping the aggregation brings the metrics bar back.
+        cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
+      });
+    });
+
     it('should switch to Visualization tab and render chart with stats query', () => {
       selectDatasetAndWaitForData();
       enterStatsQueryAndRunIt();

@@ -1,0 +1,132 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { EuiFlexGroup, EuiFlexItem, EuiPanel, EuiProgress } from '@elastic/eui';
+import {
+  AGENT_TRACES_PROFILE,
+  ModeButtonGroup,
+  PPLBuilder,
+  pplVisualBuilder,
+  useBuilderMode,
+} from '../../../../explore/public';
+import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
+import { AgentTracesServices } from '../../types';
+import { QueryPanelEditor } from './query_panel_editor';
+import { QueryPanelWidgets } from './query_panel_widgets';
+import { QueryPanelGeneratedQuery } from './query_panel_generated_query';
+import { usePPLExecuteQueryAction } from './actions/ppl_execute_query_action';
+import {
+  useEditorRef,
+  useEditorText,
+  useSetEditorText,
+  useSetEditorTextWithQuery,
+} from '../../application/hooks';
+import { useDatasetContext } from '../../application/context';
+import {
+  selectIsLoading,
+  selectIsPromptEditorMode,
+  selectPromptToQueryIsLoading,
+  selectQueryString,
+} from '../../application/utils/state_management/selectors';
+import { setIsQueryEditorDirty } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
+import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor';
+import './query_panel.scss';
+
+/**
+ * Agent Traces query panel with the Code / Builder toggle, behind
+ * `explore.tracesQueryBuilder.enabled`. The mode and draft handling is Explore's
+ * `useBuilderMode`, the same as the Logs and Traces pages, driven by this plugin's own editor hooks.
+ */
+export const QueryBuilderPanel: React.FC = () => {
+  const { services } = useOpenSearchDashboards<AgentTracesServices>();
+  const dispatch = useDispatch();
+  const { dataset } = useDatasetContext();
+  const queryIsLoading = useSelector(selectIsLoading);
+  const promptToQueryIsLoading = useSelector(selectPromptToQueryIsLoading);
+  const isLoading = queryIsLoading || promptToQueryIsLoading;
+  const isPromptMode = useSelector(selectIsPromptEditorMode);
+  const reduxQuery = useSelector(selectQueryString);
+
+  const editorRef = useEditorRef();
+  const getEditorText = useEditorText();
+  const setEditorText = useSetEditorText();
+  const setEditorTextWithQuery = useSetEditorTextWithQuery();
+  usePPLExecuteQueryAction(setEditorTextWithQuery);
+
+  const markEditorDirty = useCallback(() => dispatch(setIsQueryEditorDirty(true)), [dispatch]);
+
+  const {
+    showBuilder,
+    builderKey,
+    builderState,
+    mode,
+    mountedBuilderLanguage,
+    builderQueryRef,
+    onBuilderChange,
+    handleModeChange,
+    builderDisabled,
+    modeToggleTooltip,
+  } = useBuilderMode({
+    language: pplVisualBuilder,
+    reduxQuery,
+    isPromptMode,
+    isCodeOnlyLanguage: false,
+    editor: { editorRef, getEditorText, setEditorText },
+    queryString: services.data.query.queryString,
+    onDraftChange: markEditorDirty,
+  });
+
+  // Cmd/Ctrl+Enter runs the current draft.
+  const handleRun = useCallback(() => {
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
+    dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
+  }, [dispatch, services, builderQueryRef]);
+
+  return (
+    <EuiPanel paddingSize="s" borderRadius="none" className="agentTracesQueryPanel">
+      <QueryPanelWidgets />
+      <EuiFlexGroup gutterSize="s" alignItems="flexStart" responsive={false}>
+        <EuiFlexItem>
+          {showBuilder ? (
+            <PPLBuilder
+              key={builderKey}
+              initialState={builderState}
+              language={mountedBuilderLanguage}
+              datasetOverride={dataset}
+              onQueryChange={onBuilderChange}
+              onRun={handleRun}
+              profile={AGENT_TRACES_PROFILE}
+            />
+          ) : (
+            <div className="agentTracesQueryPanel__editorsWrapper">
+              <QueryPanelEditor />
+              <QueryPanelGeneratedQuery />
+            </div>
+          )}
+        </EuiFlexItem>
+        {!isPromptMode && (
+          <EuiFlexItem grow={false}>
+            <ModeButtonGroup
+              mode={mode}
+              onChange={handleModeChange}
+              builderDisabled={builderDisabled}
+              tooltip={modeToggleTooltip}
+            />
+          </EuiFlexItem>
+        )}
+      </EuiFlexGroup>
+      {isLoading && (
+        <EuiProgress
+          size="xs"
+          color="accent"
+          position="absolute"
+          data-test-subj="agentTracesQueryPanelIsLoading"
+        />
+      )}
+    </EuiPanel>
+  );
+};

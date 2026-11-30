@@ -9,6 +9,11 @@ import { StatisticsTab } from './statistics_tab';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 
 const mockUseTabResults = jest.fn();
+const mockUseFlavorId = jest.fn();
+
+jest.mock('../../helpers/use_flavor_id', () => ({
+  useFlavorId: () => mockUseFlavorId(),
+}));
 
 jest.mock('./action_bar/action_bar', () => ({
   ActionBar: () => <div data-testid="mocked-action-bar" />,
@@ -32,6 +37,7 @@ describe('StatisticsTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockUseTabResults.mockReturnValue({ results: null, status: undefined });
+    mockUseFlavorId.mockReturnValue('logs');
   });
 
   const renderWithSlot = (ui: React.ReactElement = <StatisticsTab />) => {
@@ -197,5 +203,30 @@ describe('StatisticsTab', () => {
     fireEvent.click(screen.getAllByLabelText('Expand')[0]);
 
     expect(screen.getAllByLabelText('Collapse')).toHaveLength(2);
+  });
+
+  describe('span durations', () => {
+    const durationResults = () =>
+      createResults(
+        [{ 'percentile(durationInNanos, 95)': 1_920_000_000, 'count()': 1_920_000_000 }],
+        [{ name: 'percentile(durationInNanos, 95)' }, { name: 'count()' }]
+      );
+
+    it('shows an aggregate of durationInNanos as a duration on the Traces page', () => {
+      mockUseFlavorId.mockReturnValue('traces');
+      mockUseTabResults.mockReturnValue({ results: durationResults(), status: undefined });
+      renderWithSlot();
+
+      expect(screen.getByText('1.92 s')).toBeInTheDocument();
+      // Other columns keep their raw values.
+      expect(screen.getByText('1920000000')).toBeInTheDocument();
+    });
+
+    it('leaves the value raw on the Logs page', () => {
+      mockUseTabResults.mockReturnValue({ results: durationResults(), status: undefined });
+      renderWithSlot();
+
+      expect(screen.queryByText('1.92 s')).not.toBeInTheDocument();
+    });
   });
 });

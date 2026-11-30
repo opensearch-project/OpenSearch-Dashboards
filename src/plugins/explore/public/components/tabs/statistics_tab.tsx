@@ -17,8 +17,24 @@ import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 import { ActionBar } from './action_bar/action_bar';
 import { useTabResults } from '../../application/utils/hooks/use_tab_results';
 import { QueryWarningsCallout } from '../data_table/query_warnings_callout';
+import { useFlavorId } from '../../helpers/use_flavor_id';
+import { ExploreFlavor } from '../../../common';
+import { formatSpanDuration } from '../../application/pages/traces/trace_details/public/utils/helper_functions';
 
 const STATISTICS_PAGE_SIZE = 100;
+
+// A span's duration is stored in nanoseconds, and so is any aggregate of it
+// (`avg(durationInNanos)`, `percentile(durationInNanos, 95)`).
+const isDurationNanosColumn = (name: string) => name.includes('durationInNanos');
+
+const renderDuration = (value: unknown) => {
+  const nanos = typeof value === 'number' ? value : Number(value);
+  return value === null || value === undefined || value === '' || !Number.isFinite(nanos) ? (
+    <>{String(value ?? '')}</>
+  ) : (
+    <span title={`${nanos.toLocaleString()} ns`}>{formatSpanDuration(nanos)}</span>
+  );
+};
 
 export const StatisticsTab = React.memo(() => {
   const [itemIdToExpandedRowMap, setItemIdToExpandedRowMap] = useState<Record<string, JSX.Element>>(
@@ -27,6 +43,7 @@ export const StatisticsTab = React.memo(() => {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const { results } = useTabResults();
+  const isTracesFlavor = useFlavorId() === ExploreFlavor.Traces;
 
   useEffect(() => {
     setSlot(document.getElementById(EXPLORE_ACTION_BAR_SLOT_ID));
@@ -63,6 +80,7 @@ export const StatisticsTab = React.memo(() => {
             name,
             field: name,
             truncateText: true,
+            ...(isTracesFlavor && isDurationNanosColumn(name) ? { render: renderDuration } : {}),
           });
         }
       }
@@ -83,7 +101,7 @@ export const StatisticsTab = React.memo(() => {
       });
     }
     return cols;
-  }, [itemIdToExpandedRowMap, results, toggleDetails]);
+  }, [isTracesFlavor, itemIdToExpandedRowMap, results, toggleDetails]);
 
   const rows = useMemo(() => {
     if (results) {

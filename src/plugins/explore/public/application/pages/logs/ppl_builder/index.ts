@@ -12,3 +12,8 @@ export { parsePPL } from './parse_ppl';
 export type { PPLParseResult } from './parse_ppl';
 export { PPLBuilder } from './ppl_builder';
 export { SearchBox, PPL_SEARCH_LANGUAGE_ID } from './search_box';
+export { useBuilderMode } from './use_builder_mode';
+export type { BuilderModeEditor, UseBuilderModeOptions } from './use_builder_mode';
+export { ModeButtonGroup } from './mode_button_group';
+export { TRACES_PROFILE, AGENT_TRACES_PROFILE } from './builder_profile';
+export type { BuilderProfile } from './builder_profile';

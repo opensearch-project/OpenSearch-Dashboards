@@ -6,18 +6,24 @@
 import React, { useMemo } from 'react';
 import { i18n } from '@osd/i18n';
 import { EuiButtonEmpty, EuiButtonIcon, EuiToolTip } from '@elastic/eui';
-import { AggFn } from './types';
+import { AggFn, Aggregation } from './types';
+import { ProfileMeasure } from './builder_profile';
 import { aggregationsFor, useVisualBuilder } from './visual_builder_language';
 import { SearchPopoverMenu, SearchMenuOption } from './search_popover_menu';
 
 interface AddMetricMenuProps {
   onAdd: (fn: AggFn) => void;
+  /** A profile's curated metrics, offered in place of the language's aggregation list. */
+  measures?: ProfileMeasure[];
+  onAddMeasure?: (agg: Partial<Aggregation>) => void;
   hasMetrics?: boolean;
   dataTestSubj?: string;
 }
 
 export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   onAdd,
+  measures,
+  onAddMeasure,
   hasMetrics,
   dataTestSubj,
 }) => {
@@ -28,15 +34,24 @@ export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   const language = useVisualBuilder();
   const options = useMemo<SearchMenuOption[]>(
     () =>
-      aggregationsFor(language).map((agg) => ({
-        key: agg.id,
-        label: agg.label,
-        description: agg.description,
-        filterText: agg.label,
-        onSelect: () => onAdd(agg.id),
-        dataTestSubj: `pplBuilderAddAggregationOption-${agg.id}`,
-      })),
-    [onAdd, language]
+      measures && onAddMeasure
+        ? measures.map((measure) => ({
+            key: measure.id,
+            label: measure.label,
+            description: measure.description,
+            filterText: measure.label,
+            onSelect: () => onAddMeasure(measure.agg),
+            dataTestSubj: `pplBuilderAddAggregationOption-${measure.id}`,
+          }))
+        : aggregationsFor(language).map((agg) => ({
+            key: agg.id,
+            label: agg.label,
+            description: agg.description,
+            filterText: agg.label,
+            onSelect: () => onAdd(agg.id),
+            dataTestSubj: `pplBuilderAddAggregationOption-${agg.id}`,
+          })),
+    [onAdd, language, measures, onAddMeasure]
   );
 
   return (

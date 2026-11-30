@@ -8,6 +8,7 @@ import classNames from 'classnames';
 import { i18n } from '@osd/i18n';
 import { EuiButtonIcon, EuiIcon } from '@elastic/eui';
 import { SearchPopoverMenu, SearchMenuOption } from './search_popover_menu';
+import { useFieldLabel } from './field_labels';
 
 interface OverTimeEntry {
   hint: string;
@@ -52,6 +53,7 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
     dataTestSubj,
   } = props;
 
+  const fieldLabel = useFieldLabel();
   const selectedSet = useMemo(
     () => new Set(props.multi ? props.value : props.value ? [props.value] : []),
     [props.multi, props.value]
@@ -89,7 +91,10 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
     for (const field of options) {
       rows.push({
         key: field,
-        label: field,
+        label: fieldLabel(field),
+        // A plain name keeps the field's path next to it, and search matches either.
+        description: fieldLabel(field) !== field ? field : undefined,
+        filterText: fieldLabel(field) !== field ? `${fieldLabel(field)} ${field}` : undefined,
         group: fieldsGroup,
         selected: selectedSet.has(field),
         onSelect: () => choose(field),
@@ -98,9 +103,13 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options, overTime, selectedSet]);
+  }, [options, overTime, selectedSet, fieldLabel]);
 
-  const selectedLabel = props.multi ? props.value.join(', ') : props.value;
+  const selectedLabel = props.multi
+    ? props.value.map(fieldLabel).join(', ')
+    : props.value
+      ? fieldLabel(props.value)
+      : props.value;
 
   return (
     <SearchPopoverMenu

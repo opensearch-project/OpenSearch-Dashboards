@@ -139,7 +139,107 @@ const traceTestSuite = () => {
       cy.getElementByTestId('exploreTabs')
         .find('.euiTab__content', 'Visualization')
         .should('exist');
-      cy.getElementByTestId('exploreTabs').find('.euiTab__content').should('have.length', 2);
+      // Statistics is where an aggregation (e.g. from the query builder) is shown.
+      cy.getElementByTestId('exploreTabs')
+        .contains('.euiTab__content', 'Statistics')
+        .should('exist');
+      cy.getElementByTestId('exploreTabs').find('.euiTab__content').should('have.length', 3);
+    });
+
+    describe('query builder', () => {
+      const switchToBuilder = () => {
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilder').should('be.visible');
+      };
+
+      it('toggles between Code and Builder', () => {
+        cy.getElementByTestId('exploreQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('exploreQueryPanelEditor').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('exploreQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+      });
+
+      it('adds a Where filter and runs it', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddFilter').click();
+        cy.getElementByTestId('pplBuilderFilterFieldOption-status.code')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderFilterValue-0').should('be.visible').type('2');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.osd.verifyResultsCount(2);
+      });
+
+      it('scopes to root spans and writes the matching filter', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderScope-root').click();
+        // The scope control stands for the filter, so it isn't shown again as a chip.
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent("| WHERE `parentSpanId` = ''");
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilderScope-all').click();
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('exploreQueryPanelEditor')
+          .find('.view-line')
+          .should('not.contain.text', 'parentSpanId');
+      });
+
+      it('adds the Errors quick filter and runs it', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.osd.verifyResultsCount(2);
+      });
+
+      it('offers latency metrics and groups them by service', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-p95Latency')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderAddGroupBy').click();
+        cy.getElementByTestId('pplBuilderFieldOption-resource.attributes.service.name')
+          .should('be.visible')
+          .click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent(
+          '| stats percentile(durationInNanos, 95) by resource.attributes.service.name'
+        );
+      });
+
+      it('routes an aggregation to Statistics and collapses the span charts', () => {
+        // A plain span query shows the request / error / latency charts.
+        cy.getElementByTestId('dscChartWrapper').should('exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderAgg-0').should('be.visible');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+
+        cy.getElementByTestId('exploreTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Statistics');
+        cy.getElementByTestId('dscChartWrapper').should('not.exist');
+
+        // Dropping the aggregation brings the Spans tab and its charts back.
+        cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.getElementByTestId('exploreTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Spans');
+        cy.getElementByTestId('dscChartWrapper').should('exist');
+      });
     });
 
     it('faceted fields should be present and working', () => {

@@ -162,6 +162,13 @@ export const useQueryPanelEditor = (): UseQueryPanelEditorReturnType => {
     [editorRef]
   );
 
+  // The editor unmounts in Builder mode: drop the ref so a stale (disposed) editor isn't read.
+  useEffect(() => {
+    return () => {
+      editorRef.current = null;
+    };
+  }, [editorRef]);
+
   // Real autocomplete implementation using the data plugin's autocomplete service
   const provideCompletionItems = useCallback(
     async (

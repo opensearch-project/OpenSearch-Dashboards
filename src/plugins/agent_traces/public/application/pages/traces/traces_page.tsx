@@ -6,17 +6,19 @@
 import '../agent_traces_page.scss';
 
 import React from 'react';
+import { useSelector } from 'react-redux';
 import { EuiErrorBoundary, EuiPage, EuiPageBody } from '@elastic/eui';
 import { AppMountParameters, HeaderVariant } from 'opensearch-dashboards/public';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { AgentTracesServices } from '../../../types';
-import { QueryPanel } from '../../../components/query_panel';
+import { QueryPanel, QueryBuilderPanel } from '../../../components/query_panel';
 import { useInitialQueryExecution } from '../../utils/hooks/use_initial_query_execution';
 import { useUrlStateSync } from '../../utils/hooks/use_url_state_sync';
 import { useTimefilterSubscription } from '../../utils/hooks/use_timefilter_subscription';
 import { useHeaderVariants } from '../../utils/hooks/use_header_variants';
 import { BottomContainer } from '../../../components/container/bottom_container';
 import { TopNav } from '../../../components/top_nav/top_nav';
+import { selectDataset } from '../../utils/state_management/selectors';
 import { useInitPage } from '../../../application/utils/hooks/use_page_initialization';
 
 export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActionMenu'>>> = ({
@@ -30,6 +32,10 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   useTimefilterSubscription(services);
   useHeaderVariants(services, HeaderVariant.APPLICATION);
 
+  const queryBuilderEnabled = Boolean(services.capabilities?.agentTraces?.queryBuilderEnabled);
+  // Keyed on dataset id below to remount the builder panel on dataset switch, discarding stale draft state.
+  const dataset = useSelector(selectDataset);
+
   return (
     <EuiErrorBoundary>
       <div className="agentTraces-mainPage">
@@ -38,7 +44,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
             <TopNav setHeaderActionMenu={setHeaderActionMenu} savedAgentTraces={savedAgentTraces} />
 
             <div className="agtCanvas__queryPanel">
-              <QueryPanel />
+              {queryBuilderEnabled ? <QueryBuilderPanel key={dataset?.id} /> : <QueryPanel />}
             </div>
 
             <BottomContainer />

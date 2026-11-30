@@ -97,3 +97,19 @@ export {
   transformLogsResponseToHits,
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
+
+// The visual query builder (Code / Builder toggle) for the Agent Traces page
+export {
+  PPLBuilder,
+  ModeButtonGroup,
+  useBuilderMode,
+  TRACES_PROFILE,
+  AGENT_TRACES_PROFILE,
+} from './application/pages/logs/ppl_builder';
+export type {
+  BuilderModeEditor,
+  PPLBuilderState,
+  UseBuilderModeOptions,
+} from './application/pages/logs/ppl_builder';
+export { pplVisualBuilder } from './application/pages/logs/ppl_builder/visual_builder_language';
+export { queryIsAggregation } from './application/utils/state_management/actions/utils';

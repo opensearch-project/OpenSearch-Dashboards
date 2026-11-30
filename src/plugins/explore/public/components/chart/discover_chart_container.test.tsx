@@ -130,6 +130,7 @@ jest.mock(
 );
 
 jest.mock('../../application/utils/state_management/actions/utils', () => ({
+  queryIsAggregation: jest.fn((query: string) => /\|\s*stats\b/i.test(query)),
   createHistogramConfigWithInterval: jest.fn(() => ({
     histogramConfigs: undefined,
     aggs: {},
@@ -164,7 +165,12 @@ const fullTestResult = {
 };
 
 describe('DiscoverChartContainer', () => {
-  const createMockStore = (hasResults = true, breakdownField?: string, queryStatusMap = {}) => {
+  const createMockStore = (
+    hasResults = true,
+    breakdownField?: string,
+    queryStatusMap = {},
+    queryText = 'source=logs'
+  ) => {
     return configureStore({
       reducer: {
         legacy: legacyReducer,
@@ -189,7 +195,7 @@ describe('DiscoverChartContainer', () => {
           showHistogram: true,
         },
         query: {
-          query: 'source=logs',
+          query: queryText,
           language: 'PPL',
           dataset: {
             id: 'test-dataset',
@@ -252,10 +258,11 @@ describe('DiscoverChartContainer', () => {
     hasResults = true,
     flavorId = ExploreFlavor.Logs,
     breakdownField?: string,
-    queryStatusMap = {}
+    queryStatusMap = {},
+    queryText?: string
   ) => {
     mockUseFlavorId.mockReturnValue(flavorId);
-    const store = createMockStore(hasResults, breakdownField, queryStatusMap);
+    const store = createMockStore(hasResults, breakdownField, queryStatusMap, queryText);
     return render(
       <Provider store={store}>
         <DiscoverChartContainer />
@@ -286,6 +293,22 @@ describe('DiscoverChartContainer', () => {
     renderComponent(true, ExploreFlavor.Traces);
     expect(screen.getByTestId('explore-traces-chart')).toBeInTheDocument();
     expect(screen.queryByTestId('explore-logs-chart')).not.toBeInTheDocument();
+  });
+
+  it('collapses the traces charts for an aggregation query', () => {
+    const { container } = renderComponent(
+      true,
+      ExploreFlavor.Traces,
+      undefined,
+      {},
+      'source=traces | stats count() by serviceName'
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('keeps the logs chart for an aggregation query', () => {
+    renderComponent(true, ExploreFlavor.Logs, undefined, {}, 'source=logs | stats count()');
+    expect(screen.getByTestId('explore-logs-chart')).toBeInTheDocument();
   });
 
   it('returns null when no results are available', () => {

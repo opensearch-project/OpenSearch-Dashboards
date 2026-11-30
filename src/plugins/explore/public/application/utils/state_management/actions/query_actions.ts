@@ -682,7 +682,12 @@ export const executeQueries = createAsyncThunk<
     // After main queries complete, check if we should execute trace aggregation queries
     const flavorId = await getCurrentFlavor(services);
 
-    if (flavorId === ExploreFlavor.Traces) {
+    // An aggregation's rows are buckets, not spans, so the span charts have nothing to describe
+    // and the chart panel collapses (see DiscoverChartContainer).
+    const queryIsAggregated =
+      typeof query.query === 'string' && queryIsAggregation(query.query, { patternsDefaultMode });
+
+    if (flavorId === ExploreFlavor.Traces && !queryIsAggregated) {
       // Get the latest results from state after the data table query has completed
       const latestState = getState();
       const dataTableResults = latestState.results[dataTableCacheKey];
