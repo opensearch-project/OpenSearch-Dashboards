@@ -95,6 +95,11 @@ export interface HitsCounterProps {
    * features (histogram, time column, time filter) are quiet
    */
   isNonTimeSeries?: boolean;
+  /**
+   * when true, the backend reported the result as partial (e.g. some shards did not respond), so
+   * the counts are a lower bound; renders a "Partial" badge so the number doesn't read as complete
+   */
+  isPartial?: boolean;
 }
 
 export function HitsCounter({
@@ -109,6 +114,7 @@ export function HitsCounter({
   onShowHiddenColumns,
   streaming,
   isNonTimeSeries = false,
+  isPartial = false,
 }: HitsCounterProps) {
   const rowsCount = rowsCountOverride !== undefined ? rowsCountOverride : rows?.length || 0;
   // elapsedMs is republished on every streaming snapshot, so the duration ticks while polling.
@@ -187,6 +193,28 @@ export function HitsCounter({
             )}
           </EuiText>
         </EuiFlexItem>
+        {isPartial && (
+          <EuiFlexItem grow={false}>
+            <EuiToolTip
+              position="top"
+              content={i18n.translate('explore.discover.partialResultBadgeTooltip', {
+                defaultMessage:
+                  'Some of the data did not respond, so these counts may be lower than the full result.',
+              })}
+            >
+              <EuiBadge
+                color="warning"
+                className="dscResultCount__partial"
+                data-test-subj="explorePartialResultBadge"
+              >
+                <FormattedMessage
+                  id="explore.discover.partialResultBadge"
+                  defaultMessage="Partial"
+                />
+              </EuiBadge>
+            </EuiToolTip>
+          </EuiFlexItem>
+        )}
         {isNonTimeSeries && (
           <EuiFlexItem grow={false}>
             <EuiToolTip

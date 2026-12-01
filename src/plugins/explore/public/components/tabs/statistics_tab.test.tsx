@@ -76,9 +76,7 @@ describe('StatisticsTab', () => {
     renderWithSlot();
 
     expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
-    expect(
-      screen.getByText('Results are partial: 1 of 2 shards did not return data.')
-    ).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 shards did not return data.')).toBeInTheDocument();
   });
 
   it('renders no warning callout when the result has no warnings', () => {

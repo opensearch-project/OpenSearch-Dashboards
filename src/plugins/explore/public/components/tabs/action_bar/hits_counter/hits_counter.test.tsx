@@ -103,6 +103,18 @@ describe('hits counter', () => {
     expect(findTestSubject(component, 'exploreNonTimeSeriesBadge').length).toBe(0);
   });
 
+  it('renders a Partial badge when the result is partial', () => {
+    component = mountWithIntl(<HitsCounter {...props} isPartial={true} />);
+    const badge = findTestSubject(component, 'explorePartialResultBadge').hostNodes();
+    expect(badge.length).toBeGreaterThan(0);
+    expect(badge.text()).toBe('Partial');
+  });
+
+  it('does not render the Partial badge by default', () => {
+    component = mountWithIntl(<HitsCounter {...props} />);
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+  });
+
   it('renders a sub-second duration in milliseconds', () => {
     component = mountWithIntl(<HitsCounter {...props} />);
     const elapsedMs = findTestSubject(component, 'discoverQueryElapsedMs');

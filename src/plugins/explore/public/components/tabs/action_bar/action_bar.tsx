@@ -18,6 +18,7 @@ import {
 import { useDatasetContext } from '../../../application/context';
 import { ExploreFlavor, EXPLORE_LOGS_TAB_ID } from '../../../../common';
 import { useTabResults } from '../../../application/utils/hooks/use_tab_results';
+import { hasPartialResult } from '../../data_table/query_warnings_callout';
 import { useHistogramResults } from '../../../application/utils/hooks/use_histogram_results';
 import { useBucketCountResults } from '../../../application/utils/hooks/use_bucket_count_results';
 import { RootState } from '../../../application/utils/state_management/store';
@@ -119,6 +120,7 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
       inspectionHanlder={openInspector}
       extraActions={compatibleSlotItems}
       rowsCountOverride={filteredRowsCount}
+      isPartial={hasPartialResult(results?.warnings)}
     />
   );
 };

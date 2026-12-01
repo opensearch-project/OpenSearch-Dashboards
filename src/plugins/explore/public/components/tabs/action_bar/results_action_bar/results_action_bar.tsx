@@ -45,6 +45,7 @@ export interface DiscoverResultsActionBarProps {
   inspectionHanlder?: () => void;
   extraActions?: Array<SlotItemsForType<'resultsActionBar'>>;
   rowsCountOverride?: number;
+  isPartial?: boolean;
 }
 
 export const DiscoverResultsActionBar = ({
@@ -59,6 +60,7 @@ export const DiscoverResultsActionBar = ({
   inspectionHanlder,
   extraActions,
   rowsCountOverride,
+  isPartial = false,
 }: DiscoverResultsActionBarProps) => {
   const dispatch = useDispatch();
   const currentTab = useSelector(selectActiveTabId);
@@ -114,6 +116,7 @@ export const DiscoverResultsActionBar = ({
               hiddenColumnCount={isLogsTab ? hiddenColumnCount : 0}
               onShowHiddenColumns={() => dispatch(setHideEmptyFields(false))}
               isNonTimeSeries={isNonTimeSeries}
+              isPartial={isPartial}
             />
           </EuiFlexItem>
           {/* TODO: Fix data consistency issue with inspection panel */}
