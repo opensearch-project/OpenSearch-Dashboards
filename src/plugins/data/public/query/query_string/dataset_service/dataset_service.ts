@@ -6,10 +6,16 @@
 import { v4 as uuidv4 } from 'uuid';
 import LRUCache from 'lru-cache';
 import { CoreStart } from 'opensearch-dashboards/public';
+import { i18n } from '@osd/i18n';
 import {
   CachedDataStructure,
   DATA_STRUCTURE_META_TYPES,
   Dataset,
+  DatasetFeatureConfig,
+  datasetFeatureCovers,
+  DatasetFeatureId,
+  getDatasetFeatureSupport,
+  ResolvedDatasetFeatureSupport,
   DataStorage,
   DataStructure,
   DEFAULT_DATA,
@@ -20,7 +26,7 @@ import {
 import { SavedObjectNotFound } from '../../../../../opensearch_dashboards_utils/common';
 import { IndexPatternsContract } from '../../../index_patterns';
 import { IDataPluginServices } from '../../../types';
-import { indexPatternTypeConfig, indexTypeConfig } from './lib';
+import { getDefaultDatasetFeatures, indexPatternTypeConfig, indexTypeConfig } from './lib';
 import { DatasetTypeConfig, DataStructureFetchOptions } from './types';
 
 export type DatasetFilter = (dataset: Dataset) => boolean;
@@ -35,6 +41,7 @@ export class DatasetService {
   private defaultDataset?: Dataset;
   private defaultDatasetId?: string;
   private typesRegistry: Map<string, DatasetTypeConfig> = new Map();
+  private featuresRegistry: Map<string, DatasetFeatureConfig> = new Map();
   private recentDatasets: LRUCache<string, Dataset>;
   private datasetFilters: AppDatasetFilter[] = [];
   // Dataset ids confirmed to have no saved object, so cacheDataset skips the lookup next time.
@@ -47,6 +54,7 @@ export class DatasetService {
     if (this.uiSettings.get(UI_SETTINGS.QUERY_ENHANCEMENTS_ENABLED)) {
       this.registerDefaultTypes();
     }
+    getDefaultDatasetFeatures().forEach((feature) => this.registerFeature(feature));
     this.recentDatasets = new LRUCache({
       max: this.uiSettings.get(UI_SETTINGS.SEARCH_MAX_RECENT_DATASETS),
     });
@@ -88,6 +96,57 @@ export class DatasetService {
 
   public getTypes(): DatasetTypeConfig[] {
     return Array.from(this.typesRegistry.values());
+  }
+
+  /**
+   * Registers a feature that dataset types can declare support for (`meta.features`), with its
+   * title and default reason. Gating a feature doesn't require registering it. Registering an id
+   * again replaces it, built-in ones included.
+   */
+  public registerFeature(feature: DatasetFeatureConfig): void {
+    this.featuresRegistry.set(feature.id, feature);
+  }
+
+  public getFeature(featureId: DatasetFeatureId): DatasetFeatureConfig | undefined {
+    return this.featuresRegistry.get(featureId);
+  }
+
+  public getFeatures(): DatasetFeatureConfig[] {
+    return Array.from(this.featuresRegistry.values());
+  }
+
+  /**
+   * Whether the dataset supports a feature (`getDatasetFeatureSupport` on its registered type),
+   * and if not, how to show it and why: the type's reason, or else the default reason of the
+   * feature or of the closest registered feature above it.
+   */
+  public getFeatureSupport(
+    dataset: Pick<Dataset, 'type'> | undefined,
+    featureId: DatasetFeatureId
+  ): ResolvedDatasetFeatureSupport {
+    const typeConfig = dataset?.type ? this.getType(dataset.type) : undefined;
+    const support = getDatasetFeatureSupport(typeConfig, featureId, dataset);
+    if (support.supported) return support;
+    return { ...support, reason: support.reason ?? this.getDefaultReason(featureId) };
+  }
+
+  private getDefaultReason(featureId: DatasetFeatureId): string {
+    let closest: DatasetFeatureConfig | undefined;
+    for (const feature of this.featuresRegistry.values()) {
+      if (
+        feature.defaultReason &&
+        datasetFeatureCovers(feature.id, featureId) &&
+        (!closest || feature.id.length > closest.id.length)
+      ) {
+        closest = feature;
+      }
+    }
+    return (
+      closest?.defaultReason ??
+      i18n.translate('data.datasetFeatures.unsupportedReason', {
+        defaultMessage: "This dataset doesn't support this feature.",
+      })
+    );
   }
 
   public getDefault(): Dataset | undefined {

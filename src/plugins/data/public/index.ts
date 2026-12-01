@@ -556,6 +556,8 @@ export {
   QueryStringManager,
   DatasetTypeConfig,
   datasetTypeRequiresExplicitRun,
+  getDatasetFeatureSupport,
+  datasetFeatureCovers,
   DatasetService,
   DatasetServiceContract,
   LanguageConfig,
@@ -587,6 +589,16 @@ export {
   clearPPLAnalyzeResult,
   isPPLAnalyzeOpen,
   PPLAnalyzeResult,
+} from './query';
+export type {
+  BuiltInDatasetFeature,
+  DatasetFeatureConfig,
+  DatasetFeatureDeclaration,
+  DatasetFeatureDisplay,
+  DatasetFeatureId,
+  DatasetFeatureSupport,
+  DatasetUnsupportedFeature,
+  ResolvedDatasetFeatureSupport,
 } from './query';
 
 export { useSavedQuery } from './ui/search_bar';

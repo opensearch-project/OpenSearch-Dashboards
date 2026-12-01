@@ -23,6 +23,7 @@ import {
   EuiHorizontalRule,
   EuiPanel,
   EuiSpacer,
+  EuiIconTip,
 } from '@elastic/eui';
 
 import { VisualizationContainer } from '../visualizations/visualization_container';
@@ -39,8 +40,14 @@ import {
   TransformPanel,
   useTransformationService as useMetricsTransformationService,
 } from '../../components/data_transformations';
+import { useDatasetFeatureSupport } from '../../application/utils/hooks/use_dataset_feature_support';
 
 const DEFAULT_SERIES_LIMIT = 20;
+
+// The accordion's button, disabled. OUI passes buttonProps on to the button element.
+const DISABLED_ACCORDION_BUTTON: React.ButtonHTMLAttributes<HTMLButtonElement> = {
+  disabled: true,
+};
 
 const QUICK_CHART_TYPES: Array<{ id: ChartType; label: string; iconType: string }> = [
   {
@@ -142,17 +149,48 @@ export const MetricsVisTab = React.memo(() => {
   );
 
   const transformationService = useMetricsTransformationService(visualizationBuilder);
+  // Only editing is blocked: a saved pipeline still applies to the visualization.
+  const transformations = useDatasetFeatureSupport(query?.dataset, 'visualization.transformations');
+
+  const transformPanelTitle = i18n.translate('explore.metricsVisTab.transformPanelTitle', {
+    defaultMessage: 'Transformations',
+  });
 
   const renderTransformPanel = () => {
+    if (!transformations.supported) {
+      // Disabled: it stays closed, and the reason is in a tooltip beside the title.
+      return (
+        <EuiPanel paddingSize="none" hasBorder={false} hasShadow={false}>
+          <EuiAccordion
+            id="metricsVisTab__transformPanel"
+            data-test-subj="metricsVisTab__transformPanelDisabled"
+            forceState="closed"
+            buttonProps={DISABLED_ACCORDION_BUTTON}
+            buttonContent={
+              <EuiText size="s" color="subdued" style={{ fontWeight: 600 }}>
+                {transformPanelTitle}
+              </EuiText>
+            }
+            extraAction={
+              <EuiIconTip
+                content={transformations.reason}
+                aria-label={i18n.translate('explore.metricsVisTab.transformPanelUnsupportedLabel', {
+                  defaultMessage: "Why transformations aren't available",
+                })}
+              />
+            }
+            paddingSize="none"
+          />
+        </EuiPanel>
+      );
+    }
     return (
       <EuiPanel paddingSize="none" hasBorder={false} hasShadow={false}>
         <EuiAccordion
           id="metricsVisTab__transformPanel"
           buttonContent={
             <EuiText size="s" style={{ fontWeight: 600 }}>
-              {i18n.translate('explore.metricsVisTab.transformPanelTitle', {
-                defaultMessage: 'Transformations',
-              })}
+              {transformPanelTitle}
             </EuiText>
           }
           paddingSize="none"
