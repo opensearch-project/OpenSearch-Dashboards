@@ -214,16 +214,20 @@ export const QueryWarningsDetails: React.FC<{ warnings: QueryWarning[] }> = ({ w
   );
 };
 
-/** Wraps a trigger so clicking it opens the warning details. */
+/** Wraps a trigger so clicking it opens the warning details; open state may be controlled. */
 const DetailsPopover: React.FC<{
   warnings: QueryWarning[];
   button: (toggle: () => void, isOpen: boolean) => React.ReactElement;
   testSubj: string;
-}> = ({ warnings, button, testSubj }) => {
-  const [isOpen, setIsOpen] = useState(false);
+  isOpen?: boolean;
+  setIsOpen?: (open: boolean) => void;
+}> = ({ warnings, button, testSubj, isOpen: controlledOpen, setIsOpen: setControlledOpen }) => {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const isOpen = controlledOpen ?? ownOpen;
+  const setIsOpen = setControlledOpen ?? setOwnOpen;
   return (
     <EuiPopover
-      button={button(() => setIsOpen((prev) => !prev), isOpen)}
+      button={button(() => setIsOpen(!isOpen), isOpen)}
       isOpen={isOpen}
       closePopover={() => setIsOpen(false)}
       anchorPosition="downCenter"
@@ -235,6 +239,18 @@ const DetailsPopover: React.FC<{
   );
 };
 
+/**
+ * The "Partial" badge and the line above the results render in different parts of the tab, so the
+ * badge asks the mounted line to expand its Details through this registry.
+ */
+const detailsRequestListeners = new Set<() => void>();
+
+/** Asks a mounted warning line to show its details; false when no line is mounted. */
+const requestWarningDetails = (): boolean => {
+  detailsRequestListeners.forEach((listener) => listener());
+  return detailsRequestListeners.size > 0;
+};
+
 interface QueryWarningsCalloutProps {
   warnings: QueryWarning[];
 }
@@ -242,14 +258,33 @@ interface QueryWarningsCalloutProps {
 /**
  * One 32px line above the results. The query succeeded and the rows are usable, so the line
  * carries only the cause; shard counts and the raw exception sit behind "Details". Dismissing it
- * leaves the "Partial" badge on the stats line, and a new result brings the line back.
+ * leaves the "Partial" badge on the stats line, which brings the line back with Details open.
  */
 export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warnings }) => {
   const [dismissed, setDismissed] = useState(false);
-  useEffect(() => setDismissed(false), [warnings]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEffect(() => {
+    setDismissed(false);
+    setDetailsOpen(false);
+  }, [warnings]);
 
   const distinct = distinctWarnings(warnings);
-  if (distinct.length === 0 || dismissed) {
+  const hasWarnings = distinct.length > 0;
+
+  useEffect(() => {
+    if (!hasWarnings) return;
+    const listener = () => {
+      setDismissed(false);
+      // Deferred so the popover's outside-click handling for the badge click runs first.
+      setTimeout(() => setDetailsOpen(true), 0);
+    };
+    detailsRequestListeners.add(listener);
+    return () => {
+      detailsRequestListeners.delete(listener);
+    };
+  }, [hasWarnings]);
+
+  if (!hasWarnings || dismissed) {
     return null;
   }
 
@@ -281,6 +316,8 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
               <DetailsPopover
                 warnings={distinct}
                 testSubj="queryWarningsDetailsPopover"
+                isOpen={detailsOpen}
+                setIsOpen={setDetailsOpen}
                 button={(toggle, isOpen) => (
                   <EuiLink
                     onClick={toggle}
@@ -310,20 +347,28 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
   );
 };
 
-/** "Partial" badge for a stats line; it opens the same details as the line above the results. */
+/**
+ * "Partial" badge for a stats line. Clicking it expands the Details of the line above the results;
+ * where no line is mounted, it opens the same details under the badge.
+ */
 export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[] }> = ({ warnings }) => {
+  const [ownOpen, setOwnOpen] = useState(false);
   if (!hasPartialResult(warnings)) return null;
   const distinct = distinctWarnings(warnings);
   return (
     <DetailsPopover
       warnings={distinct}
       testSubj="explorePartialResultBadgePopover"
-      button={(toggle) => (
+      isOpen={ownOpen}
+      setIsOpen={setOwnOpen}
+      button={() => (
         <EuiBadge
           color="hollow"
           iconType="alert"
           className="dscResultCount__partial exploreQueryWarnings__badge"
-          onClick={toggle}
+          onClick={() => {
+            if (!requestWarningDetails()) setOwnOpen(!ownOpen);
+          }}
           onClickAriaLabel={i18n.translate('explore.queryWarnings.partialBadgeAriaLabel', {
             defaultMessage: 'Show partial result details',
           })}
