@@ -44,7 +44,7 @@ let mockStreaming: { isPolling: boolean; streaming?: Record<string, unknown> } =
   isPolling: false,
 };
 jest.mock('../streaming/use_streaming_status', () => ({
-  useStreamingStatus: () => mockStreaming,
+  usePageStreamingStatus: () => mockStreaming,
 }));
 
 import { useSelector } from 'react-redux';

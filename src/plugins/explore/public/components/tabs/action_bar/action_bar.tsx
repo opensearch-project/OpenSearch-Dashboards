@@ -91,7 +91,7 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
   const elapsedMs = results?.elapsedMs;
   // Keyed to the active tab's query, not the results query: the Statistics and Visualization tabs show
   // a different query's counts, and annotating those with the results query's progress would describe
-  // the wrong query. Their queries are not streamed, so this correctly yields no annotation there.
+  // the wrong query. A tab query that is not streamed yields no annotation.
   const tabCacheKey = useMemo(() => {
     try {
       const activeTab = services.tabRegistry?.getTab(activeTabId);

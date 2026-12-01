@@ -59,6 +59,8 @@ export interface StreamingQueryStatus {
   fractionDone: number;
   isPolling: boolean;
   startTimeMs?: number;
+  /** The rows are an aggregation's running values, which the final result replaces. */
+  runningResult?: boolean;
 }
 
 /**

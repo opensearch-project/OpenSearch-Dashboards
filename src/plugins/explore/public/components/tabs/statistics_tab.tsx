@@ -17,6 +17,7 @@ import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 import { ActionBar } from './action_bar/action_bar';
 import { useTabResults } from '../../application/utils/hooks/use_tab_results';
 import { QueryWarningsCallout } from '../data_table/query_warnings_callout';
+import { RunningResultCallout } from '../streaming/running_result_callout';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../common';
 import { formatSpanDuration } from '../../application/pages/traces/trace_details/public/utils/helper_functions';
@@ -37,9 +38,8 @@ const renderDuration = (value: unknown) => {
 };
 
 export const StatisticsTab = React.memo(() => {
-  const [itemIdToExpandedRowMap, setItemIdToExpandedRowMap] = useState<Record<string, JSX.Element>>(
-    {}
-  );
+  // Ids only: the details are rendered from the current row, whose values a streamed query updates.
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const { results } = useTabResults();
@@ -55,15 +55,12 @@ export const StatisticsTab = React.memo(() => {
   }, []);
 
   const toggleDetails = useCallback((item: { id: string }) => {
-    const { id, ...rest } = item;
-    setItemIdToExpandedRowMap((prev) => {
-      const next = { ...prev };
-      if (next[id]) {
-        delete next[id];
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) {
+        next.delete(item.id);
       } else {
-        next[id] = (
-          <EuiCodeBlock language="json">{JSON.stringify(rest, undefined, 2)}</EuiCodeBlock>
-        );
+        next.add(item.id);
       }
       return next;
     });
@@ -94,14 +91,14 @@ export const StatisticsTab = React.memo(() => {
               e.stopPropagation();
               toggleDetails(item);
             }}
-            aria-label={itemIdToExpandedRowMap[item.id] ? 'Collapse' : 'Expand'}
-            iconType={itemIdToExpandedRowMap[item.id] ? 'arrowUp' : 'arrowDown'}
+            aria-label={expandedIds.has(item.id) ? 'Collapse' : 'Expand'}
+            iconType={expandedIds.has(item.id) ? 'arrowUp' : 'arrowDown'}
           />
         ),
       });
     }
     return cols;
-  }, [isTracesFlavor, itemIdToExpandedRowMap, results, toggleDetails]);
+  }, [expandedIds, isTracesFlavor, results, toggleDetails]);
 
   const rows = useMemo(() => {
     if (results) {
@@ -123,6 +120,16 @@ export const StatisticsTab = React.memo(() => {
     }
     return [];
   }, [results]);
+
+  const itemIdToExpandedRowMap = useMemo(() => {
+    const map: Record<string, JSX.Element> = {};
+    for (const { id, ...rest } of rows) {
+      if (expandedIds.has(id)) {
+        map[id] = <EuiCodeBlock language="json">{JSON.stringify(rest, undefined, 2)}</EuiCodeBlock>;
+      }
+    }
+    return map;
+  }, [expandedIds, rows]);
 
   const pagination = useMemo(
     () => ({
@@ -155,6 +162,7 @@ export const StatisticsTab = React.memo(() => {
     <div className="explore-statistic-tab tab-container">
       {slot && createPortal(<ActionBar />, slot)}
       <QueryWarningsCallout warnings={results?.warnings ?? []} />
+      <RunningResultCallout />
       <EuiBasicTable
         className="exploreStatisticTable"
         items={pageOfItems}
