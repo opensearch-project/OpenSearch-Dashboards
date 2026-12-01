@@ -176,12 +176,10 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
           </EuiText>
           {errorsShown ? (
             <>
-              <EuiSpacer size="xs" />
+              <EuiSpacer size="s" />
               <EuiCodeBlock
                 fontSize="s"
                 paddingSize="s"
-                isCopyable
-                overflowHeight={200}
                 whiteSpace="pre-wrap"
                 data-test-subj="queryWarningsErrors"
               >
@@ -310,9 +308,12 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
               {distinct.map((warning, i) => (
                 <React.Fragment key={keyOf(warning)}>
                   {i > 0 ? ' ' : null}
-                  <strong>{titleForType(warning.type)}</strong> {summaryOf(warning)}
+                  <strong className="exploreQueryWarnings__title">
+                    {titleForType(warning.type)}
+                  </strong>
+                  <span className="exploreQueryWarnings__summary">{summaryOf(warning)}</span>
                 </React.Fragment>
-              ))}{' '}
+              ))}
               <DetailsPopover
                 warnings={distinct}
                 testSubj="queryWarningsDetailsPopover"
@@ -322,6 +323,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
                   <EuiLink
                     onClick={toggle}
                     aria-expanded={isOpen}
+                    className="exploreQueryWarnings__detailsLink"
                     data-test-subj="queryWarningsToggle"
                   >
                     {detailsLabel} <EuiIcon type={isOpen ? 'arrowUp' : 'arrowDown'} size="s" />

@@ -13,10 +13,26 @@
 
 .exploreQueryWarnings__text {
   min-width: 0;
+  color: $euiTextColor;
+}
+
+.exploreQueryWarnings__title {
+  color: $euiColorWarningText;
+  font-weight: $euiFontWeightSemiBold;
+  margin-right: $euiSizeS;
+}
+
+.exploreQueryWarnings__summary {
+  margin-right: $euiSizeS;
+}
+
+.exploreQueryWarnings__detailsLink {
+  font-weight: $euiFontWeightSemiBold;
 }
 
 .exploreQueryWarnings__details {
-  width: 360px;
+  width: 340px;
+  color: $euiTextColor;
 }
 
 .exploreQueryWarnings__shardsLabel {
@@ -24,11 +40,12 @@
 }
 
 .exploreQueryWarnings__errorToggle {
-  font-weight: $euiFontWeightMedium;
+  font-weight: $euiFontWeightSemiBold;
 }
 
 .exploreQueryWarnings__badge {
   background-color: tintOrShade($euiColorWarning, 85%, 70%);
   border-color: tintOrShade($euiColorWarning, 40%, 40%);
   color: $euiColorWarningText;
+  font-weight: $euiFontWeightSemiBold;
 }
