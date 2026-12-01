@@ -87,17 +87,22 @@ export const getAsyncQueryStatus = (jobId) =>
     })
     .its('status');
 
-const isAggregation = (query = '') => /\|\s*stats\s/.test(query);
+const submitAlias = (query = '') => {
+  if (/\|\s*stats\s.*\bby\s+span\(/.test(query)) return 'histogramSubmit';
+  if (/\|\s*stats\s/.test(query)) return 'tabSubmit';
+  return 'streamSubmit';
+};
 
 /**
  * Aliases the stream requests without changing them: `@streamSubmit` (the table query; the
- * histogram's aggregation submits as `@histogramSubmit`), `@anyStreamSubmit` (both, registered
- * even when none is sent), `@streamPoll` and `@streamRelease`.
+ * histogram's aggregation submits as `@histogramSubmit` and a tab's `stats` as `@tabSubmit`),
+ * `@anyStreamSubmit` (all of them, registered even when none is sent), `@streamPoll` and
+ * `@streamRelease`.
  */
 export const interceptStreamRequests = () => {
   cy.intercept('POST', STREAM_SUBMIT).as('anyStreamSubmit');
   cy.intercept('POST', STREAM_SUBMIT, (req) => {
-    req.alias = isAggregation(req.body?.query) ? 'histogramSubmit' : 'streamSubmit';
+    req.alias = submitAlias(req.body?.query);
   });
   cy.intercept('GET', STREAM_JOB).as('streamPoll');
   cy.intercept('DELETE', STREAM_JOB).as('streamRelease');
@@ -126,3 +131,41 @@ export const hitsShould = (check) =>
     .should(($el) => check(countIn($el)));
 
 export const streamingAnnotation = () => cy.getElementByTestId('discoverQueryStreamingAnnotation');
+
+/**
+ * Answers the stream submit whose query ends in `lastStage` with a job that reports `running` on
+ * each poll, then `final` once `finishAfterPolls` polls have been answered (never, when undefined).
+ * Releasing the job gets a 200. Yields nothing; the job id is `jobId`.
+ */
+export const stubRunningAggregation = ({
+  lastStage,
+  jobId,
+  schema,
+  running,
+  final,
+  finishAfterPolls,
+}) => {
+  const snapshot = (status, row, fractionDone) => ({
+    id: jobId,
+    status,
+    progress: { fraction_done: fractionDone },
+    schema,
+    datarows: [row],
+    size: 1,
+    total: 1,
+  });
+  let polls = 0;
+  cy.intercept('POST', STREAM_SUBMIT, (req) => {
+    if (!req.body?.query?.trim().endsWith(lastStage)) return;
+    req.alias = 'stubbedSubmit';
+    req.reply(snapshot('RUNNING', running, 0.5));
+  });
+  cy.intercept('GET', new RegExp(`/stream/job/${jobId}`), (req) => {
+    polls += 1;
+    const done = finishAfterPolls !== undefined && polls > finishAfterPolls;
+    req.reply(done ? snapshot('SUCCEEDED', final, 1) : snapshot('RUNNING', running, 0.5));
+  });
+  cy.intercept('DELETE', new RegExp(`/stream/job/${jobId}`), { statusCode: 200, body: {} }).as(
+    'stubbedRelease'
+  );
+};

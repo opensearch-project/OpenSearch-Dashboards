@@ -27,6 +27,7 @@ import {
   seedStreamingIndex,
   shownRowsShould,
   streamingAnnotation,
+  stubRunningAggregation,
 } from '../../../../../../utils/apps/explore/streaming';
 
 // These specs need a SQL plugin that publishes the rows found so far on each poll of an async PPL
@@ -44,9 +45,30 @@ const DOC_COUNT = 10000;
 const timestampOf = (i) =>
   new Date(Date.UTC(i < DOC_COUNT / 2 ? 2021 : 2023, 5, 1) + i * 1000).toISOString();
 const NO_DATA = ['Jan 1, 2019 @ 00:00:00.000', 'Jan 2, 2019 @ 00:00:00.000'];
-const YEAR_2021 = ['Jan 1, 2021 @ 00:00:00.000', 'Jan 1, 2022 @ 00:00:00.000'];
+const YEAR_2021_IN_URL = "time:(from:'2021-01-01T00:00:00.000Z',to:'2022-01-01T00:00:00.000Z')";
 
 const QUERY = `source = ${INDEX_PATTERN} | fields timestamp, service, level, message`;
+
+// A `stats` without `by` is the one aggregation the Statistics tab streams. Over event_id 0..9999.
+const STATS_STAGE = 'stats avg(event_id), sum(event_id)';
+const STATS_QUERY = `source = ${INDEX_PATTERN} | ${STATS_STAGE}`;
+const STATS_FINAL = [4999.5, 49995000];
+const STATS_SCHEMA = [
+  { name: 'avg(event_id)', type: 'double' },
+  { name: 'sum(event_id)', type: 'bigint' },
+];
+
+const statisticsTabSelected = () =>
+  cy
+    .getElementByTestId('exploreTab-explore_statistics', { timeout: 30000 })
+    .should('have.attr', 'aria-selected', 'true');
+
+const statsRowShould = (values) =>
+  cy
+    .get('.exploreStatisticTable tbody', { timeout: 30000 })
+    .should(($body) => values.forEach((v) => expect($body.text()).to.contain(String(v))));
+
+const runningResultCallout = () => cy.getElementByTestId('exploreRunningResultCallout');
 
 const isMidRun = (n) => {
   expect(n, 'rows shown while running').to.be.greaterThan(0);
@@ -160,8 +182,18 @@ const pplStreamingTests = () => {
         cy.wait('@streamSubmit').then((first) => {
           const firstJobId = jobIdOf(first);
           shownRowsShould(isMidRun);
+          cy.getElementByTestId('exploreQueryStopButton').should('be.visible');
 
-          cy.explore.setTopNavDate(YEAR_2021[0], YEAR_2021[1]);
+          // Through the URL: while a query runs the date picker's Update button is Stop, so the
+          // picker can only apply a new range once the run has ended.
+          cy.location('hash').then((hash) => {
+            const decoded = decodeURIComponent(hash);
+            const next = decoded.replace(/time:\(from:[^,]+,to:[^)]+\)/, YEAR_2021_IN_URL);
+            expect(next, 'the URL carries the time range').not.to.equal(decoded);
+            cy.window().then((win) => {
+              win.location.hash = next;
+            });
+          });
 
           expectReleased(firstJobId);
           cy.wait('@streamSubmit').then(jobIdOf).should('not.equal', firstJobId);
@@ -179,6 +211,94 @@ const pplStreamingTests = () => {
         cy.contains('nosuchfield', { timeout: 30000 }).should('be.visible');
         cy.contains('not found').should('be.visible');
         waitForIdle();
+      });
+    });
+
+    describe('a stats query without by, on the Statistics tab', () => {
+      beforeEach(() => {
+        openExplore();
+        cy.intercept('POST', /\/api\/enhancements\/search\/ppl/).as('standardSearch');
+      });
+
+      const queryOf = (body) =>
+        (typeof body?.query === 'string' ? body.query : body?.query?.query) || '';
+      // Sent to the standard path for this stage, ignoring the bucket-count query built on it.
+      const standardSearchesFor = (stage) =>
+        cy
+          .get('@standardSearch.all')
+          .then((all) => all.filter((s) => queryOf(s.request.body).trim().endsWith(stage)));
+
+      it('streams it with the time filter and no default sort, ending with the final row', () => {
+        runQuery(STATS_QUERY);
+        statisticsTabSelected();
+        cy.wait('@tabSubmit').then((submit) => {
+          const { query } = submit.request.body;
+          expect(query).to.match(/WHERE `timestamp` >=/);
+          expect(query).not.to.match(/\|\s*sort\b/);
+        });
+
+        statsRowShould(STATS_FINAL);
+        runningResultCallout().should('not.exist');
+        standardSearchesFor(STATS_STAGE).should('have.length', 0);
+      });
+
+      ['stats count() by service', 'stats count()'].forEach((stage) => {
+        it(`runs \`${stage}\` on the standard path`, () => {
+          runQuery(`source = ${INDEX_PATTERN} | ${stage}`);
+          statisticsTabSelected();
+          cy.get('.exploreStatisticTable tbody tr', { timeout: 30000 }).should(
+            'have.length.gte',
+            1
+          );
+
+          standardSearchesFor(stage).should('have.length.gte', 1);
+          cy.get('@anyStreamSubmit.all').should((submits) => {
+            const streamed = submits.filter((s) => queryOf(s.request.body).trim().endsWith(stage));
+            expect(streamed, 'stream submits for the tab query').to.have.length(0);
+          });
+        });
+      });
+
+      // A running result needs a backend that reports one (opensearch-project/sql#5978) and an
+      // aggregation slow enough to poll, so these two answer the tab's stream routes themselves.
+      it('marks the running values, then replaces them with the final row', () => {
+        stubRunningAggregation({
+          lastStage: STATS_STAGE,
+          jobId: 'e2e-running-aggregation',
+          schema: STATS_SCHEMA,
+          running: [2500.25, 1250],
+          final: STATS_FINAL,
+          finishAfterPolls: 2,
+        });
+        runQuery(STATS_QUERY);
+        statisticsTabSelected();
+
+        runningResultCallout().should('be.visible');
+        statsRowShould([2500.25, 1250]);
+
+        runningResultCallout().should('not.exist');
+        statsRowShould(STATS_FINAL);
+        cy.wait('@stubbedRelease');
+      });
+
+      it('clears the running values when stopped', () => {
+        stubRunningAggregation({
+          lastStage: STATS_STAGE,
+          jobId: 'e2e-stopped-aggregation',
+          schema: STATS_SCHEMA,
+          running: [2500.25, 1250],
+        });
+        runQuery(STATS_QUERY);
+        statisticsTabSelected();
+        runningResultCallout().should('be.visible');
+        statsRowShould([2500.25, 1250]);
+
+        cy.getElementByTestId('exploreQueryStopButton').click();
+
+        cy.wait('@stubbedRelease');
+        runningResultCallout().should('not.exist');
+        cy.get('.exploreStatisticTable').should('contain.text', 'No items found');
+        streamingAnnotation().should('contain.text', 'Stopped');
       });
     });
 
