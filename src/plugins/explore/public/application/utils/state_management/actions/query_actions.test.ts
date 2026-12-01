@@ -49,6 +49,7 @@ jest.mock('./utils', () => ({
     toDate: 'now',
     timeFieldName: 'endTime',
   })),
+  queryHasRunningAggregation: jest.fn(() => false),
   queryIsAggregation: jest.fn(() => false),
   queryIsBucketCountable: jest.fn(() => false),
 }));
@@ -1730,6 +1731,137 @@ describe('Query Actions - Comprehensive Test Suite', () => {
           streamSpy.mockRestore();
           flavorModule.getCurrentFlavor.mockResolvedValue('logs');
         }
+      });
+    });
+
+    // The engine reports a running result only for an aggregation without `by`, so only that tab
+    // query streams; every other one keeps the standard path, which cancels it on the cluster.
+    describe('a tab aggregation the engine reports while it runs', () => {
+      const TAB_QUERY = 'source=logs | stats avg(bytes)';
+      let streamSpy: jest.SpyInstance;
+      let tabOutcome: unknown;
+
+      const services = () =>
+        ({
+          uiSettings: { get: jest.fn((key: string) => key === 'explore:enableStreamingResults') },
+          capabilities: { queryEnhancements: { pplStreaming: true } },
+          data: {
+            query: {
+              timefilter: { timefilter: { getTime: () => ({ from: 'now-15m', to: 'now' }) } },
+            },
+            dataViews: { get: jest.fn().mockResolvedValue(undefined) },
+          },
+          tabRegistry: {
+            getTab: jest.fn((id: string) =>
+              id === 'explore_visualization_tab' ? { prepareQuery: () => TAB_QUERY } : undefined
+            ),
+          },
+        }) as any;
+
+      const run = async () => {
+        mockGetState.mockReturnValue({
+          query: {
+            query: TAB_QUERY,
+            language: 'PPL',
+            dataset: {
+              id: 'ds',
+              title: 'logs',
+              type: 'INDEX_PATTERN',
+              timeFieldName: 'ts',
+              dataSource: { engineType: 'OpenSearch' },
+            },
+          },
+          ui: { activeTabId: '' },
+          results: {},
+          legacy: { interval: '1h' },
+          queryEditor: { breakdownField: undefined, queryStatusMap: {} },
+        });
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, mockGetState, undefined) : action
+        );
+        await executeQueries({ services: services() })(dispatch as any, mockGetState, undefined);
+        return dispatch;
+      };
+
+      const tabStreams = () =>
+        streamSpy.mock.calls.map(([args]) => args).filter((args) => args.cacheKey === TAB_QUERY);
+      const ranOnStandardPath = (dispatch: jest.Mock) =>
+        dispatch.mock.calls.some(
+          ([action]: any[]) =>
+            action?.type === 'query/executeTabQuery/pending' &&
+            action.meta?.arg?.cacheKey === TAB_QUERY
+        );
+
+      beforeEach(() => {
+        tabOutcome = {};
+        streamSpy = jest
+          .spyOn(streamingQueryActions, 'executeStreamingQuery')
+          // A stand-in thunk, so it cannot satisfy the real AsyncThunkAction type.
+          .mockImplementation(
+            ((args: any) => () =>
+              Object.assign(Promise.resolve(args.cacheKey === TAB_QUERY ? tabOutcome : {}), {
+                abort: jest.fn(),
+              })) as any
+          );
+      });
+
+      afterEach(() => {
+        streamSpy.mockRestore();
+        abortAllStreamingQueries();
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(false);
+      });
+
+      it('streams it with the time filter and no default sort', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(1);
+        const [{ queryString, runningResult }] = tabStreams();
+        // Its values are replaced, not extended, so a stopped run must not keep them.
+        expect(runningResult).toBe(true);
+        expect(queryString).toContain('WHERE `ts` >=');
+        expect(queryString).toMatch(/\| stats avg\(bytes\)$/);
+        expect(ranOnStandardPath(dispatch)).toBe(false);
+      });
+
+      it('runs any other aggregation on the standard path', async () => {
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(0);
+        expect(ranOnStandardPath(dispatch)).toBe(true);
+      });
+
+      it('is stopped with the rest of the run', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+        const abortTab = jest.fn();
+        streamSpy.mockImplementation(
+          ((args: any) => () =>
+            Object.assign(
+              args.cacheKey === TAB_QUERY ? new Promise(() => {}) : Promise.resolve({}),
+              {
+                abort: args.cacheKey === TAB_QUERY ? abortTab : jest.fn(),
+              }
+            )) as any
+        );
+
+        void run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(tabStreams()).toHaveLength(1);
+
+        abortAllStreamingQueries();
+
+        expect(abortTab).toHaveBeenCalledTimes(1);
+      });
+
+      it('re-runs it on the standard path when the engine cannot stream', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+        tabOutcome = { error: { name: 'PPLStreamUnavailableError' } };
+
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(1);
+        expect(ranOnStandardPath(dispatch)).toBe(true);
       });
     });
 

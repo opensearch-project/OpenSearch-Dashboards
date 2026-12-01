@@ -5,7 +5,7 @@
 
 import { FakeStreamEngine } from '../../streaming/fake_stream_engine';
 import { PPLStreamJobNotFoundError } from '../../streaming/ppl_stream_errors';
-import { setResults } from '../slices';
+import { clearResultsByKey, setResults } from '../slices';
 import { setIndividualQueryStatus } from '../slices/query_editor/query_editor_slice';
 import {
   executeStreamingQuery,
@@ -397,6 +397,7 @@ describe('executeStreamingQuery', () => {
     expect(final.status).toBe('ready');
     expect(final.streaming).toMatchObject({ isPolling: false, interrupted: true });
     expect(final.streaming?.aborted).toBe(false);
+    expect(statuses.every((s: any) => !s.status.streaming?.runningResult)).toBe(true);
   });
 
   it('falls back when the job is lost before any row is shown, without releasing it', async () => {
@@ -1014,6 +1015,117 @@ describe('executeStreamingQuery', () => {
     const { statuses } = await run();
 
     expect(statuses[statuses.length - 1].status.status).toBe('ready');
+  });
+});
+
+// An aggregation's running values are recomputed on every poll and replaced by the final ones, so
+// they are never left on screen as an answer.
+describe('executeStreamingQuery with a running result', () => {
+  const running = () =>
+    snapshot({
+      id: 'job-1',
+      schema: [{ name: 'sum', type: 'bigint' }],
+      datarows: [[938641603]],
+      size: 1,
+      total: 1,
+    });
+  const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+  const cleared = (dispatched: any[]) =>
+    dispatched.some((a) => a?.type === clearResultsByKey.type && a.payload === 'ck');
+
+  const runWith = async () => {
+    const dispatched: any[] = [];
+    const dispatch: jest.Mock = jest.fn((action: any) => {
+      dispatched.push(action);
+      return action;
+    });
+    const promise = executeStreamingQuery({
+      services,
+      cacheKey: 'ck',
+      queryString: 'source=logs | stats sum(bytes)',
+      runningResult: true,
+    } as any)(dispatch, () => ({}) as any, undefined);
+    for (let i = 0; i < 12; i++) {
+      await Promise.resolve();
+      jest.advanceTimersByTime(STREAMING_POLL_INTERVAL_MS);
+      await Promise.resolve();
+    }
+    return { action: await promise, dispatched };
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockSubmit.mockReset();
+    mockPoll.mockReset();
+    mockCancel.mockClear();
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it('marks its streaming status as a running result', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockRejectedValue(aborted());
+
+    const { dispatched } = await runWith();
+    const first = dispatched.find(
+      (a) => a?.type === setIndividualQueryStatus.type && a.payload.status.streaming
+    );
+
+    expect(first.payload.status.streaming).toMatchObject({ isPolling: true, runningResult: true });
+  });
+
+  it('clears the running values when stopped, keeping the stopped state', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockRejectedValue(aborted());
+
+    const { dispatched } = await runWith();
+    const statuses = dispatched.filter((a) => a?.type === setIndividualQueryStatus.type);
+    const final = statuses[statuses.length - 1].payload.status;
+
+    expect(cleared(dispatched)).toBe(true);
+    expect(final.streaming).toMatchObject({ isPolling: false, aborted: true });
+    expect(mockCancel).toHaveBeenCalledWith('job-1', undefined);
+  });
+
+  it('re-runs on the standard path when polling keeps failing, instead of keeping the values', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockRejectedValue(networkError());
+
+    const { action, dispatched } = await runWith();
+
+    expect(isStreamUnavailable(action)).toBe(true);
+    expect(cleared(dispatched)).toBe(true);
+  });
+
+  it('clears the running values when the job fails', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockResolvedValue(snapshot({ id: 'job-1', status: 'FAILED', error: { reason: 'x' } }));
+
+    const { dispatched } = await runWith();
+
+    expect(cleared(dispatched)).toBe(true);
+  });
+
+  it('keeps the final result', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockResolvedValue(
+      snapshot({
+        id: 'job-1',
+        status: 'SUCCEEDED',
+        schema: [{ name: 'sum', type: 'bigint' }],
+        datarows: [[2252427317]],
+        size: 1,
+        total: 1,
+      })
+    );
+
+    const { dispatched } = await runWith();
+    const results = dispatched.filter((a) => a?.type === setResults.type);
+
+    expect(cleared(dispatched)).toBe(false);
+    expect(results[results.length - 1].payload.results.hits.hits[0]._source).toEqual({
+      sum: 2252427317,
+    });
   });
 });
 
