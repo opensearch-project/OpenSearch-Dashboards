@@ -198,4 +198,30 @@ describe('StatisticsTab', () => {
 
     expect(screen.getAllByLabelText('Collapse')).toHaveLength(2);
   });
+
+  // A streamed aggregation replaces its row's values while it runs, so an expanded row must show
+  // the values on screen, not the ones it had when it was expanded.
+  it('shows the current values in an expanded row after they change', () => {
+    const tab = (renderKey: number) => (
+      <div>
+        <div id={EXPLORE_ACTION_BAR_SLOT_ID} />
+        {/* A changed prop re-renders the memoised tab, as a new snapshot does through its hook. */}
+        <StatisticsTab {...({ renderKey } as {})} />
+      </div>
+    );
+    mockUseTabResults.mockReturnValue({
+      results: createResults([{ sum: 938641603 }], [{ name: 'sum' }]),
+    });
+    const { rerender } = render(tab(1));
+    fireEvent.click(screen.getByLabelText('Expand'));
+    expect(screen.getByText(/"sum": 938641603/)).toBeInTheDocument();
+
+    mockUseTabResults.mockReturnValue({
+      results: createResults([{ sum: 2252427317 }], [{ name: 'sum' }]),
+    });
+    rerender(tab(2));
+
+    expect(screen.getByText(/"sum": 2252427317/)).toBeInTheDocument();
+    expect(screen.queryByText(/"sum": 938641603/)).not.toBeInTheDocument();
+  });
 });
