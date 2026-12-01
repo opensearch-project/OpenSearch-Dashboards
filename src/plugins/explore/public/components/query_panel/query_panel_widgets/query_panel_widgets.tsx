@@ -31,6 +31,8 @@ interface QueryPanelWidgetsProps {
   hasAnalyzeResult?: boolean;
   hideAskAI?: boolean;
   builderOnly?: boolean;
+  /** The Code / Builder switch, kept in this row so it doesn't take a column of the panel. */
+  modeToggle?: React.ReactNode;
 }
 
 export const QueryPanelWidgets = ({
@@ -39,6 +41,7 @@ export const QueryPanelWidgets = ({
   hasAnalyzeResult,
   hideAskAI,
   builderOnly,
+  modeToggle,
 }: QueryPanelWidgetsProps) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { queryPanelActionsRegistry } = services;
@@ -89,6 +92,7 @@ export const QueryPanelWidgets = ({
           </>
         )}
         {!hideAskAI && <AskAIButton />}
+        {modeToggle}
       </div>
     </div>
   );

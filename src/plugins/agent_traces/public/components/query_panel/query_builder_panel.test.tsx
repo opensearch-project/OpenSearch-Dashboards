@@ -44,7 +44,9 @@ jest.mock('./query_panel_generated_query', () => ({
   QueryPanelGeneratedQuery: () => <div data-test-subj="query-panel-generated-query" />,
 }));
 jest.mock('./query_panel_widgets', () => ({
-  QueryPanelWidgets: () => <div data-test-subj="query-panel-widgets" />,
+  QueryPanelWidgets: ({ modeToggle }: { modeToggle?: React.ReactNode }) => (
+    <div data-test-subj="query-panel-widgets">{modeToggle}</div>
+  ),
 }));
 jest.mock('./actions/ppl_execute_query_action', () => ({ usePPLExecuteQueryAction: jest.fn() }));
 jest.mock('../../application/hooks', () => ({

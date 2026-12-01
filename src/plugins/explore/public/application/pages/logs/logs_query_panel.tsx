@@ -213,6 +213,16 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
             hasAnalyzeResult={isCodeMode ? hasAnalyzeResult : undefined}
             hideAskAI={builderOnlyMode}
             builderOnly={builderOnlyMode}
+            modeToggle={
+              !isPromptMode && !builderOnlyMode && !isCodeOnlyLanguage ? (
+                <ModeButtonGroup
+                  mode={mode}
+                  onChange={handleModeChange}
+                  builderDisabled={builderDisabled}
+                  tooltip={modeToggleTooltip}
+                />
+              ) : undefined
+            }
           />
         </EuiFlexItem>
       </EuiFlexGroup>
@@ -241,16 +251,6 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
             editors
           )}
         </EuiFlexItem>
-        {!isPromptMode && !builderOnlyMode && !isCodeOnlyLanguage && (
-          <EuiFlexItem grow={false}>
-            <ModeButtonGroup
-              mode={mode}
-              onChange={handleModeChange}
-              builderDisabled={builderDisabled}
-              tooltip={modeToggleTooltip}
-            />
-          </EuiFlexItem>
-        )}
       </EuiFlexGroup>
 
       {isStreaming ? (

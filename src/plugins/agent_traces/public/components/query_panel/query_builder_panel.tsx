@@ -88,7 +88,18 @@ export const QueryBuilderPanel: React.FC = () => {
 
   return (
     <EuiPanel paddingSize="s" borderRadius="none" className="agentTracesQueryPanel">
-      <QueryPanelWidgets />
+      <QueryPanelWidgets
+        modeToggle={
+          !isPromptMode ? (
+            <ModeButtonGroup
+              mode={mode}
+              onChange={handleModeChange}
+              builderDisabled={builderDisabled}
+              tooltip={modeToggleTooltip}
+            />
+          ) : undefined
+        }
+      />
       <EuiFlexGroup gutterSize="s" alignItems="flexStart" responsive={false}>
         <EuiFlexItem>
           {showBuilder ? (
@@ -108,16 +119,6 @@ export const QueryBuilderPanel: React.FC = () => {
             </div>
           )}
         </EuiFlexItem>
-        {!isPromptMode && (
-          <EuiFlexItem grow={false}>
-            <ModeButtonGroup
-              mode={mode}
-              onChange={handleModeChange}
-              builderDisabled={builderDisabled}
-              tooltip={modeToggleTooltip}
-            />
-          </EuiFlexItem>
-        )}
       </EuiFlexGroup>
       {isLoading && (
         <EuiProgress
