@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { coreMock } from '../../../../../core/public/mocks';
 import { DataPublicPluginStart, IDataPluginServices } from '../..';
@@ -713,6 +713,38 @@ describe('DatasetSelect', () => {
       fireEvent.click(viewDatasetsButton);
 
       expect(mockCore.overlays.openModal).toHaveBeenCalled();
+    });
+  });
+
+  describe('saving a dataset from the advanced selector', () => {
+    it('clears the data view cache before selecting the saved dataset', async () => {
+      const datasetService = {
+        ...makeDatasetService(makeIndexPatternType([defaultChild])),
+        saveDataset: jest.fn().mockResolvedValue(undefined),
+      };
+      mockQueryService.queryString.getDatasetService = jest.fn().mockReturnValue(datasetService);
+      const calls: string[] = [];
+      mockDataViews.clearCache = jest.fn(() => calls.push('clearCache'));
+      const onSelect = jest.fn(() => calls.push('onSelect'));
+
+      renderWithContext({ onSelect, signalType: null });
+      await openPopover();
+      fireEvent.click(screen.getByTestId('datasetSelectorAdvancedButton'));
+
+      const advancedSelector = (mockCore.overlays.openModal as jest.Mock).mock.calls[0][0]
+        .__reactMount__;
+      calls.length = 0;
+      await act(async () => {
+        await advancedSelector.props.onSelect(
+          { dataset: { id: 'ds-id::logs', title: 'logs', type: DEFAULT_DATA.SET_TYPES.INDEX } },
+          true
+        );
+      });
+
+      expect(datasetService.saveDataset).toHaveBeenCalled();
+      // The selection loads the saved view into the cache, so clearing it afterwards would evict
+      // the view before the selection's query reads it.
+      expect(calls).toEqual(['clearCache', 'onSelect']);
     });
   });
 

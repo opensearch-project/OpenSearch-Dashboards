@@ -369,6 +369,33 @@ describe('ExploreTabsComponent', () => {
       expect(screen.getByText('Visualization Content')).toBeInTheDocument();
     });
 
+    it('keeps searching while a streamed tab query has published no row yet', () => {
+      renderTabs(
+        {
+          queryStatusMap: {
+            [TAB_KEY]: { status: 'loading', streaming: { isPolling: true, rowsFetched: 0 } },
+          },
+        },
+        { [TAB_KEY]: { hits: { hits: [] } } }
+      );
+
+      expect(screen.getByText('Searching')).toBeInTheDocument();
+      expect(screen.queryByText('Visualization Content')).not.toBeInTheDocument();
+    });
+
+    it("shows a streamed tab query's first row while it is still running", () => {
+      renderTabs(
+        {
+          queryStatusMap: {
+            [TAB_KEY]: { status: 'loading', streaming: { isPolling: true, rowsFetched: 1 } },
+          },
+        },
+        { [TAB_KEY]: { hits: { hits: [{}] } } }
+      );
+
+      expect(screen.getByText('Visualization Content')).toBeInTheDocument();
+    });
+
     it('leaves a failed tab query to the error guard', () => {
       renderTabs({ queryStatusMap: { [TAB_KEY]: { status: 'error' } } });
 

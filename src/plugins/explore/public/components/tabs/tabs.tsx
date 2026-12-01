@@ -171,10 +171,16 @@ export const ExploreTabs = () => {
     } catch {
       return false;
     }
+    const tabStatus = cacheKey ? queryStatusMap[cacheKey] : undefined;
+    if (tabStatus?.status !== QueryExecutionStatus.LOADING) return false;
+    if (!results[cacheKey]) return true;
+    // A streamed aggregation publishes snapshots before its first row; until one arrives the tab
+    // would render its empty state. The Logs tab draws its own state for a stream with no rows.
+    const { streaming } = tabStatus;
     return (
-      !!cacheKey &&
-      !results[cacheKey] &&
-      queryStatusMap[cacheKey]?.status === QueryExecutionStatus.LOADING
+      activeRegistryTab.id !== EXPLORE_LOGS_TAB_ID &&
+      Boolean(streaming?.isPolling) &&
+      !streaming?.rowsFetched
     );
   };
 
