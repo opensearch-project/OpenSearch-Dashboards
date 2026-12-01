@@ -397,6 +397,7 @@ describe('executeStreamingQuery', () => {
     expect(final.status).toBe('ready');
     expect(final.streaming).toMatchObject({ isPolling: false, interrupted: true });
     expect(final.streaming?.aborted).toBe(false);
+    expect(statuses.every((s: any) => !s.status.streaming?.runningResult)).toBe(true);
   });
 
   it('falls back when the job is lost before any row is shown, without releasing it', async () => {
@@ -1060,6 +1061,18 @@ describe('executeStreamingQuery with a running result', () => {
   });
 
   afterEach(() => jest.useRealTimers());
+
+  it('marks its streaming status as a running result', async () => {
+    mockSubmit.mockResolvedValue(running());
+    mockPoll.mockRejectedValue(aborted());
+
+    const { dispatched } = await runWith();
+    const first = dispatched.find(
+      (a) => a?.type === setIndividualQueryStatus.type && a.payload.status.streaming
+    );
+
+    expect(first.payload.status.streaming).toMatchObject({ isPolling: true, runningResult: true });
+  });
 
   it('clears the running values when stopped, keeping the stopped state', async () => {
     mockSubmit.mockResolvedValue(running());

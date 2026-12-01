@@ -187,6 +187,7 @@ export const executeStreamingQuery = createAsyncThunk<
         fractionDone: maxFraction,
         isPolling,
         startTimeMs: startedAt,
+        ...(runningResult && { runningResult }),
       };
       lastStreaming = streaming;
 

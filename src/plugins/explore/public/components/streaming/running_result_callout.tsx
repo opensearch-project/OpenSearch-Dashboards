@@ -18,7 +18,8 @@ const RUNNING_RESULT_TITLE = i18n.translate('explore.streaming.runningResultTitl
 export const RunningResultCallout = () => {
   const { status } = useTabResults();
   const streaming = status?.streaming;
-  if (!streaming?.isPolling || !streaming.rowsFetched) return null;
+  // The flag, not polling alone: a plain query's tab reads the streamed logs rows, which are final.
+  if (!streaming?.runningResult || !streaming.isPolling || !streaming.rowsFetched) return null;
 
   return (
     <EuiCallOut
