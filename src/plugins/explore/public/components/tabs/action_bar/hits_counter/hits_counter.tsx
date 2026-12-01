@@ -45,6 +45,8 @@ import { OpenSearchSearchHit } from '../../../../types/doc_views_types';
 import { formatDuration } from './format_duration';
 import { formatStreamingAnnotation } from './format_streaming_annotation';
 import { StreamingQueryStatus } from '../../../../application/utils/state_management/types';
+import { QueryWarning } from '../../../../application/utils/state_management/slices';
+import { PartialResultBadge, hasPartialResult } from '../../../data_table/query_warnings_callout';
 
 export interface HitsCounterProps {
   /**
@@ -96,10 +98,10 @@ export interface HitsCounterProps {
    */
   isNonTimeSeries?: boolean;
   /**
-   * when true, the backend reported the result as partial (e.g. some shards did not respond), so
-   * the counts are a lower bound; renders a "Partial" badge so the number doesn't read as complete
+   * warnings the backend attached to the result; a partial result renders a "Partial" badge, so the
+   * counts don't read as complete, which opens the warning details
    */
-  isPartial?: boolean;
+  warnings?: QueryWarning[];
 }
 
 export function HitsCounter({
@@ -114,7 +116,7 @@ export function HitsCounter({
   onShowHiddenColumns,
   streaming,
   isNonTimeSeries = false,
-  isPartial = false,
+  warnings,
 }: HitsCounterProps) {
   const rowsCount = rowsCountOverride !== undefined ? rowsCountOverride : rows?.length || 0;
   // elapsedMs is republished on every streaming snapshot, so the duration ticks while polling.
@@ -193,26 +195,9 @@ export function HitsCounter({
             )}
           </EuiText>
         </EuiFlexItem>
-        {isPartial && (
+        {hasPartialResult(warnings) && (
           <EuiFlexItem grow={false}>
-            <EuiToolTip
-              position="top"
-              content={i18n.translate('explore.discover.partialResultBadgeTooltip', {
-                defaultMessage:
-                  'Some of the data did not respond, so these counts may be lower than the full result.',
-              })}
-            >
-              <EuiBadge
-                color="warning"
-                className="dscResultCount__partial"
-                data-test-subj="explorePartialResultBadge"
-              >
-                <FormattedMessage
-                  id="explore.discover.partialResultBadge"
-                  defaultMessage="Partial"
-                />
-              </EuiBadge>
-            </EuiToolTip>
+            <PartialResultBadge warnings={warnings} />
           </EuiFlexItem>
         )}
         {isNonTimeSeries && (

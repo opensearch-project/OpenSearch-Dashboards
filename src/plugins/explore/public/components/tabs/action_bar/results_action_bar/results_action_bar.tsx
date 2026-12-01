@@ -25,7 +25,10 @@ import {
 } from '../../../../../common';
 import { PatternsSettingsPopoverButton } from '../patterns_settings/patterns_settings_popover_button';
 import { TableActionsPopoverButton } from '../table_actions/table_actions_popover_button';
-import { setHideEmptyFields } from '../../../../application/utils/state_management/slices';
+import {
+  QueryWarning,
+  setHideEmptyFields,
+} from '../../../../application/utils/state_management/slices';
 import {
   useHiddenColumnCount,
   useIsNonTimeSeries,
@@ -45,7 +48,7 @@ export interface DiscoverResultsActionBarProps {
   inspectionHanlder?: () => void;
   extraActions?: Array<SlotItemsForType<'resultsActionBar'>>;
   rowsCountOverride?: number;
-  isPartial?: boolean;
+  warnings?: QueryWarning[];
 }
 
 export const DiscoverResultsActionBar = ({
@@ -60,7 +63,7 @@ export const DiscoverResultsActionBar = ({
   inspectionHanlder,
   extraActions,
   rowsCountOverride,
-  isPartial = false,
+  warnings,
 }: DiscoverResultsActionBarProps) => {
   const dispatch = useDispatch();
   const currentTab = useSelector(selectActiveTabId);
@@ -116,7 +119,7 @@ export const DiscoverResultsActionBar = ({
               hiddenColumnCount={isLogsTab ? hiddenColumnCount : 0}
               onShowHiddenColumns={() => dispatch(setHideEmptyFields(false))}
               isNonTimeSeries={isNonTimeSeries}
-              isPartial={isPartial}
+              warnings={warnings}
             />
           </EuiFlexItem>
           {/* TODO: Fix data consistency issue with inspection panel */}

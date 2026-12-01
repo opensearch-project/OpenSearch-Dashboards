@@ -1,0 +1,17 @@
+// One 32px line, so the results stay near the top.
+.exploreQueryWarnings__line {
+  min-height: $euiSizeXL;
+  padding: $euiSizeXS $euiSizeS;
+  display: flex;
+  align-items: center;
+  border-left: $euiBorderWidthThick solid $euiColorWarning;
+}
+
+.exploreQueryWarnings__text {
+  min-width: 0;
+  color: $euiColorWarningText;
+}
+
+.exploreQueryWarnings__details {
+  max-width: 480px;
+}

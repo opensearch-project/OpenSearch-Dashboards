@@ -6,9 +6,11 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  PartialResultBadge,
+  PartialResultIcon,
   QueryWarningsCallout,
   hasPartialResult,
-  splitDetail,
+  shardCountsOf,
   summaryOf,
 } from './query_warnings_callout';
 
@@ -19,13 +21,19 @@ const shardFailure = {
     '_shards: total 4, successful 3, skipped 0, failed 1; failures: [[logs-a][2] QueryShardException: failed to create query]',
 };
 
+const unavailableShard = {
+  type: 'PARTIAL_RESULT',
+  message: 'Results are partial: 1 of 2 shards did not return data.',
+  detail: '_shards: total 2, successful 1, skipped 0, failed 0',
+};
+
 describe('QueryWarningsCallout', () => {
   it('renders nothing when there are no warnings', () => {
     const { container } = render(<QueryWarningsCallout warnings={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows one line with the cause, and keeps the counts and raw error behind clicks', () => {
+  it('shows one line with the cause and keeps the details in a popover', () => {
     render(<QueryWarningsCallout warnings={[shardFailure]} />);
 
     expect(screen.getByText('Partial results')).toBeInTheDocument();
@@ -33,49 +41,39 @@ describe('QueryWarningsCallout', () => {
     expect(screen.getByText('1 of 4 shards failed.')).toBeInTheDocument();
     expect(screen.queryByTestId('queryWarningsDetails')).not.toBeInTheDocument();
 
-    // Details -> shard counts, but the raw exception still needs one more click.
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
+    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
     expect(
-      screen.getByText('Shards: 4 total, 3 successful, 0 skipped, 1 failed.')
+      screen.getByText('1 of 4 shards failed. Counts may be lower than the actual values.')
     ).toBeInTheDocument();
-    expect(screen.queryByTestId('queryWarningsErrors')).not.toBeInTheDocument();
-    expect(screen.queryByText(/QueryShardException/)).not.toBeInTheDocument();
+    expect(screen.getByText('4 total, 3 successful, 1 failed')).toBeInTheDocument();
 
+    // The raw exception is one more click away.
+    expect(screen.queryByTestId('queryWarningsErrors')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('queryWarningsErrorToggle'));
     expect(screen.getByTestId('queryWarningsErrors')).toHaveTextContent(
-      '[[logs-a][2] QueryShardException: failed to create query]'
+      'QueryShardException: failed to create query'
     );
-
-    // Hide details collapses everything again.
-    fireEvent.click(screen.getByTestId('queryWarningsToggle'));
-    expect(screen.queryByTestId('queryWarningsDetails')).not.toBeInTheDocument();
   });
 
-  it('offers no error toggle when the detail has no failure reasons', () => {
-    render(
-      <QueryWarningsCallout
-        warnings={[
-          {
-            type: 'PARTIAL_RESULT',
-            message: 'Results are partial: 1 of 2 shards did not return data.',
-            detail: '_shards: total 2, successful 1, skipped 0, failed 0',
-          },
-        ]}
-      />
-    );
+  it('offers no error details when the detail holds only the shard counts', () => {
+    render(<QueryWarningsCallout warnings={[unavailableShard]} />);
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
-    expect(
-      screen.getByText('Shards: 2 total, 1 successful, 0 skipped, 0 failed.')
-    ).toBeInTheDocument();
+    expect(screen.getByText('2 total, 1 successful, 0 failed')).toBeInTheDocument();
     expect(screen.queryByTestId('queryWarningsErrorToggle')).not.toBeInTheDocument();
   });
 
-  it('does not render a Details link when the warning has no detail', () => {
-    render(
-      <QueryWarningsCallout warnings={[{ type: 'PARTIAL_RESULT', message: 'No detail here.' }]} />
-    );
-    expect(screen.getByText('No detail here.')).toBeInTheDocument();
-    expect(screen.queryByTestId('queryWarningsToggle')).not.toBeInTheDocument();
+  it('can be dismissed', () => {
+    render(<QueryWarningsCallout warnings={[shardFailure]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
+    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+  });
+
+  it('comes back for a new result after being dismissed', () => {
+    const { rerender } = render(<QueryWarningsCallout warnings={[shardFailure]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
+    rerender(<QueryWarningsCallout warnings={[unavailableShard]} />);
+    expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
   });
 
   it('titles an unrecognised warning type generically and keeps its message whole', () => {
@@ -85,20 +83,37 @@ describe('QueryWarningsCallout', () => {
       />
     );
     expect(screen.getByText('Warning')).toBeInTheDocument();
-    expect(screen.getByText('Results are partial: notice.')).toBeInTheDocument();
+    expect(screen.getByText(/Results are partial: notice\./)).toBeInTheDocument();
   });
 
-  it('renders one line per distinct warning and collapses duplicates', () => {
-    render(
-      <QueryWarningsCallout
-        warnings={[
-          shardFailure,
-          { ...shardFailure },
-          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 2 clusters was skipped.' },
-        ]}
-      />
-    );
-    expect(screen.getAllByTestId('queryWarningsCallout')).toHaveLength(2);
+  it('renders a single line and collapses duplicate warnings', () => {
+    render(<QueryWarningsCallout warnings={[shardFailure, { ...shardFailure }]} />);
+    expect(screen.getAllByTestId('queryWarningsCallout')).toHaveLength(1);
+    expect(screen.getAllByText('1 of 4 shards failed.')).toHaveLength(1);
+  });
+});
+
+describe('PartialResultBadge', () => {
+  it('renders nothing for a complete result', () => {
+    const { container } = render(<PartialResultBadge warnings={[]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('opens the same details as the line', () => {
+    render(<PartialResultBadge warnings={[shardFailure]} />);
+    expect(screen.getByText('Partial')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Partial'));
+    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
+    expect(screen.getByText('4 total, 3 successful, 1 failed')).toBeInTheDocument();
+  });
+});
+
+describe('PartialResultIcon', () => {
+  it('renders only for a partial result', () => {
+    const { rerender } = render(<PartialResultIcon warnings={[]} />);
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+    rerender(<PartialResultIcon warnings={[shardFailure]} />);
+    expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
   });
 });
 
@@ -111,25 +126,16 @@ describe('summaryOf', () => {
   });
 });
 
-describe('splitDetail', () => {
-  it('notes a timeout alongside the counts', () => {
+describe('shardCountsOf', () => {
+  it('lists skipped shards and a timeout only when present', () => {
     expect(
-      splitDetail('_shards: total 3, successful 2, skipped 0, failed 0; timed_out: true')
-    ).toEqual({
-      counts: 'Shards: 3 total, 2 successful, 0 skipped, 0 failed. The search timed out.',
-      errors: undefined,
-    });
+      shardCountsOf('_shards: total 3, successful 2, skipped 1, failed 0; timed_out: true')
+    ).toBe('3 total, 2 successful, 1 skipped, 0 failed, timed out');
   });
 
-  it('shows a detail in an unknown shape as-is', () => {
-    expect(splitDetail('clusters: total 2, skipped 1')).toEqual({
-      counts: 'clusters: total 2, skipped 1',
-      errors: undefined,
-    });
-  });
-
-  it('returns nothing for a missing detail', () => {
-    expect(splitDetail(undefined)).toEqual({});
+  it('returns undefined for a detail in another shape', () => {
+    expect(shardCountsOf('clusters: total 2, skipped 1')).toBeUndefined();
+    expect(shardCountsOf(undefined)).toBeUndefined();
   });
 });
 

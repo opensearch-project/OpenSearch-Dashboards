@@ -104,7 +104,14 @@ describe('hits counter', () => {
   });
 
   it('renders a Partial badge when the result is partial', () => {
-    component = mountWithIntl(<HitsCounter {...props} isPartial={true} />);
+    component = mountWithIntl(
+      <HitsCounter
+        {...props}
+        warnings={[
+          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4 shards failed.' },
+        ]}
+      />
+    );
     const badge = findTestSubject(component, 'explorePartialResultBadge').hostNodes();
     expect(badge.length).toBeGreaterThan(0);
     expect(badge.text()).toBe('Partial');

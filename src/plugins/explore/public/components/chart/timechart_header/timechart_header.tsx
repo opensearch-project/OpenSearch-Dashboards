@@ -49,6 +49,10 @@ export interface TimechartHeaderProps {
    */
   title: string;
   /**
+   * Rendered right after the title, e.g. an icon flagging that the data is partial
+   */
+  titleAppend?: React.ReactNode;
+  /**
    * Format of date to be displayed
    */
   dateFormat?: string;
@@ -99,6 +103,7 @@ export interface TimechartHeaderProps {
 
 export function TimechartHeader({
   title,
+  titleAppend,
   bucketInterval,
   dateFormat,
   timeRange,
@@ -137,6 +142,9 @@ export function TimechartHeader({
             size="s"
           >
             {title}
+            {titleAppend ? (
+              <span className="exploreChart__TimechartHeader__titleAppend">{titleAppend}</span>
+            ) : null}
           </EuiText>
         </EuiFlexItem>
         {(toggleIdSelected === 'histogram' || additionalControl == null) && (
