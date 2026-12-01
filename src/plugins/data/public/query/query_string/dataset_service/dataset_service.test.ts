@@ -1086,4 +1086,124 @@ describe('DatasetService', () => {
       expect(mockDataset.id).toBe(originalId);
     });
   });
+
+  describe('features', () => {
+    const acmeLogs = {
+      ...mockType,
+      id: 'acme-logs',
+      title: 'acme-logs',
+      meta: {
+        icon: { type: 'test' },
+        features: {
+          supported: ['visualization'],
+          except: ['visualization.styleOptions'],
+          unsupported: {
+            'dashboard.queryBar': { reason: 'acme-logs panels run their own query.' },
+          },
+        },
+      },
+    };
+
+    test('registers the built-in features with titles and default reasons', () => {
+      const ids = service.getFeatures().map((feature) => feature.id);
+      expect(ids).toEqual(
+        expect.arrayContaining([
+          'dashboard.queryBar',
+          'dashboard.filters',
+          'dashboard.clickToFilter',
+          'dashboard.selectRange',
+          'dashboard.variables',
+          'visualization.transformations',
+          'visualization.styleOptions',
+        ])
+      );
+      for (const feature of service.getFeatures()) {
+        expect(feature.title).toBeTruthy();
+        expect(feature.defaultReason).toBeTruthy();
+      }
+    });
+
+    test('registerFeature and getFeature', () => {
+      const feature = { id: 'acme.export', title: 'Export', defaultReason: 'No export.' };
+      service.registerFeature(feature);
+      expect(service.getFeature('acme.export')).toBe(feature);
+      expect(service.getFeatures()).toContain(feature);
+    });
+
+    test("getFeatureSupport answers from the dataset's registered type", () => {
+      service.registerType(acmeLogs);
+      const dataset = { type: 'acme-logs' };
+
+      expect(service.getFeatureSupport(dataset, 'visualization.transformations')).toEqual({
+        supported: true,
+      });
+      expect(service.getFeatureSupport(dataset, 'dashboard.queryBar')).toEqual({
+        supported: false,
+        display: 'disabled',
+        reason: 'acme-logs panels run their own query.',
+      });
+    });
+
+    test("getFeatureSupport falls back to the feature's default reason", () => {
+      service.registerType(acmeLogs);
+
+      expect(
+        service.getFeatureSupport({ type: 'acme-logs' }, 'visualization.styleOptions')
+      ).toEqual({
+        supported: false,
+        display: 'disabled',
+        reason: "This dataset doesn't support these style options.",
+      });
+    });
+
+    test('getFeatureSupport uses the closest registered feature above an unregistered one', () => {
+      service.registerType(acmeLogs);
+      service.registerFeature({ id: 'acme', title: 'Acme', defaultReason: 'No acme features.' });
+
+      expect(
+        service.getFeatureSupport({ type: 'acme-logs' }, 'visualization.styleOptions.legend')
+      ).toEqual({
+        supported: false,
+        display: 'disabled',
+        reason: "This dataset doesn't support these style options.",
+      });
+      expect(service.getFeatureSupport({ type: 'acme-logs' }, 'acme.export.csv')).toEqual({
+        supported: false,
+        display: 'disabled',
+        reason: 'No acme features.',
+      });
+      expect(service.getFeatureSupport({ type: 'acme-logs' }, 'other.feature')).toEqual({
+        supported: false,
+        display: 'disabled',
+        reason: "This dataset doesn't support this feature.",
+      });
+    });
+
+    test('getFeatureSupport supports every feature without a dataset or a registered type', () => {
+      expect(service.getFeatureSupport(undefined, 'dashboard.queryBar')).toEqual({
+        supported: true,
+      });
+      expect(service.getFeatureSupport({ type: 'acme-unknown' }, 'dashboard.queryBar')).toEqual({
+        supported: true,
+      });
+    });
+
+    test('the built-in OpenSearch types support every feature, including ones added later', () => {
+      uiSettings.get = jest.fn().mockImplementation((setting: string) => {
+        if (setting === UI_SETTINGS.SEARCH_MAX_RECENT_DATASETS) return 4;
+        if (setting === UI_SETTINGS.QUERY_ENHANCEMENTS_ENABLED) return true;
+      });
+      service = new DatasetService(uiSettings, sessionStorage);
+
+      for (const type of [DEFAULT_DATA.SET_TYPES.INDEX_PATTERN, DEFAULT_DATA.SET_TYPES.INDEX]) {
+        expect(service.getType(type)?.meta.features).toEqual({ supported: 'all' });
+        for (const featureId of [
+          ...service.getFeatures().map((feature) => feature.id),
+          'acme.export',
+        ]) {
+          expect(service.getFeatureSupport({ type }, featureId)).toEqual({ supported: true });
+        }
+      }
+    });
+  });
 });

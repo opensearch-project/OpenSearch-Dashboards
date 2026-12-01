@@ -19,6 +19,17 @@ export {
   isMissingIndicesError,
 } from './otel_span_patterns';
 export { datasetTypeRequiresExplicitRun } from './requires_explicit_run';
+export { getDatasetFeatureSupport, datasetFeatureCovers } from './dataset_features';
+export type {
+  BuiltInDatasetFeature,
+  DatasetFeatureConfig,
+  DatasetFeatureDeclaration,
+  DatasetFeatureDisplay,
+  DatasetFeatureId,
+  DatasetFeatureSupport,
+  DatasetUnsupportedFeature,
+  ResolvedDatasetFeatureSupport,
+} from './dataset_features';
 export {
   extractPPLSourceIndex,
   pplSourceDiffersFromDataset,
