@@ -52,8 +52,12 @@ describe('builder profiles', () => {
         'attributes.http.response.status_code',
       ]).filter((r) => r.preset.id.startsWith('clientErrors'));
       expect(resolved.map((r) => r.preset.label)).toEqual([
-        'HTTP 4xx responses (http.response.status_code)',
-        'HTTP 4xx responses (http.status_code)',
+        'HTTP 4xx responses',
+        'HTTP 4xx responses',
+      ]);
+      expect(resolved.map((r) => r.preset.description)).toEqual([
+        'attributes.http.response.status_code',
+        'attributes.http.status_code',
       ]);
       expect(resolved.map((r) => r.filters[0].field)).toEqual([
         'attributes.http.response.status_code',

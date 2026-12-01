@@ -735,7 +735,8 @@ export const resolveFilterPresets = (
               preset: {
                 ...preset,
                 id: `${preset.id}:${variantField}`,
-                label: `${preset.label} (${variantField.replace(/^attributes\./, '')})`,
+                // The field a variant filters on is what tells the entries apart.
+                description: variantField,
               },
               filters,
             }
