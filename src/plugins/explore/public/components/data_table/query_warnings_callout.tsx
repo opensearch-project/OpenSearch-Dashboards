@@ -163,7 +163,7 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
       ) : null}
       {hasErrorDetails(warning.detail) ? (
         <>
-          <EuiHorizontalRule margin="s" />
+          <EuiHorizontalRule margin="s" className="exploreQueryWarnings__rule" />
           <EuiText size="s">
             <EuiLink
               className="exploreQueryWarnings__errorToggle"
@@ -181,6 +181,7 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
                 fontSize="s"
                 paddingSize="s"
                 whiteSpace="pre-wrap"
+                className="exploreQueryWarnings__errors"
                 data-test-subj="queryWarningsErrors"
               >
                 {warning.detail}
@@ -289,7 +290,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
   return (
     <>
       <EuiPanel
-        color="warning"
+        color="transparent"
         paddingSize="none"
         grow={false}
         hasShadow={false}
@@ -301,7 +302,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
       >
         <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
           <EuiFlexItem grow={false}>
-            <EuiIcon type="alert" color="warning" />
+            <EuiIcon type="alert" className="exploreQueryWarnings__icon" />
           </EuiFlexItem>
           <EuiFlexItem className="exploreQueryWarnings__text">
             <EuiText size="s">
@@ -396,7 +397,7 @@ export const PartialResultIcon: React.FC<{ warnings?: QueryWarning[] }> = ({ war
     >
       <EuiIcon
         type="alert"
-        color="warning"
+        className="exploreQueryWarnings__icon"
         tabIndex={0}
         aria-label={partialResultTitle}
         data-test-subj="explorePartialResultIcon"

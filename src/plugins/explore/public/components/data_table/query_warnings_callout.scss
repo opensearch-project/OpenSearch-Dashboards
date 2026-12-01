@@ -1,3 +1,24 @@
+// Light-theme values are tuned from OUI colors to the UX mock; dark theme keeps OUI's shades.
+$exploreQueryWarningsBg: lightOrDarkTheme(
+  mix($euiColorWarning, $euiColorEmptyShade, 13%),
+  shade($euiColorWarning, 70%)
+);
+$exploreQueryWarningsBorder: lightOrDarkTheme(shade($euiColorWarning, 7%), $euiColorWarning);
+$exploreQueryWarningsInk: lightOrDarkTheme(shade($euiColorWarning, 50%), $euiColorWarningText);
+$exploreQueryWarningsIcon: lightOrDarkTheme(shade($euiColorWarning, 40%), $euiColorWarningText);
+$exploreQueryWarningsBadgeBorder: lightOrDarkTheme(
+  mix($euiColorWarning, $euiColorEmptyShade, 50%),
+  shade($euiColorWarning, 40%)
+);
+$exploreQueryWarningsCodeBg: lightOrDarkTheme(
+  mix($euiColorLightestShade, $euiColorEmptyShade, 45%),
+  $euiColorLightestShade
+);
+$exploreQueryWarningsRule: lightOrDarkTheme(
+  mix($euiColorLightShade, $euiColorEmptyShade, 70%),
+  $euiColorLightShade
+);
+
 // One 32px line, so the results stay near the top.
 .exploreQueryWarnings__line {
   min-height: $euiSizeXL;
@@ -5,10 +26,16 @@
   display: flex;
   align-items: center;
 
-  // Doubled so it outranks the panel's own border reset.
+  // Doubled so it outranks the panel's own background and border reset.
   &#{&} {
-    border-left: $euiBorderWidthThick * 2 solid $euiColorWarning;
+    background-color: $exploreQueryWarningsBg;
+    border-left: $euiBorderWidthThick * 2 solid $exploreQueryWarningsBorder;
   }
+}
+
+.exploreQueryWarnings__icon {
+  color: $exploreQueryWarningsIcon;
+  fill: $exploreQueryWarningsIcon;
 }
 
 .exploreQueryWarnings__text {
@@ -17,7 +44,7 @@
 }
 
 .exploreQueryWarnings__title {
-  color: $euiColorWarningText;
+  color: $exploreQueryWarningsInk;
   font-weight: $euiFontWeightSemiBold;
   margin-right: $euiSizeS;
 }
@@ -43,9 +70,24 @@
   font-weight: $euiFontWeightSemiBold;
 }
 
-.exploreQueryWarnings__badge {
-  background-color: tintOrShade($euiColorWarning, 85%, 70%);
-  border-color: tintOrShade($euiColorWarning, 40%, 40%);
-  color: $euiColorWarningText;
+.exploreQueryWarnings__errors#{&}.exploreQueryWarnings__errors {
+  background-color: $exploreQueryWarningsCodeBg;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.exploreQueryWarnings__badge#{&}.exploreQueryWarnings__badge {
+  background-color: $exploreQueryWarningsBg;
+  border-color: $exploreQueryWarningsBadgeBorder;
+  color: $exploreQueryWarningsInk;
   font-weight: $euiFontWeightSemiBold;
+
+  .exploreQueryWarnings__icon,
+  svg {
+    fill: $exploreQueryWarningsInk;
+  }
+}
+
+.exploreQueryWarnings__rule#{&}.exploreQueryWarnings__rule {
+  background-color: $exploreQueryWarningsRule;
 }
