@@ -10,6 +10,7 @@ import {
   applyScope,
   availableFor,
   prioritizeFields,
+  resolveFilterPresets,
 } from './builder_profile';
 import { buildPPL } from './build_ppl';
 import { parsePPL } from './parse_ppl';
@@ -33,6 +34,81 @@ describe('builder profiles', () => {
     });
   });
 
+  describe('resolveFilterPresets', () => {
+    const ids = (fields: string[]) =>
+      resolveFilterPresets(TRACES_PROFILE.filterPresets, fields).map((r) => r.preset.id);
+
+    it('offers HTTP 4xx / 5xx on either name OpenTelemetry has used for the status code', () => {
+      expect(ids(['attributes.http.status_code'])).toEqual(['clientErrors', 'serverErrors']);
+      expect(ids(['attributes.http.response.status_code'])).toEqual([
+        'clientErrors',
+        'serverErrors',
+      ]);
+    });
+
+    it('offers each name separately when a dataset has both, since only one may hold the data', () => {
+      const resolved = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
+        'attributes.http.status_code',
+        'attributes.http.response.status_code',
+      ]).filter((r) => r.preset.id.startsWith('clientErrors'));
+      expect(resolved.map((r) => r.preset.label)).toEqual([
+        'HTTP 4xx responses (http.response.status_code)',
+        'HTTP 4xx responses (http.status_code)',
+      ]);
+      expect(resolved.map((r) => r.filters[0].field)).toEqual([
+        'attributes.http.response.status_code',
+        'attributes.http.status_code',
+      ]);
+    });
+
+    it('finds the 4xx that the span status misses, since server spans leave it unset', () => {
+      const [client] = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
+        'attributes.http.status_code',
+      ]);
+      expect(client.preset.description).toMatch(/unset/);
+      expect(client.filters.map((f) => f.field)).not.toContain('status.code');
+    });
+
+    it('describes external calls as client spans with a peer, leaving databases out when it can', () => {
+      const fields = [
+        'kind',
+        'attributes.server.address',
+        'attributes.peer.service',
+        'attributes.db.system',
+      ];
+      const external = resolveFilterPresets(TRACES_PROFILE.filterPresets, fields).find(
+        (r) => r.preset.id === 'externalCalls'
+      );
+      expect(external?.filters.map((f) => [f.field, f.operator])).toEqual([
+        ['kind', 'is_one_of'],
+        ['attributes.server.address', 'exists'],
+        ['attributes.db.system', 'not_exists'],
+      ]);
+    });
+
+    it('prefers the server address over a peer service as the sign of an outside host', () => {
+      const external = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
+        'kind',
+        'attributes.peer.service',
+        'attributes.server.address',
+      ]).find((r) => r.preset.id === 'externalCalls');
+      expect(external?.filters[1].field).toBe('attributes.server.address');
+    });
+
+    it('keeps external calls without the database condition when the dataset has no database field', () => {
+      const external = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
+        'kind',
+        'attributes.peer.service',
+      ]).find((r) => r.preset.id === 'externalCalls');
+      expect(external?.filters.map((f) => f.operator)).toEqual(['is_one_of', 'exists']);
+    });
+
+    it('hides a preset the dataset cannot express', () => {
+      expect(ids(['status.code'])).toEqual(['errors']);
+      expect(ids(['kind'])).toEqual([]);
+    });
+  });
+
   describe('scope', () => {
     const scopes = TRACES_PROFILE.scopes;
     const filter = (f: Partial<WhereFilter>): WhereFilter => ({
@@ -51,6 +127,18 @@ describe('builder profiles', () => {
       expect(activeScopeId(scopes, [filter({ field: 'parentSpanId', values: [''] })])).toBe('root');
     });
 
+    it('has one scope for each OpenTelemetry span kind', () => {
+      expect(scopes.map((scope) => scope.id)).toEqual([
+        'all',
+        'root',
+        'server',
+        'client',
+        'producer',
+        'consumer',
+        'internal',
+      ]);
+    });
+
     it('swaps the scope filters and keeps the user filters', () => {
       const user = filter({ id: 'u', field: 'name', values: ['GET'] });
       const root = applyScope(scopes, [user], 'root');
@@ -58,9 +146,9 @@ describe('builder profiles', () => {
         ['parentSpanId', ['']],
         ['name', ['GET']],
       ]);
-      const entry = applyScope(scopes, root, 'entry');
-      expect(entry.map((f) => f.field)).toEqual(['kind', 'name']);
-      expect(applyScope(scopes, entry, 'all').map((f) => f.field)).toEqual(['name']);
+      const server = applyScope(scopes, root, 'server');
+      expect(server.map((f) => f.field)).toEqual(['kind', 'name']);
+      expect(applyScope(scopes, server, 'all').map((f) => f.field)).toEqual(['name']);
     });
   });
 
@@ -78,10 +166,15 @@ describe('builder profiles', () => {
         ...emptyState(),
         filters: scope.filters.map((shape, i) => ({ id: `s${i}`, ...shape })),
       }));
-      const presets = profile.filterPresets.map((preset) => ({
-        ...emptyState(),
-        filters: [{ id: 'p', ...preset.filter }],
-      }));
+      const everyField = profile.filterPresets.flatMap((preset) =>
+        preset.conditions.flatMap((c) => (Array.isArray(c.field) ? c.field : [c.field]))
+      );
+      const presets = resolveFilterPresets(profile.filterPresets, everyField).map(
+        ({ filters }) => ({
+          ...emptyState(),
+          filters: filters.map((shape, i) => ({ id: `p${i}`, ...shape })),
+        })
+      );
       const measures = profile.measures.map((measure) => ({
         ...emptyState(),
         aggregations: [{ id: 'm', fn: 'count' as const, ...measure.agg }],

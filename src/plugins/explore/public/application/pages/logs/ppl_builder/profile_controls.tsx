@@ -6,7 +6,7 @@
 import React, { useMemo } from 'react';
 import { i18n } from '@osd/i18n';
 import { EuiButtonEmpty, EuiButtonGroup } from '@elastic/eui';
-import { ProfileFilterPreset, ProfileScope } from './builder_profile';
+import { ProfileScope, ResolvedFilterPreset } from './builder_profile';
 import { SearchMenuOption, SearchPopoverMenu } from './search_popover_menu';
 
 // OUI mirrors an option's `id` onto its hidden radio as `data-test-subj`, so the id differs from
@@ -39,8 +39,8 @@ export const ScopeSwitch: React.FC<ScopeSwitchProps> = ({ label, scopes, activeI
 );
 
 interface QuickFilterMenuProps {
-  presets: ProfileFilterPreset[];
-  onAdd: (preset: ProfileFilterPreset) => void;
+  presets: ResolvedFilterPreset[];
+  onAdd: (preset: ResolvedFilterPreset) => void;
 }
 
 /** One-click filters that fit the data: adds an ordinary Where filter the user can then edit. */
@@ -50,13 +50,13 @@ export const QuickFilterMenu: React.FC<QuickFilterMenuProps> = ({ presets, onAdd
   });
   const options = useMemo<SearchMenuOption[]>(
     () =>
-      presets.map((preset) => ({
-        key: preset.id,
-        label: preset.label,
-        description: preset.description,
-        filterText: preset.label,
-        onSelect: () => onAdd(preset),
-        dataTestSubj: `pplBuilderQuickFilterOption-${preset.id}`,
+      presets.map((resolved) => ({
+        key: resolved.preset.id,
+        label: resolved.preset.label,
+        description: resolved.preset.description,
+        filterText: resolved.preset.label,
+        onSelect: () => onAdd(resolved),
+        dataTestSubj: `pplBuilderQuickFilterOption-${resolved.preset.id}`,
       })),
     [presets, onAdd]
   );

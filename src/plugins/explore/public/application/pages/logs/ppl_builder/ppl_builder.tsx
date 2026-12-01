@@ -28,12 +28,13 @@ import { WhereRow } from './where_row';
 import { AddMetricMenu } from './add_metric_menu';
 import {
   BuilderProfile,
-  ProfileFilterPreset,
+  ResolvedFilterPreset,
   activeScopeId,
   applyScope,
   availableFor,
   isScopeFilter,
   prioritizeFields,
+  resolveFilterPresets,
 } from './builder_profile';
 import { QuickFilterMenu, ScopeSwitch } from './profile_controls';
 import { FieldLabelContext, createFieldLabeler } from './field_labels';
@@ -102,7 +103,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     [profile, fieldNames]
   );
   const profileFilterPresets = useMemo(
-    () => (profile ? availableFor(profile.filterPresets, fieldNames) : []),
+    () => (profile ? resolveFilterPresets(profile.filterPresets, fieldNames) : []),
     [profile, fieldNames]
   );
   const profileMeasures = useMemo(
@@ -216,7 +217,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     [profileScopes, state]
   );
   const onAddQuickFilter = useCallback(
-    (preset: ProfileFilterPreset) => dispatch({ type: 'ADD_FILTER', filter: preset.filter }),
+    (resolved: ResolvedFilterPreset) =>
+      resolved.filters.forEach((filter) => dispatch({ type: 'ADD_FILTER', filter })),
     []
   );
   const onAddMeasure = useCallback(

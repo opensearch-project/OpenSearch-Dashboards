@@ -191,6 +191,16 @@ const traceTestSuite = () => {
           .should('not.contain.text', 'parentSpanId');
       });
 
+      it('offers a scope for each span kind', () => {
+        switchToBuilder();
+        ['server', 'client', 'producer', 'consumer', 'internal'].forEach((kind) =>
+          cy.getElementByTestId(`pplBuilderScope-${kind}`).should('exist')
+        );
+        cy.getElementByTestId('pplBuilderScope-server').click();
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
+      });
+
       it('adds the Errors quick filter and runs it', () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();

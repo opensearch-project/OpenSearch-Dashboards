@@ -24,12 +24,35 @@ export interface ProfileScope {
   requiresFields?: string[];
 }
 
+/**
+ * One condition of a quick filter. `field` may list the names a signal goes by (OpenTelemetry
+ * renamed `http.status_code` to `http.response.status_code`); the first the dataset has is used.
+ */
+export interface PresetCondition {
+  field: string | string[];
+  operator: WhereFilter['operator'];
+  values: string[];
+  /** Left out, rather than hiding the whole preset, when the dataset lacks every field named. */
+  optional?: boolean;
+}
+
 export interface ProfileFilterPreset {
   id: string;
   label: string;
   description?: string;
-  filter: FilterShape;
-  requiresFields?: string[];
+  conditions: PresetCondition[];
+  /**
+   * When a dataset has more than one of the names a condition lists, offer the preset once for
+   * each instead of guessing which one holds the data. A dataset can map both names while only
+   * one is filled in, and a filter can't tell.
+   */
+  variantPerField?: boolean;
+}
+
+/** A quick filter resolved against a dataset: what it adds, or nothing if the dataset can't say it. */
+export interface ResolvedFilterPreset {
+  preset: ProfileFilterPreset;
+  filters: FilterShape[];
 }
 
 export interface ProfileMeasure {
@@ -77,15 +100,61 @@ export const TRACES_PROFILE: BuilderProfile = {
       requiresFields: ['parentSpanId'],
     },
     {
-      id: 'entry',
-      label: i18n.translate('explore.tracesBuilder.scope.entry', {
-        defaultMessage: 'Service entry spans',
-      }),
+      id: 'server',
+      label: i18n.translate('explore.tracesBuilder.scope.server', { defaultMessage: 'Server' }),
       filters: [
         {
           field: 'kind',
           operator: 'is_one_of',
-          values: ['SPAN_KIND_SERVER', 'SPAN_KIND_CONSUMER'],
+          values: ['SPAN_KIND_SERVER', 'SERVER'],
+        },
+      ],
+      requiresFields: ['kind'],
+    },
+    {
+      id: 'client',
+      label: i18n.translate('explore.tracesBuilder.scope.client', { defaultMessage: 'Client' }),
+      filters: [
+        {
+          field: 'kind',
+          operator: 'is_one_of',
+          values: ['SPAN_KIND_CLIENT', 'CLIENT'],
+        },
+      ],
+      requiresFields: ['kind'],
+    },
+    {
+      id: 'producer',
+      label: i18n.translate('explore.tracesBuilder.scope.producer', { defaultMessage: 'Producer' }),
+      filters: [
+        {
+          field: 'kind',
+          operator: 'is_one_of',
+          values: ['SPAN_KIND_PRODUCER', 'PRODUCER'],
+        },
+      ],
+      requiresFields: ['kind'],
+    },
+    {
+      id: 'consumer',
+      label: i18n.translate('explore.tracesBuilder.scope.consumer', { defaultMessage: 'Consumer' }),
+      filters: [
+        {
+          field: 'kind',
+          operator: 'is_one_of',
+          values: ['SPAN_KIND_CONSUMER', 'CONSUMER'],
+        },
+      ],
+      requiresFields: ['kind'],
+    },
+    {
+      id: 'internal',
+      label: i18n.translate('explore.tracesBuilder.scope.internal', { defaultMessage: 'Internal' }),
+      filters: [
+        {
+          field: 'kind',
+          operator: 'is_one_of',
+          values: ['SPAN_KIND_INTERNAL', 'INTERNAL'],
         },
       ],
       requiresFields: ['kind'],
@@ -98,28 +167,109 @@ export const TRACES_PROFILE: BuilderProfile = {
       description: i18n.translate('explore.tracesBuilder.filter.errorsDescription', {
         defaultMessage: 'Spans with an error status',
       }),
-      filter: { field: 'status.code', operator: 'is', values: ['2'] },
-      requiresFields: ['status.code'],
+      conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+    },
+    {
+      id: 'clientErrors',
+      variantPerField: true,
+      label: i18n.translate('explore.tracesBuilder.filter.clientErrors', {
+        defaultMessage: 'HTTP 4xx responses',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.clientErrorsDescription', {
+        defaultMessage:
+          'Server spans leave their status unset on a 4xx, so this finds what Errors misses',
+      }),
+      conditions: [
+        {
+          field: ['attributes.http.response.status_code', 'attributes.http.status_code'],
+          operator: 'is_between',
+          values: ['400', '500'],
+        },
+      ],
+    },
+    {
+      id: 'serverErrors',
+      variantPerField: true,
+      label: i18n.translate('explore.tracesBuilder.filter.serverErrors', {
+        defaultMessage: 'HTTP 5xx responses',
+      }),
+      conditions: [
+        {
+          field: ['attributes.http.response.status_code', 'attributes.http.status_code'],
+          operator: 'is_between',
+          values: ['500', '600'],
+        },
+      ],
     },
     {
       id: 'slow',
       label: i18n.translate('explore.tracesBuilder.filter.slow', {
         defaultMessage: 'Slower than 1 second',
       }),
-      filter: { field: 'durationInNanos', operator: 'is_between', values: [ONE_SECOND_NS, ''] },
-      requiresFields: ['durationInNanos'],
+      conditions: [
+        { field: 'durationInNanos', operator: 'is_between', values: [ONE_SECOND_NS, ''] },
+      ],
     },
     {
-      id: 'http5xx',
-      label: i18n.translate('explore.tracesBuilder.filter.http5xx', {
-        defaultMessage: 'HTTP 5xx responses',
+      id: 'externalCalls',
+      label: i18n.translate('explore.tracesBuilder.filter.externalCalls', {
+        defaultMessage: 'External calls',
       }),
-      filter: {
-        field: 'attributes.http.status_code',
-        operator: 'is_between',
-        values: ['500', '600'],
-      },
-      requiresFields: ['attributes.http.status_code'],
+      description: i18n.translate('explore.tracesBuilder.filter.externalCallsDescription', {
+        defaultMessage: 'Client calls to another host or service, not a database',
+      }),
+      conditions: [
+        { field: 'kind', operator: 'is_one_of', values: ['SPAN_KIND_CLIENT', 'CLIENT'] },
+        {
+          field: ['attributes.server.address', 'attributes.peer.service', 'attributes.url.full'],
+          operator: 'exists',
+          values: [],
+        },
+        {
+          field: ['attributes.db.system.name', 'attributes.db.system'],
+          operator: 'not_exists',
+          values: [],
+          optional: true,
+        },
+      ],
+    },
+    {
+      id: 'databaseCalls',
+      label: i18n.translate('explore.tracesBuilder.filter.databaseCalls', {
+        defaultMessage: 'Database calls',
+      }),
+      conditions: [
+        {
+          field: ['attributes.db.system.name', 'attributes.db.system'],
+          operator: 'exists',
+          values: [],
+        },
+      ],
+    },
+    {
+      id: 'messaging',
+      label: i18n.translate('explore.tracesBuilder.filter.messaging', {
+        defaultMessage: 'Messaging',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.messagingDescription', {
+        defaultMessage: 'Spans that publish to or consume from a message broker',
+      }),
+      conditions: [
+        {
+          field: ['attributes.messaging.system.name', 'attributes.messaging.system'],
+          operator: 'exists',
+          values: [],
+        },
+      ],
+    },
+    {
+      id: 'grpcErrors',
+      label: i18n.translate('explore.tracesBuilder.filter.grpcErrors', {
+        defaultMessage: 'gRPC errors',
+      }),
+      conditions: [
+        { field: 'attributes.rpc.grpc.status_code', operator: 'is_between', values: ['1', ''] },
+      ],
     },
   ],
   measures: [
@@ -193,9 +343,17 @@ export const TRACES_PROFILE: BuilderProfile = {
     'name',
     'status.code',
     'kind',
+    'attributes.http.response.status_code',
     'attributes.http.status_code',
     'attributes.http.route',
     'attributes.http.request.method',
+    'attributes.server.address',
+    'attributes.peer.service',
+    'attributes.db.system.name',
+    'attributes.db.system',
+    'attributes.messaging.system.name',
+    'attributes.messaging.system',
+    'attributes.error.type',
   ],
   fieldPriority: [
     'resource.attributes.service.name',
@@ -233,6 +391,32 @@ export const TRACES_PROFILE: BuilderProfile = {
     }),
     'attributes.http.request.method': i18n.translate('explore.tracesBuilder.field.httpMethod', {
       defaultMessage: 'HTTP method',
+    }),
+    'attributes.http.response.status_code': i18n.translate(
+      'explore.tracesBuilder.field.httpResponseStatus',
+      { defaultMessage: 'HTTP status code' }
+    ),
+    'attributes.server.address': i18n.translate('explore.tracesBuilder.field.serverAddress', {
+      defaultMessage: 'Server address',
+    }),
+    'attributes.peer.service': i18n.translate('explore.tracesBuilder.field.peerService', {
+      defaultMessage: 'Peer service',
+    }),
+    'attributes.db.system.name': i18n.translate('explore.tracesBuilder.field.dbSystemName', {
+      defaultMessage: 'Database',
+    }),
+    'attributes.db.system': i18n.translate('explore.tracesBuilder.field.dbSystem', {
+      defaultMessage: 'Database',
+    }),
+    'attributes.messaging.system.name': i18n.translate(
+      'explore.tracesBuilder.field.messagingSystemName',
+      { defaultMessage: 'Messaging system' }
+    ),
+    'attributes.messaging.system': i18n.translate('explore.tracesBuilder.field.messagingSystem', {
+      defaultMessage: 'Messaging system',
+    }),
+    'attributes.error.type': i18n.translate('explore.tracesBuilder.field.errorType', {
+      defaultMessage: 'Error type',
     }),
   },
 };
@@ -295,16 +479,57 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
       description: i18n.translate('explore.agentTracesBuilder.filter.errorsDescription', {
         defaultMessage: 'Spans with an error status',
       }),
-      filter: { field: 'status.code', operator: 'is', values: ['2'] },
-      requiresFields: ['status.code'],
+      conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+    },
+    {
+      id: 'errorType',
+      label: i18n.translate('explore.agentTracesBuilder.filter.errorType', {
+        defaultMessage: 'Has an error type',
+      }),
+      description: i18n.translate('explore.agentTracesBuilder.filter.errorTypeDescription', {
+        defaultMessage: 'Spans that record error.type, such as a model or tool failure',
+      }),
+      conditions: [{ field: 'attributes.error.type', operator: 'exists', values: [] }],
+    },
+    {
+      id: 'clientErrors',
+      variantPerField: true,
+      label: i18n.translate('explore.agentTracesBuilder.filter.clientErrors', {
+        defaultMessage: 'Provider HTTP 4xx',
+      }),
+      description: i18n.translate('explore.agentTracesBuilder.filter.clientErrorsDescription', {
+        defaultMessage: 'Rate limits and bad requests from a model provider',
+      }),
+      conditions: [
+        {
+          field: ['attributes.http.response.status_code', 'attributes.http.status_code'],
+          operator: 'is_between',
+          values: ['400', '500'],
+        },
+      ],
+    },
+    {
+      id: 'serverErrors',
+      variantPerField: true,
+      label: i18n.translate('explore.agentTracesBuilder.filter.serverErrors', {
+        defaultMessage: 'Provider HTTP 5xx',
+      }),
+      conditions: [
+        {
+          field: ['attributes.http.response.status_code', 'attributes.http.status_code'],
+          operator: 'is_between',
+          values: ['500', '600'],
+        },
+      ],
     },
     {
       id: 'slow',
       label: i18n.translate('explore.agentTracesBuilder.filter.slow', {
         defaultMessage: 'Slower than 5 seconds',
       }),
-      filter: { field: 'durationInNanos', operator: 'is_between', values: [FIVE_SECONDS_NS, ''] },
-      requiresFields: ['durationInNanos'],
+      conditions: [
+        { field: 'durationInNanos', operator: 'is_between', values: [FIVE_SECONDS_NS, ''] },
+      ],
     },
     {
       id: 'inConversation',
@@ -314,16 +539,14 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
       description: i18n.translate('explore.agentTracesBuilder.filter.inConversationDescription', {
         defaultMessage: 'Spans that have a conversation ID',
       }),
-      filter: { field: 'attributes.gen_ai.conversation.id', operator: 'exists', values: [] },
-      requiresFields: ['attributes.gen_ai.conversation.id'],
+      conditions: [{ field: 'attributes.gen_ai.conversation.id', operator: 'exists', values: [] }],
     },
     {
       id: 'usesTools',
       label: i18n.translate('explore.agentTracesBuilder.filter.usesTools', {
         defaultMessage: 'Tool calls',
       }),
-      filter: { field: 'attributes.gen_ai.tool.name', operator: 'exists', values: [] },
-      requiresFields: ['attributes.gen_ai.tool.name'],
+      conditions: [{ field: 'attributes.gen_ai.tool.name', operator: 'exists', values: [] }],
     },
   ],
   measures: [
@@ -397,6 +620,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     'attributes.gen_ai.tool.name',
     'status.code',
     'attributes.gen_ai.conversation.id',
+    'attributes.error.type',
   ],
   fieldPriority: [
     OPERATION,
@@ -446,6 +670,16 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     traceId: i18n.translate('explore.agentTracesBuilder.field.traceId', {
       defaultMessage: 'Trace ID',
     }),
+    'attributes.error.type': i18n.translate('explore.agentTracesBuilder.field.errorType', {
+      defaultMessage: 'Error type',
+    }),
+    'attributes.http.response.status_code': i18n.translate(
+      'explore.agentTracesBuilder.field.httpResponseStatus',
+      { defaultMessage: 'HTTP status code' }
+    ),
+    'attributes.http.status_code': i18n.translate('explore.agentTracesBuilder.field.httpStatus', {
+      defaultMessage: 'HTTP status code',
+    }),
   },
 };
 
@@ -464,6 +698,52 @@ export const prioritizeFields = (fieldNames: string[], preferred: string[]): str
   const first = preferred.filter((field) => present.has(field));
   const firstSet = new Set(first);
   return [...first, ...fieldNames.filter((field) => !firstSet.has(field))];
+};
+
+/** The quick filters a dataset can express, each with the concrete fields it will filter on. */
+export const resolveFilterPresets = (
+  presets: ProfileFilterPreset[],
+  fieldNames: string[]
+): ResolvedFilterPreset[] => {
+  const present = new Set(fieldNames);
+  const resolved: ResolvedFilterPreset[] = [];
+  for (const preset of presets) {
+    // Which name each condition takes: the first the dataset has, or every one for a variant.
+    const choices: Array<string[] | null> = preset.conditions.map((condition) => {
+      const candidates = Array.isArray(condition.field) ? condition.field : [condition.field];
+      const found = candidates.filter((name) => present.has(name));
+      if (found.length === 0) return condition.optional ? [] : null;
+      return preset.variantPerField ? found : [found[0]];
+    });
+    if (choices.some((choice) => choice === null)) continue;
+
+    const variantIndex = choices.findIndex((choice) => (choice?.length ?? 0) > 1);
+    const variantFields = variantIndex >= 0 ? (choices[variantIndex] as string[]) : [undefined];
+    for (const variantField of variantFields) {
+      const filters: FilterShape[] = [];
+      preset.conditions.forEach((condition, index) => {
+        const choice = choices[index] as string[];
+        const field = index === variantIndex ? variantField : choice[0];
+        if (field) {
+          filters.push({ field, operator: condition.operator, values: [...condition.values] });
+        }
+      });
+      if (filters.length === 0) continue;
+      resolved.push(
+        variantField
+          ? {
+              preset: {
+                ...preset,
+                id: `${preset.id}:${variantField}`,
+                label: `${preset.label} (${variantField.replace(/^attributes\./, '')})`,
+              },
+              filters,
+            }
+          : { preset, filters }
+      );
+    }
+  }
+  return resolved;
 };
 
 const sameValues = (a: string[], b: string[]) =>

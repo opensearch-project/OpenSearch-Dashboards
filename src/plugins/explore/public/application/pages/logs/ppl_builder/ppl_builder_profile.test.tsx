@@ -102,7 +102,9 @@ describe('PPLBuilder with a traces profile', () => {
     renderProfiled();
     expect(screen.getByTestId('pplBuilderScope-all')).toBeInTheDocument();
     expect(screen.getByTestId('pplBuilderScope-root')).toBeInTheDocument();
-    expect(screen.getByTestId('pplBuilderScope-entry')).toBeInTheDocument();
+    ['server', 'client', 'producer', 'consumer', 'internal'].forEach((kind) =>
+      expect(screen.getByTestId(`pplBuilderScope-${kind}`)).toBeInTheDocument()
+    );
   });
 
   it('turns a scope into a filter, and back out', () => {
@@ -159,7 +161,12 @@ describe('PPLBuilder with a traces profile', () => {
     renderProfiled();
     fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
     expect(screen.getByTestId('pplBuilderQuickFilterOption-slow')).toBeInTheDocument();
-    expect(screen.queryByTestId('pplBuilderQuickFilterOption-http5xx')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('pplBuilderQuickFilterOption-serverErrors')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('pplBuilderQuickFilterOption-externalCalls')
+    ).not.toBeInTheDocument();
   });
 
   it('offers latency and request metrics that compile to stats', () => {
