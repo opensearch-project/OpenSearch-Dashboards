@@ -32,13 +32,16 @@ import {
   activeScopeId,
   applyScope,
   availableFor,
+  appendSearchExpression,
   isScopeFilter,
   prioritizeFields,
   resolveFilterPresets,
+  variantCandidates,
 } from './builder_profile';
 import { QuickFilterMenu, ScopeSwitch } from './profile_controls';
 import { FieldLabelContext, createFieldLabeler } from './field_labels';
 import { useFieldData } from './use_field_data';
+import { usePopulatedFields } from './use_populated_fields';
 import { useDatasetContext } from '../../../context';
 import { ControlGroup, GhostAddButton } from '../../../components/query_builder';
 import { isImeComposing } from '../../../../../../../core/public/utils';
@@ -76,6 +79,9 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     initialState ?? null,
     (seed) => seed ?? emptyState()
   );
+  // The latest state, for handlers that add to it without re-creating on every keystroke.
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const {
     fieldNames,
     numericAndAggregatableNames,
@@ -102,9 +108,19 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     () => (profile ? availableFor(profile.scopes, fieldNames) : []),
     [profile, fieldNames]
   );
+  // Which of a quick filter's alternative field names hold data, found when the builder opens so
+  // the menu never changes under the user (a dataset can map both OpenTelemetry names for a
+  // signal and fill only one).
+  const populatedFields = usePopulatedFields(
+    profile ? dataset : undefined,
+    useMemo(
+      () => (profile ? variantCandidates(profile.filterPresets, fieldNames) : []),
+      [profile, fieldNames]
+    )
+  );
   const profileFilterPresets = useMemo(
-    () => (profile ? resolveFilterPresets(profile.filterPresets, fieldNames) : []),
-    [profile, fieldNames]
+    () => (profile ? resolveFilterPresets(profile.filterPresets, fieldNames, populatedFields) : []),
+    [profile, fieldNames, populatedFields]
   );
   const profileMeasures = useMemo(
     () => (profile ? availableFor(profile.measures, fieldNames) : undefined),
@@ -216,11 +232,16 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       }),
     [profileScopes, state]
   );
-  const onAddQuickFilter = useCallback(
-    (resolved: ResolvedFilterPreset) =>
-      resolved.filters.forEach((filter) => dispatch({ type: 'ADD_FILTER', filter })),
-    []
-  );
+  const onAddQuickFilter = useCallback((resolved: ResolvedFilterPreset) => {
+    resolved.filters.forEach((filter) => dispatch({ type: 'ADD_FILTER', filter }));
+    if (resolved.searchExpression) {
+      const addition = resolved.searchExpression;
+      dispatch({
+        type: 'SET_SEARCH_EXPRESSION',
+        searchExpression: appendSearchExpression(stateRef.current.searchExpression, addition),
+      });
+    }
+  }, []);
   const onAddMeasure = useCallback(
     (agg: Partial<Aggregation>) => dispatch({ type: 'ADD_AGGREGATION', agg }),
     []

@@ -10,7 +10,9 @@ import {
   applyScope,
   availableFor,
   prioritizeFields,
+  appendSearchExpression,
   resolveFilterPresets,
+  variantCandidates,
 } from './builder_profile';
 import { buildPPL } from './build_ppl';
 import { parsePPL } from './parse_ppl';
@@ -46,23 +48,67 @@ describe('builder profiles', () => {
       ]);
     });
 
-    it('offers each name separately when a dataset has both, since only one may hold the data', () => {
+    it('offers one entry that matches either name when a dataset has both', () => {
       const resolved = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
         'attributes.http.status_code',
         'attributes.http.response.status_code',
-      ]).filter((r) => r.preset.id.startsWith('clientErrors'));
-      expect(resolved.map((r) => r.preset.label)).toEqual([
-        'HTTP 4xx responses',
-        'HTTP 4xx responses',
-      ]);
-      expect(resolved.map((r) => r.preset.description)).toEqual([
-        'attributes.http.response.status_code',
-        'attributes.http.status_code',
-      ]);
-      expect(resolved.map((r) => r.filters[0].field)).toEqual([
-        'attributes.http.response.status_code',
-        'attributes.http.status_code',
-      ]);
+      ]).filter((r) => r.preset.id === 'clientErrors');
+      expect(resolved).toHaveLength(1);
+      expect(resolved[0].preset.label).toBe('HTTP 4xx responses');
+      expect(resolved[0].filters).toEqual([]);
+      expect(resolved[0].searchExpression).toBe(
+        '(`attributes.http.response.status_code` >= 400 AND `attributes.http.response.status_code` < 500) OR (`attributes.http.status_code` >= 400 AND `attributes.http.status_code` < 500)'
+      );
+    });
+
+    describe('with the fields known to hold data', () => {
+      const both = ['attributes.http.status_code', 'attributes.http.response.status_code'];
+      const clientErrors = (populated?: Record<string, number>) =>
+        resolveFilterPresets(
+          TRACES_PROFILE.filterPresets,
+          both,
+          populated ? new Map(Object.entries(populated)) : undefined
+        ).filter((r) => r.preset.id.startsWith('clientErrors'));
+
+      it('offers one plain entry on the only name with data', () => {
+        const [only, ...rest] = clientErrors({ 'attributes.http.status_code': 6586 });
+        expect(rest).toEqual([]);
+        expect(only.preset.id).toBe('clientErrors');
+        expect(only.preset.label).toBe('HTTP 4xx responses');
+        expect(only.filters[0].field).toBe('attributes.http.status_code');
+      });
+
+      it('matches both when both hold data, naming the one with more data first', () => {
+        const [both2, ...rest] = clientErrors({
+          'attributes.http.response.status_code': 1112,
+          'attributes.http.status_code': 6586,
+        });
+        expect(rest).toEqual([]);
+        expect(both2.preset.description).toBe(
+          'Matches http.status_code (6,586) or http.response.status_code (1,112)'
+        );
+        expect(both2.searchExpression?.startsWith('(`attributes.http.status_code`')).toBe(true);
+      });
+
+      it('matches both when none is known to hold data', () => {
+        const [fallback, ...rest] = clientErrors({});
+        expect(rest).toEqual([]);
+        expect(fallback.searchExpression).toContain('attributes.http.response.status_code');
+        expect(fallback.searchExpression).toContain('attributes.http.status_code');
+      });
+    });
+
+    it('lists the names worth checking for data', () => {
+      expect(
+        variantCandidates(TRACES_PROFILE.filterPresets, [
+          'attributes.http.status_code',
+          'attributes.http.response.status_code',
+          'kind',
+        ])
+      ).toEqual(['attributes.http.response.status_code', 'attributes.http.status_code']);
+      expect(
+        variantCandidates(TRACES_PROFILE.filterPresets, ['attributes.http.status_code'])
+      ).toEqual([]);
     });
 
     it('finds the 4xx that the span status misses, since server spans leave it unset', () => {
@@ -110,6 +156,30 @@ describe('builder profiles', () => {
     it('hides a preset the dataset cannot express', () => {
       expect(ids(['status.code'])).toEqual(['errors']);
       expect(ids(['kind'])).toEqual([]);
+    });
+  });
+
+  describe('appendSearchExpression', () => {
+    it('adds to an empty search box as a group', () => {
+      expect(appendSearchExpression('', 'a >= 1')).toBe('(a >= 1)');
+    });
+
+    it('keeps what the user typed and requires the addition as well', () => {
+      expect(appendSearchExpression('error', 'a >= 1')).toBe('(error) AND (a >= 1)');
+    });
+
+    it('does not add the same condition twice', () => {
+      expect(appendSearchExpression('(a >= 1)', 'a >= 1')).toBe('(a >= 1)');
+    });
+
+    it('writes a query the builder can read back', () => {
+      const searchExpression = appendSearchExpression(
+        '',
+        '(`a.b` >= 400 AND `a.b` < 500) OR (`c` >= 400 AND `c` < 500)'
+      );
+      const parsed = parsePPL(buildPPL({ ...emptyState(), searchExpression }));
+      expect(parsed.canBuild).toBe(true);
+      expect(parsed.state.searchExpression).toBe(searchExpression);
     });
   });
 

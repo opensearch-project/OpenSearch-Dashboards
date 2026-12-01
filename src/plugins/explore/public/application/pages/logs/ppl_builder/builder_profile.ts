@@ -53,6 +53,11 @@ export interface ProfileFilterPreset {
 export interface ResolvedFilterPreset {
   preset: ProfileFilterPreset;
   filters: FilterShape[];
+  /**
+   * Set instead of `filters` when the preset has to match any of several field names. Filters are
+   * all required, so "either name" is written into the search box, which can say "or".
+   */
+  searchExpression?: string;
 }
 
 export interface ProfileMeasure {
@@ -700,10 +705,48 @@ export const prioritizeFields = (fieldNames: string[], preferred: string[]): str
   return [...first, ...fieldNames.filter((field) => !firstSet.has(field))];
 };
 
+/** The names a preset may filter on when a dataset has several of them, so data can be checked. */
+export const variantCandidates = (
+  presets: ProfileFilterPreset[],
+  fieldNames: string[]
+): string[] => {
+  const present = new Set(fieldNames);
+  const names = new Set<string>();
+  for (const preset of presets) {
+    if (!preset.variantPerField) continue;
+    for (const condition of preset.conditions) {
+      if (!Array.isArray(condition.field)) continue;
+      const found = condition.field.filter((name) => present.has(name));
+      if (found.length > 1) found.forEach((name) => names.add(name));
+    }
+  }
+  return [...names];
+};
+
+const searchField = (field: string) => `\`${field.replace(/`/g, '')}\``;
+
+/** A range on a field as search text: `field >= lo AND field < hi`. */
+const rangeSearchClause = (field: string, [lo, hi]: string[]): string =>
+  [lo ? `${searchField(field)} >= ${lo}` : '', hi ? `${searchField(field)} < ${hi}` : '']
+    .filter(Boolean)
+    .join(' AND ');
+
+/** `existing AND (addition)`, or just `(addition)`, and the existing text as it was if it has it. */
+export const appendSearchExpression = (existing: string, addition: string): string => {
+  const current = existing.trim();
+  if (current.includes(addition)) return current;
+  return current ? `(${current}) AND (${addition})` : `(${addition})`;
+};
+
 /** The quick filters a dataset can express, each with the concrete fields it will filter on. */
 export const resolveFilterPresets = (
   presets: ProfileFilterPreset[],
-  fieldNames: string[]
+  fieldNames: string[],
+  /**
+   * How many values each field is known to hold. A variant preset narrows to the fields that hold
+   * some, most first, unless none of its names do.
+   */
+  populatedFields?: ReadonlyMap<string, number>
 ): ResolvedFilterPreset[] => {
   const present = new Set(fieldNames);
   const resolved: ResolvedFilterPreset[] = [];
@@ -713,12 +756,48 @@ export const resolveFilterPresets = (
       const candidates = Array.isArray(condition.field) ? condition.field : [condition.field];
       const found = candidates.filter((name) => present.has(name));
       if (found.length === 0) return condition.optional ? [] : null;
-      return preset.variantPerField ? found : [found[0]];
+      if (!preset.variantPerField) return [found[0]];
+      const withData = populatedFields ? found.filter((name) => populatedFields.has(name)) : [];
+      return withData.length > 0
+        ? withData.sort((a, c) => (populatedFields?.get(c) ?? 0) - (populatedFields?.get(a) ?? 0))
+        : found;
     });
     if (choices.some((choice) => choice === null)) continue;
 
     const variantIndex = choices.findIndex((choice) => (choice?.length ?? 0) > 1);
     const variantFields = variantIndex >= 0 ? (choices[variantIndex] as string[]) : [undefined];
+
+    // A range that can sit on several names matches any of them, in one entry.
+    const only = preset.conditions[0];
+    if (
+      variantFields.length > 1 &&
+      preset.conditions.length === 1 &&
+      only.operator === 'is_between'
+    ) {
+      const shortName = (field: string) => field.replace(/^attributes\./, '');
+      resolved.push({
+        preset: {
+          ...preset,
+          description: i18n.translate('explore.pplBuilder.eitherName', {
+            defaultMessage: 'Matches {names}',
+            values: {
+              names: variantFields
+                .map((field) =>
+                  populatedFields?.has(field)
+                    ? `${shortName(field)} (${(populatedFields.get(field) ?? 0).toLocaleString()})`
+                    : shortName(field)
+                )
+                .join(' or '),
+            },
+          }),
+        },
+        filters: [],
+        searchExpression: variantFields
+          .map((field) => `(${rangeSearchClause(field as string, only.values)})`)
+          .join(' OR '),
+      });
+      continue;
+    }
     for (const variantField of variantFields) {
       const filters: FilterShape[] = [];
       preset.conditions.forEach((condition, index) => {
@@ -735,8 +814,16 @@ export const resolveFilterPresets = (
               preset: {
                 ...preset,
                 id: `${preset.id}:${variantField}`,
-                // The field a variant filters on is what tells the entries apart.
-                description: variantField,
+                // The field a variant filters on, and how much data it covers, tell the entries apart.
+                description: populatedFields?.has(variantField)
+                  ? i18n.translate('explore.pplBuilder.variantCoverage', {
+                      defaultMessage: '{field} · {count} spans',
+                      values: {
+                        field: variantField,
+                        count: (populatedFields.get(variantField) ?? 0).toLocaleString(),
+                      },
+                    })
+                  : variantField,
               },
               filters,
             }

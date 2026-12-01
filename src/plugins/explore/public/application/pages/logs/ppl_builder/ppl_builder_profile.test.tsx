@@ -72,13 +72,20 @@ const FIELDS = [
   'traceId',
 ];
 
+// A dataset can map both OpenTelemetry names for the HTTP status and fill only one.
+let mockExtraFields: string[] = [];
+let mockPopulated: ReadonlyMap<string, number> | undefined;
+jest.mock('./use_populated_fields', () => ({
+  usePopulatedFields: () => mockPopulated,
+}));
+
 jest.mock('./use_field_data', () => ({
   useFieldData: () => ({
     fields: [],
-    fieldNames: FIELDS,
+    fieldNames: [...FIELDS, ...mockExtraFields],
     numericAndAggregatableNames: ['durationInNanos'],
     numericFieldNames: ['durationInNanos', 'status.code'],
-    groupByFieldNames: FIELDS,
+    groupByFieldNames: [...FIELDS, ...mockExtraFields],
     timeFieldName: '@timestamp',
     getFieldType: () => undefined,
     getValues: jest.fn(async () => []),
@@ -183,5 +190,59 @@ describe('PPLBuilder with a traces profile', () => {
     render(<PPLBuilder initialState={emptyState()} onQueryChange={jest.fn()} />);
     expect(screen.queryByTestId('pplBuilderScope')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderQuickFilters')).not.toBeInTheDocument();
+  });
+
+  describe('HTTP status quick filters when a dataset maps both OpenTelemetry names', () => {
+    beforeEach(() => {
+      mockExtraFields = ['attributes.http.status_code', 'attributes.http.response.status_code'];
+    });
+    afterEach(() => {
+      mockExtraFields = [];
+      mockPopulated = undefined;
+    });
+
+    it('offers one "HTTP 4xx responses" entry, on the name that holds data', () => {
+      mockPopulated = new Map([['attributes.http.status_code', 6586]]);
+      renderProfiled();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
+      expect(screen.getByTestId('pplBuilderQuickFilterOption-clientErrors')).toHaveTextContent(
+        'HTTP 4xx responses'
+      );
+      expect(screen.getAllByText('HTTP 4xx responses')).toHaveLength(1);
+    });
+
+    it('filters on the name that holds data', () => {
+      mockPopulated = new Map([['attributes.http.status_code', 6586]]);
+      const { onQueryChange } = renderProfiled();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-clientErrors'));
+      expect(onQueryChange).toHaveBeenLastCalledWith(
+        expect.stringContaining('`attributes.http.status_code` >= 400'),
+        expect.anything()
+      );
+    });
+
+    it('offers one entry that matches either name until it is known which holds data', () => {
+      mockPopulated = undefined;
+      renderProfiled();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
+      expect(screen.getAllByText('HTTP 4xx responses')).toHaveLength(1);
+    });
+
+    it('writes "either name" into the search box when both hold data', () => {
+      mockPopulated = new Map([
+        ['attributes.http.status_code', 6586],
+        ['attributes.http.response.status_code', 1112],
+      ]);
+      const { onQueryChange } = renderProfiled();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-clientErrors'));
+      const query = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0];
+      expect(query).toContain('`attributes.http.status_code` >= 400');
+      expect(query).toContain(' OR ');
+      expect(query).toContain('`attributes.http.response.status_code` < 500');
+      // The condition lives in the search box, so it is not a filter chip.
+      expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+    });
   });
 });
