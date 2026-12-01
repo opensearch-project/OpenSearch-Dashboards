@@ -262,13 +262,16 @@ interface QueryWarningsCalloutProps {
 export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warnings }) => {
   const [dismissed, setDismissed] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  useEffect(() => {
-    setDismissed(false);
-    setDetailsOpen(false);
-  }, [warnings]);
 
   const distinct = distinctWarnings(warnings);
   const hasWarnings = distinct.length > 0;
+  // Keyed on content, not the array: a streamed result delivers the same warnings in a new array
+  // on every poll, which must not reopen a dismissed line or close an open Details.
+  const contentKey = distinct.map(keyOf).join('\u0001');
+  useEffect(() => {
+    setDismissed(false);
+    setDetailsOpen(false);
+  }, [contentKey]);
 
   useEffect(() => {
     if (!hasWarnings) return;

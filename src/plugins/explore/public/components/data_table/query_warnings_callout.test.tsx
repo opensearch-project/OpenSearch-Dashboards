@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
   PartialResultBadge,
   PartialResultIcon,
@@ -74,6 +74,31 @@ describe('QueryWarningsCallout', () => {
     fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
     rerender(<QueryWarningsCallout warnings={[unavailableShard]} />);
     expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
+  });
+
+  describe('when a streamed result re-delivers the same warning in a new array', () => {
+    const sameWarning = () => ({ ...shardFailure });
+
+    it('stays dismissed', () => {
+      const { rerender } = render(<QueryWarningsCallout warnings={[sameWarning()]} />);
+      fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
+      rerender(<QueryWarningsCallout warnings={[sameWarning()]} />);
+      expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+    });
+
+    it('keeps Details open', () => {
+      jest.useFakeTimers();
+      try {
+        const { rerender } = render(<QueryWarningsCallout warnings={[sameWarning()]} />);
+        fireEvent.click(screen.getByTestId('queryWarningsToggle'));
+        act(() => jest.runAllTimers());
+        rerender(<QueryWarningsCallout warnings={[sameWarning()]} />);
+        act(() => jest.runAllTimers());
+        expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   it('titles an unrecognised warning type generically and keeps its message whole', () => {
