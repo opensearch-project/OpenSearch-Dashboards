@@ -18,7 +18,7 @@ import {
   EuiLink,
   EuiPanel,
   EuiPopover,
-  EuiPopoverTitle,
+  EuiTitle,
   EuiSpacer,
   EuiText,
   EuiToolTip,
@@ -145,14 +145,14 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
         <>
           <EuiSpacer size="s" />
           <EuiFlexGroup
-            gutterSize="m"
+            gutterSize="none"
             responsive={false}
             className="exploreQueryWarnings__shards"
             data-test-subj="queryWarningsShards"
           >
-            <EuiFlexItem grow={false}>
-              <EuiText size="s">
-                <strong>{shardsLabel}</strong>
+            <EuiFlexItem grow={false} className="exploreQueryWarnings__shardsLabel">
+              <EuiText size="s" color="subdued">
+                {shardsLabel}
               </EuiText>
             </EuiFlexItem>
             <EuiFlexItem>
@@ -163,9 +163,10 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
       ) : null}
       {hasErrorDetails(warning.detail) ? (
         <>
-          <EuiSpacer size="s" />
+          <EuiHorizontalRule margin="s" />
           <EuiText size="s">
             <EuiLink
+              className="exploreQueryWarnings__errorToggle"
               onClick={() => setErrorsShown((prev) => !prev)}
               data-test-subj="queryWarningsErrorToggle"
               aria-expanded={errorsShown}
@@ -199,7 +200,10 @@ export const QueryWarningsDetails: React.FC<{ warnings: QueryWarning[] }> = ({ w
   const distinct = distinctWarnings(warnings);
   return (
     <div className="exploreQueryWarnings__details" data-test-subj="queryWarningsDetails">
-      <EuiPopoverTitle>{titleForType(distinct[0]?.type ?? PARTIAL_RESULT_TYPE)}</EuiPopoverTitle>
+      <EuiTitle size="xxs">
+        <h4>{titleForType(distinct[0]?.type ?? PARTIAL_RESULT_TYPE)}</h4>
+      </EuiTitle>
+      <EuiSpacer size="xs" />
       {distinct.map((warning, i) => (
         <React.Fragment key={keyOf(warning)}>
           {i > 0 ? <EuiHorizontalRule margin="s" /> : null}
@@ -222,7 +226,7 @@ const DetailsPopover: React.FC<{
       button={button(() => setIsOpen((prev) => !prev), isOpen)}
       isOpen={isOpen}
       closePopover={() => setIsOpen(false)}
-      anchorPosition="downLeft"
+      anchorPosition="downCenter"
       panelPaddingSize="m"
       data-test-subj={testSubj}
     >
@@ -264,7 +268,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
       >
         <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
           <EuiFlexItem grow={false}>
-            <EuiIcon type="partial" color="warning" />
+            <EuiIcon type="alert" color="warning" />
           </EuiFlexItem>
           <EuiFlexItem className="exploreQueryWarnings__text">
             <EuiText size="s">
@@ -283,7 +287,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
                     aria-expanded={isOpen}
                     data-test-subj="queryWarningsToggle"
                   >
-                    {detailsLabel}
+                    {detailsLabel} <EuiIcon type={isOpen ? 'arrowUp' : 'arrowDown'} size="s" />
                   </EuiLink>
                 )}
               />
@@ -316,8 +320,9 @@ export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[] }> = ({ wa
       testSubj="explorePartialResultBadgePopover"
       button={(toggle) => (
         <EuiBadge
-          color="warning"
-          className="dscResultCount__partial"
+          color="hollow"
+          iconType="alert"
+          className="dscResultCount__partial exploreQueryWarnings__badge"
           onClick={toggle}
           onClickAriaLabel={i18n.translate('explore.queryWarnings.partialBadgeAriaLabel', {
             defaultMessage: 'Show partial result details',
@@ -343,7 +348,7 @@ export const PartialResultIcon: React.FC<{ warnings?: QueryWarning[] }> = ({ war
       data-test-subj="explorePartialResultIconTooltip"
     >
       <EuiIcon
-        type="partial"
+        type="alert"
         color="warning"
         tabIndex={0}
         aria-label={partialResultTitle}

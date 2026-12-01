@@ -1,17 +1,34 @@
 // One 32px line, so the results stay near the top.
 .exploreQueryWarnings__line {
   min-height: $euiSizeXL;
-  padding: $euiSizeXS $euiSizeS;
+  padding: $euiSizeXS $euiSizeS $euiSizeXS $euiSizeM;
   display: flex;
   align-items: center;
-  border-left: $euiBorderWidthThick solid $euiColorWarning;
+
+  // Doubled so it outranks the panel's own border reset.
+  &#{&} {
+    border-left: $euiBorderWidthThick * 2 solid $euiColorWarning;
+  }
 }
 
 .exploreQueryWarnings__text {
   min-width: 0;
-  color: $euiColorWarningText;
 }
 
 .exploreQueryWarnings__details {
-  max-width: 480px;
+  width: 360px;
+}
+
+.exploreQueryWarnings__shardsLabel {
+  width: 80px;
+}
+
+.exploreQueryWarnings__errorToggle {
+  font-weight: $euiFontWeightMedium;
+}
+
+.exploreQueryWarnings__badge {
+  background-color: tintOrShade($euiColorWarning, 85%, 70%);
+  border-color: tintOrShade($euiColorWarning, 40%, 40%);
+  color: $euiColorWarningText;
 }
