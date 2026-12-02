@@ -124,7 +124,7 @@ describe('PartialResultBadge', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('opens the details itself when no warning line is mounted', () => {
+  it('opens the details under the badge', () => {
     render(<PartialResultBadge warnings={[shardFailure]} />);
     expect(screen.getByText('Partial')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Partial'));
@@ -133,29 +133,30 @@ describe('PartialResultBadge', () => {
   });
 });
 
-describe('PartialResultBadge with the warning line', () => {
-  const both = (
-    <>
-      <PartialResultBadge warnings={[shardFailure]} />
-      <QueryWarningsCallout warnings={[shardFailure]} />
-    </>
-  );
-
-  it("expands the line's Details instead of opening its own popover", async () => {
-    render(both);
+describe('PartialResultBadge next to the warning line', () => {
+  it('opens its own details without touching the line', () => {
+    render(
+      <>
+        <PartialResultBadge warnings={[shardFailure]} />
+        <QueryWarningsCallout warnings={[shardFailure]} />
+      </>
+    );
     fireEvent.click(screen.getByText('Partial'));
-    expect(await screen.findByTestId('queryWarningsDetails')).toBeInTheDocument();
-    expect(screen.getByTestId('queryWarningsToggle')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getAllByTestId('queryWarningsDetails')).toHaveLength(1);
+    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
+    expect(screen.getByTestId('queryWarningsToggle')).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('brings a dismissed line back with Details open', async () => {
-    render(both);
+  it('still opens the details after the line is dismissed', () => {
+    render(
+      <>
+        <PartialResultBadge warnings={[shardFailure]} />
+        <QueryWarningsCallout warnings={[shardFailure]} />
+      </>
+    );
     fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
-    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Partial'));
-    expect(await screen.findByTestId('queryWarningsDetails')).toBeInTheDocument();
-    expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
+    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
+    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
   });
 });
 
