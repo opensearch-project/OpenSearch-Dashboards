@@ -321,6 +321,9 @@ export const TRACES_PROFILE: BuilderProfile = {
     'attributes.server.address': i18n.translate('explore.tracesBuilder.field.serverAddress', {
       defaultMessage: 'Server address',
     }),
+    'attributes.url.full': i18n.translate('explore.tracesBuilder.field.urlFull', {
+      defaultMessage: 'URL',
+    }),
     'attributes.peer.service': i18n.translate('explore.tracesBuilder.field.peerService', {
       defaultMessage: 'Peer service',
     }),
