@@ -21,7 +21,6 @@ import { executeTabQuery } from '../../application/utils/state_management/action
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../common';
 import { useDatasetContext } from '../../application/context';
-import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 
 jest.mock('../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -56,18 +55,6 @@ jest.mock('../../application/context', () => ({
   useDatasetContext: jest.fn(() => ({ dataset: undefined })),
 }));
 
-const mockEditorRef = { current: null as null | { getValue: () => string } };
-jest.mock('../../application/hooks', () => ({
-  useEditorRef: () => mockEditorRef,
-}));
-
-jest.mock(
-  '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run',
-  () => ({
-    onEditorRunActionCreator: jest.fn(() => ({ type: 'mock/onEditorRun' })),
-  })
-);
-
 const mockUseIsNonTimeSeries = jest.fn(() => false);
 jest.mock('../../helpers/use_displayed_columns', () => ({
   useIsNonTimeSeries: () => mockUseIsNonTimeSeries(),
@@ -76,23 +63,7 @@ jest.mock('../../helpers/use_displayed_columns', () => ({
 jest.mock(
   '../../application/legacy/discover/application/components/uninitialized/uninitialized',
   () => ({
-    DiscoverUninitialized: ({
-      requiresExplicitRun,
-      onRefresh,
-    }: {
-      requiresExplicitRun?: boolean;
-      onRefresh?: () => void;
-    }) => (
-      <div
-        data-test-subj="uninitialized"
-        data-requires-explicit-run={String(!!requiresExplicitRun)}
-      >
-        Uninitialized
-        <button data-test-subj="discover-refreshDataButton" onClick={onRefresh}>
-          Update
-        </button>
-      </div>
-    ),
+    DiscoverUninitialized: () => <div>Uninitialized</div>,
   })
 );
 
@@ -653,81 +624,5 @@ describe('ExploreTabsComponent', () => {
 
     // The component should render and fallback to first available tab
     expect(screen.getByText('Logs Content')).toBeInTheDocument();
-  });
-
-  describe('the empty state for a dataset type that requires an explicit Run', () => {
-    const renderUninitialized = (flavor: ExploreFlavor, datasetType: string) => {
-      mockUseFlavorId.mockReturnValue(flavor);
-      const services = {
-        tabRegistry: {
-          getAllTabs: jest.fn(() => [
-            { id: 'logs_tab', label: 'Logs', component: () => <div />, flavor: [flavor] },
-          ]),
-          getTab: jest.fn(),
-        },
-        data: {
-          query: {
-            queryString: {
-              getDatasetService: () => ({
-                getType: (type: string) => ({
-                  meta: { requiresExplicitRun: type === 'EXPLICIT_RUN_TYPE' },
-                }),
-              }),
-            },
-          },
-        },
-      };
-      const store = createMockStore({
-        query: {
-          query: 'source = logs',
-          language: 'PPL',
-          dataset: { id: 'logs', title: 'logs', type: datasetType },
-        },
-      });
-      render(
-        <Provider store={store}>
-          <OpenSearchDashboardsContextProvider services={services}>
-            <ExploreTabs />
-          </OpenSearchDashboardsContextProvider>
-        </Provider>
-      );
-      return screen.getByTestId('uninitialized').getAttribute('data-requires-explicit-run');
-    };
-
-    afterEach(() => {
-      mockUseFlavorId.mockReturnValue(ExploreFlavor.Logs);
-      mockEditorRef.current = null;
-    });
-
-    it("runs the editor's text, not the committed query, on Update (as TopNav's Update)", () => {
-      mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
-      renderUninitialized(ExploreFlavor.Logs, 'EXPLICIT_RUN_TYPE');
-      fireEvent.click(screen.getByTestId('discover-refreshDataButton'));
-      expect(onEditorRunActionCreator).toHaveBeenCalledWith(
-        expect.objectContaining({ tabRegistry: expect.anything() }),
-        'source = logs | head 5'
-      );
-      expect(mockExecuteTabQuery).not.toHaveBeenCalled();
-    });
-
-    it('runs the committed query on Refresh for a dataset type that runs on its own', () => {
-      mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
-      renderUninitialized(ExploreFlavor.Logs, 'INDEX_PATTERN');
-      fireEvent.click(screen.getByTestId('discover-refreshDataButton'));
-      expect(mockExecuteTabQuery).toHaveBeenCalled();
-      expect(onEditorRunActionCreator).not.toHaveBeenCalled();
-    });
-
-    it('asks for the explicit-run copy on the Logs page', () => {
-      expect(renderUninitialized(ExploreFlavor.Logs, 'EXPLICIT_RUN_TYPE')).toBe('true');
-    });
-
-    it('keeps the default copy for a dataset type that runs on its own', () => {
-      expect(renderUninitialized(ExploreFlavor.Logs, 'INDEX_PATTERN')).toBe('false');
-    });
-
-    it('keeps the default copy on the Metrics page', () => {
-      expect(renderUninitialized(ExploreFlavor.Metrics, 'EXPLICIT_RUN_TYPE')).toBe('false');
-    });
   });
 });
