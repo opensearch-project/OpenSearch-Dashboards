@@ -62,7 +62,10 @@ jest.mock('../../application/context/dataset_context/dataset_context', () => ({
 
 jest.mock('./explore_logs_chart', () => ({
   ExploreLogsChart: ({ chartData }: { chartData: any }) => (
-    <div data-test-subj="explore-logs-chart">
+    <div
+      data-test-subj="explore-logs-chart"
+      data-series={(chartData?.series ?? []).map((s: any) => s.name).join(',')}
+    >
       Logs Chart with data: {chartData ? 'present' : 'absent'}
     </div>
   ),
@@ -474,45 +477,40 @@ describe('DiscoverChartContainer', () => {
       };
 
       const rows = { 'rowHistogram:test-cache-key': rowResult };
+      const chartSeries = () => screen.getByTestId('explore-logs-chart').dataset.series;
 
-      it('charts the counted rows while the table streams', () => {
+      it('stacks the counted rows under the histogram query hits', () => {
         renderComponent(true, ExploreFlavor.Logs, undefined, rowStatus, rows);
 
         expect(chartedFrom()).toContain(rowResult);
-        expect(chartedFrom()).not.toContain(fullTestResult);
+        expect(chartedFrom()).toContain(fullTestResult);
+        expect(chartSeries()).toBe('In results,Other hits');
       });
 
-      const tableEnded = (streaming: Record<string, unknown>) => ({
-        'test-cache-key': {
-          status: QueryExecutionStatus.READY,
-          streaming: { isPolling: false, aborted: false, ...streaming },
-        },
+      it('charts only the result set until the histogram query returns', () => {
+        renderComponent(false, ExploreFlavor.Logs, undefined, rowStatus, rows);
+
+        expect(chartedFrom()).toEqual([rowResult]);
+        expect(chartSeries()).toBe('In results');
       });
 
-      it('replaces the counted rows with the histogram query once the stream finishes', () => {
-        renderComponent(true, ExploreFlavor.Logs, undefined, tableEnded({}), rows);
+      it('keeps the split once the stream ends', () => {
+        renderComponent(
+          true,
+          ExploreFlavor.Logs,
+          undefined,
+          { 'test-cache-key': { status: QueryExecutionStatus.READY } },
+          rows
+        );
 
-        expect(chartedFrom()[chartedFrom().length - 1]).toBe(fullTestResult);
+        expect(chartSeries()).toBe('In results,Other hits');
       });
 
-      it('keeps the counted rows after Stop', () => {
-        renderComponent(true, ExploreFlavor.Logs, undefined, tableEnded({ aborted: true }), rows);
-
-        expect(chartedFrom()).toContain(rowResult);
-        expect(chartedFrom()).not.toContain(fullTestResult);
-      });
-
-      it('keeps the counted rows until the histogram query returns', () => {
-        renderComponent(false, ExploreFlavor.Logs, undefined, tableEnded({}), rows);
-
-        expect(chartedFrom()).toContain(rowResult);
-      });
-
-      it('charts the histogram query when nothing was counted', () => {
+      it('charts the histogram query alone when nothing was counted', () => {
         renderComponent(true, ExploreFlavor.Logs);
 
-        expect(chartedFrom()).toContain(fullTestResult);
-        expect(chartedFrom()).not.toContain(rowResult);
+        expect(chartedFrom()).toEqual([fullTestResult]);
+        expect(chartSeries()).toBe('');
       });
 
       it('charts the breakdown query when a breakdown field is set', () => {

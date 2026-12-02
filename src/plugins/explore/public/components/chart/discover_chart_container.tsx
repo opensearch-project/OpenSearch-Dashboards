@@ -6,6 +6,7 @@
 import './discover_chart_container.scss';
 import { useMemo } from 'react';
 import { EuiLoadingChart } from '@elastic/eui';
+import { i18n } from '@osd/i18n';
 import { useSelector } from 'react-redux';
 import { ExploreFlavor } from '../../../common';
 import { ExploreServices } from '../../types';
@@ -13,7 +14,6 @@ import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react
 import { ExploreLogsChart } from './explore_logs_chart';
 import { useDatasetContext } from '../../application/context/dataset_context/dataset_context';
 import {
-  defaultPrepareQueryString,
   histogramResultsProcessor,
   prepareHistogramCacheKey,
   prepareRowHistogramCacheKey,
@@ -22,7 +22,8 @@ import { prepareTraceCacheKeys } from '../../application/utils/state_management/
 import { RootState } from '../../application/utils/state_management/store';
 import { selectShowHistogram } from '../../application/utils/state_management/selectors';
 import { resultsCache } from '../../application/utils/state_management/slices';
-import { Chart, createHistogramConfigs } from './utils';
+import { Chart, createHistogramConfigs, splitHitsByResultSet } from './utils';
+import { getColors } from '../visualizations/theme/default_colors';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { processTraceAggregationResults } from '../../application/utils/state_management/actions/processors/trace_aggregation_processor';
 import { ExploreTracesChart } from './explore_traces_chart';
@@ -42,6 +43,34 @@ import { QueryExecutionStatus } from '../../application/utils/state_management/t
  */
 const RESERVED_CHART_HEIGHT: Record<string, number> = { logs: 137, traces: 147 };
 const DEFAULT_RESERVED_CHART_HEIGHT = 137;
+
+/** `#rrggbb` at the given opacity, so the hits outside the result set read as the same data, faded. */
+const fade = (hex: string, alpha: number): string => {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!match) return hex;
+  const [r, g, b] = match.slice(1).map((channel) => parseInt(channel, 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
+const resultSetLabels = () => {
+  const color = getColors().categories[0];
+  return {
+    resultSet: {
+      id: 'resultSet',
+      name: i18n.translate('explore.discover.histogram.resultSetSeries', {
+        defaultMessage: 'In results',
+      }),
+      color,
+    },
+    otherHits: {
+      id: 'otherHits',
+      name: i18n.translate('explore.discover.histogram.otherHitsSeries', {
+        defaultMessage: 'Other hits',
+      }),
+      color: fade(color, 0.35),
+    },
+  };
+};
 
 export const DiscoverChartContainer = () => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
@@ -73,9 +102,9 @@ export const DiscoverChartContainer = () => {
     return breakdownStatus?.error && !standardStatus?.error;
   }, [breakdownCacheKey, standardCacheKey, queryStatusMap]);
 
-  // A streamed table counts its own rows into a histogram, so the chart grows with them while it
-  // runs. Once the stream finishes, the histogram query's buckets replace the counted ones; after
-  // Stop the counted ones stay, describing the rows shown.
+  // A streamed table counts its own rows into a histogram. The chart stacks those counts, the result
+  // set, under the rest of the histogram query's hits, so it shows which part of the hits the table
+  // holds, while the stream runs, after it finishes and after Stop.
   const rowCacheKey = useMemo(
     () => prepareRowHistogramCacheKey(query, interval),
     [query, interval]
@@ -85,34 +114,29 @@ export const DiscoverChartContainer = () => {
       !!state.results[rowCacheKey] ||
       state.queryEditor.queryStatusMap[rowCacheKey]?.status === QueryExecutionStatus.LOADING
   );
-  const streamFinished = useSelector((state: RootState) => {
-    const streaming = state.queryEditor.queryStatusMap[defaultPrepareQueryString(query)]?.streaming;
-    return !!streaming && !streaming.isPolling && !streaming.aborted;
-  });
-  const hasStandardHistogram = useSelector((state: RootState) => !!state.results[standardCacheKey]);
-  const showRowHistogram = hasRowHistogram && !(streamFinished && hasStandardHistogram);
+  const splitResultSet = !breakdownField && hasRowHistogram;
 
   const cacheKey = useMemo(() => {
-    if (!breakdownField && showRowHistogram) {
+    if (splitResultSet) {
       return rowCacheKey;
     }
     if (hasBreakdownError || !breakdownCacheKey) {
       return standardCacheKey;
     }
     return breakdownCacheKey;
-  }, [
-    breakdownField,
-    showRowHistogram,
-    rowCacheKey,
-    hasBreakdownError,
-    breakdownCacheKey,
-    standardCacheKey,
-  ]);
+  }, [splitResultSet, rowCacheKey, hasBreakdownError, breakdownCacheKey, standardCacheKey]);
 
   const rawResultsMetadata = useSelector((state: RootState) =>
     cacheKey ? state.results[cacheKey] : null
   );
   const rawResults = rawResultsMetadata ? (resultsCache.get(cacheKey) ?? null) : null;
+
+  const hitsCacheKey = splitResultSet ? standardCacheKey : undefined;
+  const hitsResultsMetadata = useSelector((state: RootState) =>
+    hitsCacheKey ? state.results[hitsCacheKey] : null
+  );
+  const hitsResults =
+    hitsCacheKey && hitsResultsMetadata ? (resultsCache.get(hitsCacheKey) ?? null) : null;
 
   const actualInterval = useMemo(() => {
     if (flavorId === ExploreFlavor.Traces && dataset && services?.data && interval) {
@@ -186,12 +210,37 @@ export const DiscoverChartContainer = () => {
       });
     }
 
-    if (!rawResults || !dataset) {
+    if (!dataset) {
       return null;
     }
-    return histogramResultsProcessor(rawResults, dataset, data, interval, uiSettings);
+    if (!splitResultSet) {
+      return rawResults
+        ? histogramResultsProcessor(rawResults, dataset, data, interval, uiSettings)
+        : null;
+    }
+
+    const rows = rawResults
+      ? histogramResultsProcessor(rawResults, dataset, data, interval, uiSettings)
+      : undefined;
+    const hits = hitsResults
+      ? histogramResultsProcessor(hitsResults, dataset, data, interval, uiSettings)
+      : undefined;
+    const base = hits ?? rows;
+    if (!base) {
+      return null;
+    }
+    return {
+      ...base,
+      chartData: splitHitsByResultSet(
+        rows?.chartData as Chart | undefined,
+        hits?.chartData as Chart | undefined,
+        resultSetLabels()
+      ) as ProcessedSearchResults['chartData'],
+    };
   }, [
+    splitResultSet,
     rawResults,
+    hitsResults,
     requestResults,
     errorResults,
     latencyResults,
