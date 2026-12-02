@@ -52,14 +52,6 @@ const shardsLabel = i18n.translate('explore.queryWarnings.shards', {
   defaultMessage: 'Shards',
 });
 
-const showErrorDetailsLabel = i18n.translate('explore.queryWarnings.showErrorDetails', {
-  defaultMessage: 'Show error details',
-});
-
-const hideErrorDetailsLabel = i18n.translate('explore.queryWarnings.hideErrorDetails', {
-  defaultMessage: 'Hide error details',
-});
-
 const partialBadgeLabel = i18n.translate('explore.queryWarnings.partialBadge', {
   defaultMessage: 'Partial',
 });
@@ -141,7 +133,6 @@ export const hasPartialResult = (warnings?: QueryWarning[]): boolean =>
   !!warnings?.some((w) => w.type === PARTIAL_RESULT_TYPE);
 
 const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
-  const [errorsShown, setErrorsShown] = useState(false);
   const counts = shardCountsOf(warning.detail);
 
   return (
@@ -175,37 +166,22 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
       {hasErrorDetails(warning.detail) ? (
         <>
           <EuiHorizontalRule margin="s" className="exploreQueryWarnings__rule" />
-          <EuiText size="s">
-            <EuiLink
-              className="exploreQueryWarnings__errorToggle"
-              onClick={() => setErrorsShown((prev) => !prev)}
-              data-test-subj="queryWarningsErrorToggle"
-              aria-expanded={errorsShown}
-            >
-              {errorsShown ? hideErrorDetailsLabel : showErrorDetailsLabel}
-            </EuiLink>
-          </EuiText>
-          {errorsShown ? (
-            <>
-              <EuiSpacer size="s" />
-              <EuiCodeBlock
-                fontSize="s"
-                paddingSize="s"
-                whiteSpace="pre-wrap"
-                className="exploreQueryWarnings__errors"
-                data-test-subj="queryWarningsErrors"
-              >
-                {warning.detail}
-              </EuiCodeBlock>
-            </>
-          ) : null}
+          <EuiCodeBlock
+            fontSize="s"
+            paddingSize="s"
+            whiteSpace="pre-wrap"
+            className="exploreQueryWarnings__errors"
+            data-test-subj="queryWarningsErrors"
+          >
+            {warning.detail}
+          </EuiCodeBlock>
         </>
       ) : null}
     </>
   );
 };
 
-/** Popover body: the cause, the shard counts and, one click further, the raw detail. */
+/** Popover body: the cause, the shard counts and, when a shard failed, the raw detail. */
 export const QueryWarningsDetails: React.FC<{ warnings: QueryWarning[] }> = ({ warnings }) => {
   const distinct = distinctWarnings(warnings);
   return (

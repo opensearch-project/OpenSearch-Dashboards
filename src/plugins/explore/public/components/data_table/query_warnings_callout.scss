@@ -66,10 +66,6 @@ $exploreQueryWarningsRule: lightOrDarkTheme(
   width: 80px;
 }
 
-.exploreQueryWarnings__errorToggle {
-  font-weight: $euiFontWeightSemiBold;
-}
-
 .exploreQueryWarnings__errors#{&}.exploreQueryWarnings__errors {
   background-color: $exploreQueryWarningsCodeBg;
   border-radius: 6px;

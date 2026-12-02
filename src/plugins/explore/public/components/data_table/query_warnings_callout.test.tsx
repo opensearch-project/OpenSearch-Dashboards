@@ -48,9 +48,7 @@ describe('QueryWarningsCallout', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('4 total, 3 successful, 1 failed')).toBeInTheDocument();
 
-    // The raw exception is one more click away.
-    expect(screen.queryByTestId('queryWarningsErrors')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('queryWarningsErrorToggle'));
+    // The raw exception shows in Details without another click.
     expect(screen.getByTestId('queryWarningsErrors')).toHaveTextContent(
       'QueryShardException: failed to create query'
     );
@@ -60,7 +58,7 @@ describe('QueryWarningsCallout', () => {
     render(<QueryWarningsCallout warnings={[unavailableShard]} />);
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
     expect(screen.getByText('2 total, 1 successful, 0 failed, 1 missing')).toBeInTheDocument();
-    expect(screen.queryByTestId('queryWarningsErrorToggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('queryWarningsErrors')).not.toBeInTheDocument();
   });
 
   it('can be dismissed', () => {
