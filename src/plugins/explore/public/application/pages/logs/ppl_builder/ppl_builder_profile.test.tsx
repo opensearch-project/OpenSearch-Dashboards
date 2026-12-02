@@ -162,10 +162,13 @@ describe('PPLBuilder with a traces profile', () => {
       expect(screen.getByTestId('scope-server')).toBeChecked();
     });
 
-    it('is a switch that turns off again, and leaves no chip of its own', () => {
+    it('is a toggle button that turns off again, and leaves no chip of its own', () => {
       const { lastQuery } = renderProfiled();
       fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
-      expect(screen.getByTestId('pplBuilderStructuralToggle')).toBeChecked();
+      expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
       expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
       fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
       expect(lastQuery()).toBe('');
@@ -176,17 +179,17 @@ describe('PPLBuilder with a traces profile', () => {
     it('adds a quick filter as an ordinary filter', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-errors'));
-      expect(lastQuery()).toContain('`status.code` = 2');
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      expect(lastQuery()).toContain('`durationInNanos`');
       expect(screen.getByTestId('pplBuilderFilterChip-0')).toBeInTheDocument();
     });
 
     it('checks a quick filter that is in the query, and takes it out when picked again', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-errors'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
       expect(screen.queryAllByTestId('pplBuilderFilterChip-0')).toHaveLength(1);
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-errors'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
       expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
       expect(lastQuery()).toBe('');
     });
@@ -379,5 +382,118 @@ describe('PPLBuilder with a traces profile', () => {
     expect(screen.queryByTestId('pplBuilderScope')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderQuickFilters')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderStructuralToggle')).not.toBeInTheDocument();
+  });
+});
+
+describe('PPLBuilder with a second row of scopes', () => {
+  it('combines an operation with a span kind, each in its own row', () => {
+    const profile = {
+      ...TRACES_PROFILE,
+      scopeLabel: 'Operation',
+      scopes: [
+        { id: 'all', label: 'All', filters: [] },
+        {
+          id: 'llm',
+          label: 'LLM',
+          filters: [{ field: 'name', operator: 'is' as const, values: ['chat'] }],
+        },
+      ],
+      secondaryScopes: { label: 'Span kind', scopes: TRACES_PROFILE.scopes },
+    };
+    const onQueryChange = jest.fn();
+    render(
+      <PPLBuilder initialState={emptyState()} onQueryChange={onQueryChange} profile={profile} />
+    );
+    const rows = screen.getAllByTestId('pplBuilderScope');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Operation');
+    expect(rows[1]).toHaveTextContent('Span kind');
+    // The root toggle ends the last row only.
+    expect(rows[1]).toContainElement(screen.getByTestId('pplBuilderStructuralToggle'));
+    pickScope('llm');
+    fireEvent.click(screen.getByTestId('scope-Secondclient'));
+    const query = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
+    expect(query).toContain("`name` = 'chat'");
+    expect(query).toContain("`kind` = 'SPAN_KIND_CLIENT'");
+  });
+});
+
+describe('PPLBuilder pinned service row', () => {
+  it('sets the service as a filter that leaves no chip of its own', async () => {
+    const onQueryChange = jest.fn();
+    render(
+      <PPLBuilder
+        initialState={emptyState()}
+        onQueryChange={onQueryChange}
+        profile={TRACES_PROFILE}
+      />
+    );
+    const last = () => onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
+    expect(screen.getByTestId('pplBuilderPinned-service')).toHaveTextContent('Service');
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-service'));
+    fireEvent.change(await screen.findByTestId('pplBuilderPinnedSearch-service'), {
+      target: { value: 'cart' },
+    });
+    fireEvent.click(await screen.findByTestId('pplBuilderPinnedCreate-service'));
+    expect(last()).toContain("`resource.attributes.service.name` = 'cart'");
+    expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('cart');
+  });
+});
+
+describe('PPLBuilder pinned status row', () => {
+  it('picks a status by name and filters on its code, in the same row as the service', async () => {
+    const onQueryChange = jest.fn();
+    render(
+      <PPLBuilder
+        initialState={emptyState()}
+        onQueryChange={onQueryChange}
+        profile={TRACES_PROFILE}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinned-status').parentElement).toBe(
+      screen.getByTestId('pplBuilderPinned-service').parentElement
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-status'));
+    fireEvent.click(await screen.findByTestId('pplBuilderPinnedOption-status-2'));
+    const query = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
+    expect(query).toContain('`status.code` = 2');
+    expect(screen.getByTestId('pplBuilderPinnedButton-status')).toHaveTextContent('Error');
+    expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+  });
+});
+
+describe('PPLBuilder scope hints', () => {
+  it('explains each row for what it is: the operation its own, the span-matching note on the last row', () => {
+    const profile = {
+      ...TRACES_PROFILE,
+      scopeLabel: 'Operation',
+      scopeHint: 'The kind of GenAI work',
+      scopes: [{ id: 'all', label: 'All', filters: [] }, TRACES_PROFILE.scopes[1]],
+      secondaryScopes: { label: 'Span kind', scopes: TRACES_PROFILE.scopes },
+    };
+    render(<PPLBuilder initialState={emptyState()} onQueryChange={jest.fn()} profile={profile} />);
+    const [aiType, kind] = screen.getAllByTestId('pplBuilderScope');
+    expect(aiType.querySelector('[aria-label="The kind of GenAI work"]')).not.toBeNull();
+    expect(kind.querySelector('[aria-label*="individual spans"]')).not.toBeNull();
+  });
+});
+
+describe('PPLBuilder pinned dropdown accessibility and clearing', () => {
+  it('names the dropdown by its label and value, and clears it with a button', () => {
+    render(
+      <PPLBuilder
+        initialState={{
+          ...emptyState(),
+          filters: [{ id: 'f', field: 'status.code', operator: 'is', values: ['2'] }],
+        }}
+        onQueryChange={jest.fn()}
+        profile={TRACES_PROFILE}
+      />
+    );
+    expect(screen.getByLabelText('Status: Error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedClear-status'));
+    expect(screen.getByLabelText('Status: Any')).toBeInTheDocument();
+    expect(screen.queryByTestId('pplBuilderPinnedClear-status')).not.toBeInTheDocument();
   });
 });

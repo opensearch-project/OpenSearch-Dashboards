@@ -117,6 +117,13 @@ const pplQueryBuilderTestSuite = () => {
       cy.getElementByTestId('pplBuilderAddFilter').should('be.visible');
     });
 
+    it('offers the log quick filters, off for a field the data lacks', () => {
+      cy.getElementByTestId('pplBuilderQuickFilters').click();
+      ['errors', 'warnings', 'warningsAndAbove', 'hasTrace', 'hasException'].forEach((id) =>
+        cy.getElementByTestId(`pplBuilderQuickFilterOption-${id}`).should('exist')
+      );
+    });
+
     it('adds an aggregation that generates a stats clause', () => {
       cy.getElementByTestId('pplBuilderAddAggregation').click();
       cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();

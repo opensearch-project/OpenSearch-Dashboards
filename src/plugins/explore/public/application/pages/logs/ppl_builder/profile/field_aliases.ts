@@ -32,6 +32,8 @@ export const FIELD_ALIAS_SETS: string[][] = [
       (name) => name !== 'attributes.http.response.status_code'
     ),
   ],
+  ['severityNumber', 'severity.number'],
+  ['severityText', 'severity.text'],
   ['traceId', ...asFieldNames(TRACE_ID_FIELD_PATHS)],
   ['spanId', ...asFieldNames(SPAN_ID_FIELD_PATHS)],
   ['name', ...asFieldNames(SPAN_NAME_FIELD_PATHS)],

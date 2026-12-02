@@ -60,6 +60,14 @@ export interface ResolvedFilterPreset {
   missingFields?: string[];
 }
 
+export interface ProfilePinnedFilter {
+  id: string;
+  label: string;
+  field: string;
+  /** A fixed list to pick from, as value and label, instead of values found in the data. */
+  options?: Array<{ value: string; label: string }>;
+}
+
 export interface ProfileMeasure {
   id: string;
   label: string;
@@ -72,9 +80,15 @@ export interface BuilderProfile {
   id: string;
   searchPlaceholder: string;
   scopeLabel: string;
+  /** What the first row of scopes means, for a tooltip. */
+  scopeHint?: string;
   scopes: ProfileScope[];
+  /** A second, independent row of scopes under the first, e.g. the span kind under the operation. */
+  secondaryScopes?: { label: string; scopes: ProfileScope[] };
   /** A structural condition kept apart from the kinds, e.g. root spans, so it combines with them. */
   structuralToggle?: { label: string; filter: FilterShape; requiresFields?: string[] };
+  /** Fields worth a row of their own, with their values to pick from, e.g. the service. */
+  pinnedFilters?: ProfilePinnedFilter[];
   /** What a filter in this builder is matched against, for a tooltip. */
   matchHint?: string;
   filterPresets: ProfileFilterPreset[];

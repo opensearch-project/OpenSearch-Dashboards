@@ -149,9 +149,10 @@ describe('TRACES_PROFILE', () => {
   it('still offers its presets on a Data Prepper index that names the signals differently', () => {
     const local = localizeProfile(TRACES_PROFILE, ['serviceName', 'statusCode', 'name', 'kind']);
     expect(local.groupBySuggestions).toContain('serviceName');
-    const errors = resolveFilterPresets(local.filterPresets, ['serviceName', 'statusCode']).find(
-      (r) => r.preset.id === 'errors'
-    );
-    expect(errors?.filters[0].field).toBe('statusCode');
+    expect(local.pinnedFilters?.map((pinned) => pinned.field)).toEqual([
+      'serviceName',
+      'name',
+      'statusCode',
+    ]);
   });
 });

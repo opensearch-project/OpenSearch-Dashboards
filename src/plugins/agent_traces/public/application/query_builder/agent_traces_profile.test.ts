@@ -17,6 +17,7 @@ jest.mock('../../../../explore/public', () => {
   return {
     errorRateMeasure: real.errorRateMeasure,
     latencyMeasure: real.latencyMeasure,
+    spanKindScopes: real.spanKindScopes,
     spanKindValues: real.spanKindValues,
   };
 });
@@ -34,6 +35,19 @@ describe('AGENT_TRACES_PROFILE', () => {
       });
       expect(scope?.label.toLowerCase()).toBe(getCategoryMeta(category).label.toLowerCase());
     });
+  });
+
+  it('offers the span kind as a second row under the operation', () => {
+    expect(AGENT_TRACES_PROFILE.scopeLabel).toBe('Operation');
+    expect(AGENT_TRACES_PROFILE.secondaryScopes?.label).toBe('Span kind');
+    expect(AGENT_TRACES_PROFILE.secondaryScopes?.scopes.map((scope) => scope.id)).toEqual([
+      'all',
+      'server',
+      'client',
+      'producer',
+      'consumer',
+      'internal',
+    ]);
   });
 
   it('keeps embeddings apart from retrieval, as the Kind column does', () => {

@@ -61,12 +61,23 @@ export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): 
     labels[name(field)] = label;
   });
 
-  return {
-    ...profile,
-    scopes: profile.scopes.map((scope) => ({
+  const localScopes = (scopes: ProfileScope[]) =>
+    scopes.map((scope) => ({
       ...scope,
       filters: scope.filters.map(shape),
       requiresFields: scope.requiresFields && names(scope.requiresFields),
+    }));
+
+  return {
+    ...profile,
+    scopes: localScopes(profile.scopes),
+    secondaryScopes: profile.secondaryScopes && {
+      ...profile.secondaryScopes,
+      scopes: localScopes(profile.secondaryScopes.scopes),
+    },
+    pinnedFilters: profile.pinnedFilters?.map((pinned) => ({
+      ...pinned,
+      field: name(pinned.field),
     })),
     structuralToggle: profile.structuralToggle && {
       ...profile.structuralToggle,
@@ -229,6 +240,37 @@ export const setStructural = (
 ): WhereFilter[] => {
   const without = filters.filter((filter) => !matchesShape(filter, shape));
   return on ? [toFilter(shape), ...without] : without;
+};
+
+/**
+ * The filter a pinned row stands for: the first plain "is" / "is one of" on its field that has a
+ * value. One still being filled in from "Add filter" keeps its chip until it has one.
+ */
+export const findPinned = (filters: WhereFilter[], field: string): WhereFilter | undefined =>
+  filters.find(
+    (filter) =>
+      filter.field === field &&
+      (filter.operator === 'is' || filter.operator === 'is_one_of') &&
+      !filter.alternates &&
+      filter.values.some((value) => value !== '')
+  );
+
+/** The filters with a pinned row's values set, in the filter's place; none takes it out. */
+export const setPinned = (
+  filters: WhereFilter[],
+  field: string,
+  values: string[]
+): WhereFilter[] => {
+  const current = findPinned(filters, field);
+  if (!values.length) return filters.filter((filter) => filter !== current);
+  const next: WhereFilter = {
+    ...(current ?? toFilter({ field, operator: 'is', values })),
+    operator: values.length === 1 ? 'is' : 'is_one_of',
+    values,
+  };
+  return current
+    ? filters.map((filter) => (filter === current ? next : filter))
+    : [next, ...filters];
 };
 
 /** Whether every condition of a quick filter is in the query already. */

@@ -15,5 +15,12 @@ export { SearchBox, PPL_SEARCH_LANGUAGE_ID } from './search_box';
 export { useBuilderMode } from './use_builder_mode';
 export type { BuilderModeEditor, UseBuilderModeOptions } from './use_builder_mode';
 export { ModeButtonGroup } from './mode_button_group';
-export { TRACES_PROFILE, errorRateMeasure, latencyMeasure, spanKindValues } from './profile';
+export {
+  LOGS_PROFILE,
+  TRACES_PROFILE,
+  errorRateMeasure,
+  latencyMeasure,
+  spanKindScopes,
+  spanKindValues,
+} from './profile';
 export type { BuilderProfile, ProfileFilterPreset, ProfileMeasure, ProfileScope } from './profile';

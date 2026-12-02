@@ -106,6 +106,7 @@ export {
   TRACES_PROFILE,
   errorRateMeasure,
   latencyMeasure,
+  spanKindScopes,
   spanKindValues,
 } from './application/pages/logs/ppl_builder';
 export type {

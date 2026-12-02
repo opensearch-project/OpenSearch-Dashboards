@@ -437,10 +437,10 @@ const ChipValues: React.FC<{
         <DurationBoundInput
           nanos={filter.values[0] ?? ''}
           placeholder={i18n.translate('explore.pplBuilder.durationFrom', {
-            defaultMessage: 'from, e.g. 250ms',
+            defaultMessage: 'no minimum',
           })}
-          ariaLabel={i18n.translate('explore.pplBuilder.filterFromValue', {
-            defaultMessage: 'From value',
+          ariaLabel={i18n.translate('explore.pplBuilder.durationFromValue', {
+            defaultMessage: 'From value, such as 250ms',
           })}
           onChange={(v) => onChange([v, filter.values[1] ?? ''])}
           dataTestSubj={`pplBuilderFilterRangeFrom-${index}`}
@@ -451,10 +451,10 @@ const ChipValues: React.FC<{
         <DurationBoundInput
           nanos={filter.values[1] ?? ''}
           placeholder={i18n.translate('explore.pplBuilder.durationTo', {
-            defaultMessage: 'to, e.g. 2s',
+            defaultMessage: 'no limit',
           })}
-          ariaLabel={i18n.translate('explore.pplBuilder.filterToValue', {
-            defaultMessage: 'To value',
+          ariaLabel={i18n.translate('explore.pplBuilder.durationToValue', {
+            defaultMessage: 'To value, such as 2s',
           })}
           onChange={(v) => onChange([filter.values[0] ?? '', v])}
           dataTestSubj={`pplBuilderFilterRangeTo-${index}`}

@@ -204,21 +204,44 @@ const traceTestSuite = () => {
         verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
       });
 
-      it('adds the Errors quick filter and runs it', () => {
+      it('picks a status in the Status row and runs it', () => {
         switchToBuilder();
-        cy.getElementByTestId('pplBuilderQuickFilters').click();
-        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').should('be.visible').click();
-        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Error');
         cy.getElementByTestId('exploreQueryExecutionButton').click();
         cy.osd.verifyResultsCount(2);
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2');
+      });
+
+      it('picks a service from the values in the data', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderPinnedButton-service').click();
+        cy.get('[data-test-subj^="pplBuilderPinnedOption-service-"]')
+          .first()
+          .should('be.visible')
+          .click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`resource.attributes.service.name` =');
+      });
+
+      it('has Service, Span name and Status in one row', () => {
+        switchToBuilder();
+        ['service', 'spanName', 'status'].forEach((id) =>
+          cy.getElementByTestId(`pplBuilderPinned-${id}`).should('be.visible')
+        );
       });
 
       it('takes a quick filter out when it is picked again', () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();
-        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
         cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
-        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
       });
 

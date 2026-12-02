@@ -6,10 +6,12 @@
 export * from './types';
 export * from './resolve';
 export { FIELD_ALIAS_SETS, resolveFieldName } from './field_aliases';
+export { LOGS_PROFILE } from './logs_profile';
 export {
   TRACES_PROFILE,
   errorRateMeasure,
   kindScope,
+  spanKindScopes,
   latencyMeasure,
   spanKindValues,
 } from './traces_profile';

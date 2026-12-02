@@ -28,8 +28,10 @@ import { WhereRow } from './where_row';
 import { AddMetricMenu } from './add_metric_menu';
 import {
   BuilderProfile,
+  ProfileScope,
   ResolvedFilterPreset,
   activeScopeId,
+  findPinned,
   alternateFieldNames,
   applyScope,
   isPresetActive,
@@ -40,10 +42,11 @@ import {
   missingFrom,
   prioritizeFields,
   resolveFilterPresets,
+  setPinned,
   setStructural,
   togglePreset,
 } from './profile';
-import { QuickFilterMenu, ScopeSwitch } from './profile_controls';
+import { PinnedFilter, QuickFilterMenu, ScopeSwitch } from './profile_controls';
 import {
   DurationFieldsContext,
   FieldLabelContext,
@@ -124,20 +127,33 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   );
   // Scopes and measures the dataset can't support stay, switched off with the reason, instead of
   // leaving a builder with parts missing and nothing saying why.
-  const profileScopes = useMemo(
-    () =>
-      (localized?.scopes ?? []).map((scope) => ({
+  const scopeGroups = useMemo(() => {
+    if (!localized) return [];
+    const withMissing = (scopes: ProfileScope[]) =>
+      scopes.map((scope) => ({
         ...scope,
         missingFields: missingFrom(scope.requiresFields, fieldNames),
-      })),
-    [localized, fieldNames]
-  );
+      }));
+    return [
+      { label: localized.scopeLabel, scopes: withMissing(localized.scopes) },
+      ...(localized.secondaryScopes
+        ? [
+            {
+              label: localized.secondaryScopes.label,
+              scopes: withMissing(localized.secondaryScopes.scopes),
+            },
+          ]
+        : []),
+    ];
+  }, [localized, fieldNames]);
   const profileMeasures = useMemo(
     () =>
-      localized?.measures.map((measure) => ({
-        ...measure,
-        missingFields: missingFrom(measure.requiresFields, fieldNames),
-      })),
+      localized?.measures.length
+        ? localized.measures.map((measure) => ({
+            ...measure,
+            missingFields: missingFrom(measure.requiresFields, fieldNames),
+          }))
+        : undefined,
     [localized, fieldNames]
   );
   const measureLabels = useMemo(
@@ -253,9 +269,9 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     [onRun]
   );
 
-  const activeScope = useMemo(
-    () => (localized ? activeScopeId(profileScopes, state.filters) : undefined),
-    [localized, profileScopes, state.filters]
+  const activeScopes = useMemo(
+    () => scopeGroups.map((group) => activeScopeId(group.scopes, state.filters)),
+    [scopeGroups, state.filters]
   );
   const structuralShape = localized?.structuralToggle?.filter;
   const structuralActive = isStructuralActive(state.filters, structuralShape);
@@ -263,18 +279,24 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   const isControlledFilter = useCallback(
     (filter: WhereFilter) =>
       !!localized &&
-      (isScopeFilter(profileScopes, activeScope, filter) ||
+      (scopeGroups.some((group, i) => isScopeFilter(group.scopes, activeScopes[i], filter)) ||
+        (localized.pinnedFilters ?? []).some(
+          (pinned) => findPinned(state.filters, pinned.field) === filter
+        ) ||
         (!!structuralShape && matchesShape(filter, structuralShape))),
-    [localized, profileScopes, activeScope, structuralShape]
+    [localized, scopeGroups, activeScopes, structuralShape, state.filters]
   );
   const fieldLabeler = useMemo(() => createFieldLabeler(localized?.fieldLabels), [localized]);
   const onScopeChange = useCallback(
-    (scopeId: string) =>
+    (groupIndex: number, scopeId: string) =>
       dispatch({
         type: 'INIT',
-        state: { ...state, filters: applyScope(profileScopes, state.filters, scopeId) },
+        state: {
+          ...state,
+          filters: applyScope(scopeGroups[groupIndex].scopes, state.filters, scopeId),
+        },
       }),
-    [profileScopes, state]
+    [scopeGroups, state]
   );
   const onStructuralChange = useCallback(
     (on: boolean) => {
@@ -294,70 +316,112 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         ...resolved,
         active:
           isPresetActive(state.filters, resolved) &&
-          (!resolved.preset.scopeId || activeScope === resolved.preset.scopeId),
+          (!resolved.preset.scopeId || activeScopes.includes(resolved.preset.scopeId)),
       })),
-    [resolvedPresets, state.filters, activeScope]
+    [resolvedPresets, state.filters, activeScopes]
   );
   const onToggleQuickFilter = useCallback(
     (resolved: ResolvedFilterPreset) => {
       const current = stateRef.current;
       const active = isPresetActive(current.filters, resolved);
       let filters = current.filters;
-      if (!active && resolved.preset.scopeId) {
-        filters = applyScope(profileScopes, filters, resolved.preset.scopeId);
+      const scopeId = resolved.preset.scopeId;
+      const group =
+        scopeId && scopeGroups.find((g) => g.scopes.some((scope) => scope.id === scopeId));
+      if (!active && scopeId && group) {
+        filters = applyScope(group.scopes, filters, scopeId);
       }
       dispatch({ type: 'INIT', state: { ...current, filters: togglePreset(filters, resolved) } });
     },
-    [profileScopes]
+    [scopeGroups]
   );
   const onAddMeasure = useCallback(
     (agg: Partial<Aggregation>) => dispatch({ type: 'ADD_AGGREGATION', agg }),
     []
   );
 
+  const searchField = (
+    <>
+      <span className="plqRow__label">
+        {i18n.translate('explore.pplBuilder.searchFor', { defaultMessage: 'Search for' })}
+      </span>
+      <div className="plqSearchBoxWrap">
+        <SearchBox
+          value={state.searchExpression}
+          fieldNames={pickerFieldNames}
+          placeholder={localized?.searchPlaceholder}
+          onRequestValues={getValues}
+          onChange={onSearchChange}
+          onRun={onRun}
+          // The search box's autocomplete parses PPL's search syntax.
+          autocomplete={language === pplVisualBuilder}
+        />
+      </div>
+    </>
+  );
+
   const builder = (
     <div className="plqBuilder" data-test-subj="pplBuilder" onKeyDown={onKeyDown}>
-      {localized && activeScope && profileScopes.length > 1 && (
-        <div className="plqRow">
-          <ScopeSwitch
-            label={localized.scopeLabel}
-            hint={localized.matchHint}
-            scopes={profileScopes}
-            activeId={activeScope}
-            onChange={onScopeChange}
-            structuralToggle={
-              localized.structuralToggle
-                ? {
-                    label: localized.structuralToggle.label,
-                    active: structuralActive,
-                    missingFields: missingFrom(
-                      localized.structuralToggle.requiresFields,
-                      fieldNames
-                    ),
-                    onChange: onStructuralChange,
+      {localized && scopeGroups.some((group) => group.scopes.length > 1) && (
+        <div className="plqRow plqRow--scopes">
+          {scopeGroups.map(
+            (group, index) =>
+              group.scopes.length > 1 && (
+                <ScopeSwitch
+                  key={group.label}
+                  label={group.label}
+                  idSuffix={index > 0 ? 'Second' : ''}
+                  hint={
+                    index === scopeGroups.length - 1 ? localized.matchHint : localized.scopeHint
                   }
-                : undefined
-            }
-          />
+                  scopes={group.scopes}
+                  activeId={activeScopes[index]}
+                  onChange={(scopeId) => onScopeChange(index, scopeId)}
+                  structuralToggle={
+                    localized.structuralToggle && index === scopeGroups.length - 1
+                      ? {
+                          label: localized.structuralToggle.label,
+                          active: structuralActive,
+                          missingFields: missingFrom(
+                            localized.structuralToggle.requiresFields,
+                            fieldNames
+                          ),
+                          onChange: onStructuralChange,
+                        }
+                      : undefined
+                  }
+                />
+              )
+          )}
         </div>
       )}
-      <div className="plqRow">
-        <span className="plqRow__label">
-          {i18n.translate('explore.pplBuilder.searchFor', { defaultMessage: 'Search for' })}
-        </span>
-        <div className="plqSearchBoxWrap">
-          <SearchBox
-            value={state.searchExpression}
-            fieldNames={pickerFieldNames}
-            placeholder={localized?.searchPlaceholder}
-            onRequestValues={getValues}
-            onChange={onSearchChange}
-            onRun={onRun}
-            // The search box's autocomplete parses PPL's search syntax.
-            autocomplete={language === pplVisualBuilder}
-          />
+      {!!localized?.pinnedFilters?.length && (
+        <div className="plqRow plqRow--pinned">
+          {localized.pinnedFilters.map((pinned) => (
+            <PinnedFilter
+              key={pinned.id}
+              id={pinned.id}
+              label={pinned.label}
+              field={pinned.field}
+              fixedOptions={pinned.options}
+              values={findPinned(state.filters, pinned.field)?.values ?? []}
+              missingFields={missingFrom([pinned.field], fieldNames)}
+              getValues={getValues}
+              onChange={(values) =>
+                dispatch({
+                  type: 'INIT',
+                  state: {
+                    ...stateRef.current,
+                    filters: setPinned(stateRef.current.filters, pinned.field, values),
+                  },
+                })
+              }
+            />
+          ))}
+          <div className="plqScope plqScope--search">{searchField}</div>
         </div>
-      </div>
+      )}
+      {!localized?.pinnedFilters?.length && <div className="plqRow">{searchField}</div>}
 
       <div className="plqRow plqRow--builder">
         <WhereRow

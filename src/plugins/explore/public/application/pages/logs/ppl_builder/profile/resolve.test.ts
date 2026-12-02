@@ -8,6 +8,7 @@ import {
   alternateFieldNames,
   applyScope,
   availableFor,
+  findPinned,
   isPresetActive,
   isScopeFilter,
   isStructuralActive,
@@ -16,6 +17,7 @@ import {
   missingFrom,
   prioritizeFields,
   resolveFilterPresets,
+  setPinned,
   setStructural,
   togglePreset,
 } from './resolve';
@@ -335,5 +337,43 @@ describe('profile resolve', () => {
       ];
       expect(localizeProfile(profile, names)).toEqual(profile);
     });
+  });
+});
+
+describe('pinned filters', () => {
+  const field = 'resource.attributes.service.name';
+  const userFilter = (f: string) => ({
+    id: f,
+    field: f,
+    operator: 'is' as const,
+    values: ['x'],
+  });
+
+  it('sets one value as "is" and several as "is one of", in the filter place', () => {
+    const one = setPinned([userFilter('name')], field, ['cart']);
+    expect(one.map((f) => [f.field, f.operator, f.values])).toEqual([
+      [field, 'is', ['cart']],
+      ['name', 'is', ['x']],
+    ]);
+    const two = setPinned(one, field, ['cart', 'pay']);
+    expect(two[0]).toMatchObject({ operator: 'is_one_of', values: ['cart', 'pay'] });
+    expect(two).toHaveLength(2);
+  });
+
+  it('finds the filter it stands for, and takes it out when no value is left', () => {
+    const filters = setPinned([], field, ['cart']);
+    expect(findPinned(filters, field)?.values).toEqual(['cart']);
+    expect(setPinned(filters, field, [])).toEqual([]);
+    expect(findPinned([userFilter('name')], field)).toBeUndefined();
+  });
+
+  it('leaves a filter with no value yet to its chip, so it can be filled in', () => {
+    const empty = { id: 'n', field, operator: 'is' as const, values: [''] };
+    expect(findPinned([empty], field)).toBeUndefined();
+  });
+
+  it('ignores a condition on the same field that is not a plain value match', () => {
+    const exists = { id: 'e', field, operator: 'exists' as const, values: [] };
+    expect(findPinned([exists], field)).toBeUndefined();
   });
 });

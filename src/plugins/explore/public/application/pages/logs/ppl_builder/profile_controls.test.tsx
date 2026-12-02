@@ -4,7 +4,12 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { QuickFilterMenu, ScopeSwitch, missingFieldsTooltip } from './profile_controls';
+import {
+  PinnedFilter,
+  QuickFilterMenu,
+  ScopeSwitch,
+  missingFieldsTooltip,
+} from './profile_controls';
 import { ProfileFilterPreset } from './profile';
 
 const preset = (id: string, extra: Partial<ProfileFilterPreset> = {}): ProfileFilterPreset => ({
@@ -168,5 +173,94 @@ describe('QuickFilterMenu', () => {
 describe('missingFieldsTooltip', () => {
   it('names the fields', () => {
     expect(missingFieldsTooltip(['a', 'b'])).toBe('Not available: this dataset has no a, b');
+  });
+});
+
+describe('PinnedFilter', () => {
+  const open = () => fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-service'));
+
+  it('lists the values found for its field and reports the ones picked', async () => {
+    const getValues = jest.fn(async () => ['cart', 'frontend']);
+    const onChange = jest.fn();
+    render(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={['cart']}
+        getValues={getValues}
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('cart');
+    open();
+    fireEvent.click(await screen.findByTestId('pplBuilderPinnedOption-service-frontend'));
+    expect(getValues).toHaveBeenCalledWith('svc', undefined);
+    expect(onChange).toHaveBeenCalledWith(['cart', 'frontend']);
+  });
+
+  it('shows Any with no value, and takes a picked value off again', async () => {
+    const onChange = jest.fn();
+    const { rerender } = render(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={[]}
+        getValues={async () => []}
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('Any');
+    rerender(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={['cart']}
+        getValues={async () => ['cart']}
+        onChange={onChange}
+      />
+    );
+    open();
+    fireEvent.click(await screen.findByTestId('pplBuilderPinnedOption-service-cart'));
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it('lists a fixed set by its labels, without asking the data or taking typed values', async () => {
+    const getValues = jest.fn(async () => []);
+    render(
+      <PinnedFilter
+        id="service"
+        label="Status"
+        field="status.code"
+        values={['2']}
+        fixedOptions={[
+          { value: '2', label: 'Error' },
+          { value: '1', label: 'Ok' },
+        ]}
+        getValues={getValues}
+        onChange={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('Error');
+    open();
+    expect(await screen.findByTestId('pplBuilderPinnedOption-service-1')).toHaveTextContent('Ok');
+    expect(getValues).not.toHaveBeenCalled();
+  });
+
+  it('is off, naming the missing field, when the data lacks it', () => {
+    render(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={[]}
+        missingFields={['svc']}
+        getValues={async () => []}
+        onChange={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toBeDisabled();
   });
 });

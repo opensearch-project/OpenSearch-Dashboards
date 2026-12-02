@@ -223,6 +223,33 @@ const agentTracesTestSuite = () => {
         cy.getElementByTestId('pplBuilder').should('not.exist');
       });
 
+      // Monaco draws spaces as dots, so match the text with them folded out.
+      const expectEditorToContain = (expected) =>
+        cy
+          .getElementByTestId('agentTracesQueryPanelEditor')
+          .find('.view-line')
+          .should(($lines) => {
+            const text = Cypress.$.makeArray($lines)
+              .map((line) => Cypress.$(line).text())
+              .join(' ')
+              .replace(/[·•∙⋅・\s]+/g, ' ');
+            expect(text).to.include(expected);
+          });
+
+      it('has an Operation row and a Span kind row that combine', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderScope').should('have.length', 2);
+        cy.getElementByTestId('pplBuilderScope').first().should('contain.text', 'Operation');
+        cy.getElementByTestId('pplBuilderScope').last().should('contain.text', 'Span kind');
+        cy.getElementByTestId('pplBuilderScopeSecond-client').click();
+        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        expectEditorToContain("`kind` = 'SPAN_KIND_CLIENT'");
+        expectEditorToContain("`parentSpanId` = ''");
+      });
+
       it('scopes to agent spans and offers token metrics', () => {
         selectDatasetAndWaitForData();
         switchToBuilder();

@@ -8,6 +8,7 @@ import {
   BuilderProfile,
   ProfileScope,
   errorRateMeasure,
+  spanKindScopes,
   latencyMeasure,
   spanKindValues,
 } from '../../../../explore/public';
@@ -37,8 +38,27 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     defaultMessage: 'Search agent spans: an agent, model, tool or any text',
   }),
   scopeLabel: i18n.translate('agentTraces.queryBuilder.scopeLabel', {
-    defaultMessage: 'Span kind',
+    defaultMessage: 'Operation',
   }),
+  scopeHint: i18n.translate('agentTraces.queryBuilder.scopeHint', {
+    defaultMessage:
+      'The kind of GenAI work a span does, from its gen_ai.operation.name: an agent, a model call, a tool, embeddings or retrieval.',
+  }),
+  // The span kind is as common on these spans as the kind of AI work, and combines with it.
+  secondaryScopes: {
+    label: i18n.translate('agentTraces.queryBuilder.spanKindLabel', {
+      defaultMessage: 'Span kind',
+    }),
+    scopes: spanKindScopes,
+  },
+  // The root span of a trace: one row per agent run, so "root + error" lists the runs that failed.
+  structuralToggle: {
+    label: i18n.translate('agentTraces.queryBuilder.rootOnly', {
+      defaultMessage: 'Root spans only',
+    }),
+    filter: { field: 'parentSpanId', operator: 'is', values: [''] },
+    requiresFields: ['parentSpanId'],
+  },
   matchHint: i18n.translate('agentTraces.queryBuilder.matchHint', {
     defaultMessage:
       'Each filter matches individual spans, so the Traces tab lists the traces that contain a matching span.',
@@ -78,7 +98,9 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   filterPresets: [
     {
       id: 'errors',
-      label: i18n.translate('agentTraces.queryBuilder.filter.errors', { defaultMessage: 'Errors' }),
+      label: i18n.translate('agentTraces.queryBuilder.filter.errors', {
+        defaultMessage: 'Error status',
+      }),
       description: i18n.translate('agentTraces.queryBuilder.filter.errorsDescription', {
         defaultMessage: 'Spans with an error status',
       }),
@@ -97,13 +119,13 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     {
       id: 'providerErrors4xx',
       label: i18n.translate('agentTraces.queryBuilder.filter.providerClientErrors', {
-        defaultMessage: 'Provider HTTP 4xx',
+        defaultMessage: 'Provider errors',
       }),
       description: i18n.translate(
         'agentTraces.queryBuilder.filter.providerClientErrorsDescription',
         {
           defaultMessage:
-            "Rate limits and bad requests a model provider answered an agent's call with",
+            "HTTP 4xx: rate limits and bad requests a model provider answered an agent's call with",
         }
       ),
       conditions: [
@@ -114,8 +136,14 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     {
       id: 'providerErrors5xx',
       label: i18n.translate('agentTraces.queryBuilder.filter.providerServerErrors', {
-        defaultMessage: 'Provider HTTP 5xx',
+        defaultMessage: 'Provider faults',
       }),
+      description: i18n.translate(
+        'agentTraces.queryBuilder.filter.providerServerErrorsDescription',
+        {
+          defaultMessage: "HTTP 5xx: the model provider failed to handle the agent's call",
+        }
+      ),
       conditions: [
         { field: 'kind', operator: 'is_one_of', values: spanKindValues('client') },
         { field: HTTP_STATUS, operator: 'is_between', values: ['500', '600'], anyName: true },

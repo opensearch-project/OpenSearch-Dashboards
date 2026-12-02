@@ -30,6 +30,8 @@ export interface SearchMenuOption {
   tooltip?: string;
   /** Shown but not choosable, its `tooltip` saying why. */
   disabled?: boolean;
+  /** Show the label in the body font, not the code font, for text rather than an identifier. */
+  plainLabel?: boolean;
   onSelect: () => void;
   dataTestSubj?: string;
 }
@@ -184,7 +186,11 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
           )
         )}
         {option.description != null ? (
-          <span className="plqFnPopover__labeled">
+          <span
+            className={`plqFnPopover__labeled${
+              option.plainLabel ? ' plqFnPopover__labeled--plain' : ''
+            }`}
+          >
             <strong>{option.label}</strong>
             <span className="plqFnPopover__desc">{option.description}</span>
           </span>

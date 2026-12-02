@@ -64,6 +64,128 @@
   display: block;
 }
 
+.plqPinned__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-width: 72px;
+  max-width: 220px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: $plqSub;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: $plqRadius;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: $plqHoverBorder;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  &--set {
+    font-weight: 600;
+    color: $plqFnText;
+    background: $plqPrimarySoft;
+    border-color: $plqPrimary;
+  }
+}
+
+.plqPinned__control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+}
+
+.plqPinned__clear.euiButtonIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.plqPinned__text {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+// Every row is one compact 28px line, on Logs, Traces and Agent Traces alike.
+.plqBuilder {
+  padding: 8px 10px;
+
+  // The first label of every row is one width, so the controls start on one line.
+  .plqRow > .plqRow__label,
+  .plqRow > .plqScope > .plqRow__label,
+  .plqRow--pinned > .plqScope:first-child > .plqRow__label {
+    min-width: 88px;
+  }
+
+  // Side by side on one line, only the first label needs to line up with the rows below.
+  .plqRow--scopes > .plqScope + .plqScope > .plqRow__label {
+    min-width: 0;
+  }
+
+  .plqRow + .plqRow {
+    margin-top: 6px;
+  }
+
+  .plqRow__label {
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  .plqScope,
+  .plqScope .euiButtonGroup,
+  .plqPinned__button {
+    height: 28px;
+  }
+
+  .plqScope .euiButtonGroupButton,
+  .plqScope .euiButtonGroup__buttons {
+    height: 28px;
+    min-height: 28px;
+  }
+
+  .plqGroup,
+  .plqGhostAdd.euiButtonEmpty {
+    height: 28px;
+    min-height: 28px;
+  }
+
+  .plqSearchBoxEditor {
+    padding: 4px 10px;
+
+    &__placeholder {
+      top: 4px;
+    }
+  }
+}
+
+.plqRow--scopes {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.plqScope--search {
+  flex: 1 1 320px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.plqRow--pinned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
 .plqScope {
   display: flex;
   flex-wrap: wrap;
@@ -71,6 +193,12 @@
   gap: 8px;
 
   &__hint {
-    margin-left: 2px;
+    margin-left: 4px;
+  }
+
+  &__divider {
+    align-self: stretch;
+    border-left: $euiBorderThin;
+    margin: 4px 0;
   }
 }

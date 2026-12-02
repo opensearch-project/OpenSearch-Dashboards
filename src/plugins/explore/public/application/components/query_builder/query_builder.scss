@@ -20,6 +20,10 @@ $plqFnText: lightOrDarkTheme(#00538c, $euiColorPrimary);
 $plqStr: lightOrDarkTheme(#8737a8, #c98fd8);
 /* stylelint-enable @osd/stylelint/no_restricted_values */
 $plqRadius: 2px;
+$plqFade: $euiColorEmptyShade;
+$plqFadeOut: transparentize($euiColorEmptyShade, 1);
+$plqEdge: transparentize($euiColorFullShade, 0.84);
+$plqEdgeOut: transparentize($euiColorFullShade, 1);
 $plqControlHeight: 36px;
 
 %plq-mono {
@@ -565,6 +569,16 @@ $plqControlHeight: 36px;
     overflow-x: hidden;
     overflow-y: auto;
     padding-bottom: 4px;
+
+    // A soft edge where more options hide below or above, so a cut-off row reads as scrollable.
+    background:
+      linear-gradient($plqFade 30%, $plqFadeOut) center top,
+      linear-gradient($plqFadeOut, $plqFade 70%) center bottom,
+      radial-gradient(farthest-side at 50% 0, $plqEdge, $plqEdgeOut) center top,
+      radial-gradient(farthest-side at 50% 100%, $plqEdge, $plqEdgeOut) center bottom;
+    background-repeat: no-repeat;
+    background-size: 100% 24px, 100% 24px, 100% 8px, 100% 8px;
+    background-attachment: local, local, scroll, scroll;
   }
 
   &__group {
@@ -613,6 +627,13 @@ $plqControlHeight: 36px;
 
   &__labeled {
     display: block;
+
+    &--plain strong {
+      // stylelint-disable-next-line @osd/stylelint/no_restricted_properties
+      font-family: $euiFontFamily;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
   }
 
   &__desc {

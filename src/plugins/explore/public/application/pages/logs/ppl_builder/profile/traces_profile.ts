@@ -23,6 +23,35 @@ export const kindScope = (id: string, label: string): ProfileScope => ({
   requiresFields: ['kind'],
 });
 
+/** The span kinds, as one row of choices. */
+export const spanKindScopes: ProfileScope[] = [
+  {
+    id: 'all',
+    label: i18n.translate('explore.tracesBuilder.scope.all', { defaultMessage: 'All' }),
+    filters: [],
+  },
+  kindScope(
+    'server',
+    i18n.translate('explore.tracesBuilder.scope.server', { defaultMessage: 'Server' })
+  ),
+  kindScope(
+    'client',
+    i18n.translate('explore.tracesBuilder.scope.client', { defaultMessage: 'Client' })
+  ),
+  kindScope(
+    'producer',
+    i18n.translate('explore.tracesBuilder.scope.producer', { defaultMessage: 'Producer' })
+  ),
+  kindScope(
+    'consumer',
+    i18n.translate('explore.tracesBuilder.scope.consumer', { defaultMessage: 'Consumer' })
+  ),
+  kindScope(
+    'internal',
+    i18n.translate('explore.tracesBuilder.scope.internal', { defaultMessage: 'Internal' })
+  ),
+];
+
 /** A latency measure in milliseconds: the data holds nanoseconds, which charts show as raw digits. */
 export const latencyMeasure = (
   id: string,
@@ -71,36 +100,43 @@ export const TRACES_PROFILE: BuilderProfile = {
     defaultMessage: 'Search spans: a service, operation, trace ID or any text',
   }),
   scopeLabel: i18n.translate('explore.tracesBuilder.scopeLabel', { defaultMessage: 'Span kind' }),
+  pinnedFilters: [
+    {
+      id: 'service',
+      label: i18n.translate('explore.tracesBuilder.pinned.service', { defaultMessage: 'Service' }),
+      field: 'resource.attributes.service.name',
+    },
+    {
+      id: 'spanName',
+      label: i18n.translate('explore.tracesBuilder.pinned.spanName', {
+        defaultMessage: 'Span name',
+      }),
+      field: 'name',
+    },
+    {
+      id: 'status',
+      label: i18n.translate('explore.tracesBuilder.pinned.status', { defaultMessage: 'Status' }),
+      field: 'status.code',
+      options: [
+        {
+          value: '2',
+          label: i18n.translate('explore.tracesBuilder.status.error', { defaultMessage: 'Error' }),
+        },
+        {
+          value: '1',
+          label: i18n.translate('explore.tracesBuilder.status.ok', { defaultMessage: 'Ok' }),
+        },
+        {
+          value: '0',
+          label: i18n.translate('explore.tracesBuilder.status.unset', { defaultMessage: 'Unset' }),
+        },
+      ],
+    },
+  ],
   matchHint: i18n.translate('explore.tracesBuilder.matchHint', {
     defaultMessage: 'Each filter matches individual spans, not whole traces.',
   }),
-  scopes: [
-    {
-      id: 'all',
-      label: i18n.translate('explore.tracesBuilder.scope.all', { defaultMessage: 'All' }),
-      filters: [],
-    },
-    kindScope(
-      'server',
-      i18n.translate('explore.tracesBuilder.scope.server', { defaultMessage: 'Server' })
-    ),
-    kindScope(
-      'client',
-      i18n.translate('explore.tracesBuilder.scope.client', { defaultMessage: 'Client' })
-    ),
-    kindScope(
-      'producer',
-      i18n.translate('explore.tracesBuilder.scope.producer', { defaultMessage: 'Producer' })
-    ),
-    kindScope(
-      'consumer',
-      i18n.translate('explore.tracesBuilder.scope.consumer', { defaultMessage: 'Consumer' })
-    ),
-    kindScope(
-      'internal',
-      i18n.translate('explore.tracesBuilder.scope.internal', { defaultMessage: 'Internal' })
-    ),
-  ],
+  scopes: spanKindScopes,
   structuralToggle: {
     label: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
     filter: { field: 'parentSpanId', operator: 'is', values: [''] },
@@ -108,17 +144,12 @@ export const TRACES_PROFILE: BuilderProfile = {
   },
   filterPresets: [
     {
-      id: 'errors',
-      label: i18n.translate('explore.tracesBuilder.filter.errors', { defaultMessage: 'Errors' }),
-      description: i18n.translate('explore.tracesBuilder.filter.errorsDescription', {
-        defaultMessage: 'Spans with an error status',
-      }),
-      conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
-    },
-    {
       id: 'httpErrors',
       label: i18n.translate('explore.tracesBuilder.filter.httpErrors', {
-        defaultMessage: 'HTTP errors (4xx or 5xx)',
+        defaultMessage: 'Errors and faults',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.httpErrorsDescription', {
+        defaultMessage: 'HTTP 4xx or 5xx: client errors and server faults',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['400', '600'], anyName: true },
@@ -127,10 +158,11 @@ export const TRACES_PROFILE: BuilderProfile = {
     {
       id: 'clientErrors',
       label: i18n.translate('explore.tracesBuilder.filter.clientErrors', {
-        defaultMessage: 'HTTP 4xx responses',
+        defaultMessage: 'Errors',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.clientErrorsDescription', {
-        defaultMessage: 'Server spans leave their status unset on a 4xx, so Errors misses these',
+        defaultMessage:
+          'HTTP 4xx: a bad or refused request. Server spans stay Unset on these, so Status misses them',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['400', '500'], anyName: true },
@@ -139,7 +171,10 @@ export const TRACES_PROFILE: BuilderProfile = {
     {
       id: 'serverErrors',
       label: i18n.translate('explore.tracesBuilder.filter.serverErrors', {
-        defaultMessage: 'HTTP 5xx responses',
+        defaultMessage: 'Faults',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.serverErrorsDescription', {
+        defaultMessage: 'HTTP 5xx: the server failed to handle a valid request',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['500', '600'], anyName: true },
