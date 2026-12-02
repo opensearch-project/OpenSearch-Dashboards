@@ -1,0 +1,2 @@
+feat:
+- [Data][Explore] Let dataset types declare which features they support ([#13293](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13293))
