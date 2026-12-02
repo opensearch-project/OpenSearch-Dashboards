@@ -29,7 +29,7 @@ import { TraceAutoDetectCallout } from '../../../trace_auto_detect_callout';
 import { SourceEmptyState } from '../../../source_empty_state/source_empty_state';
 import { datasetRequiresExplicitRun } from '../../../../application/utils/requires_explicit_run';
 import { useEditorRef } from '../../../../application/hooks';
-import { onEditorRunActionCreator } from '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
+import { runEditorQuery } from '../../../../application/utils/run_editor_query';
 
 export const BottomRightContainer = () => {
   const dispatch = useDispatch();
@@ -56,11 +56,7 @@ export const BottomRightContainer = () => {
       onRefresh();
       return;
     }
-    const editorText =
-      editorRef.current?.getValue() ??
-      String(services.data.query.queryString.getQuery().query || '');
-    // @ts-expect-error TS2345 TODO(ts-error): fixme
-    dispatch(onEditorRunActionCreator(services, editorText));
+    runEditorQuery(dispatch, services, editorRef);
   };
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
@@ -162,7 +158,10 @@ export const BottomRightContainer = () => {
         dataset={query.dataset}
         data={services.data}
         flavor={flavorId}
-        onRefresh={onRefresh}
+        // A source's replacement for the "Start searching" prompt gets the prompt's own Update.
+        onRefresh={
+          status === QueryExecutionStatus.UNINITIALIZED ? onUninitializedRefresh : onRefresh
+        }
       >
         {results}
       </SourceEmptyState>
