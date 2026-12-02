@@ -176,14 +176,17 @@ const traceTestSuite = () => {
         cy.osd.verifyResultsCount(2);
       });
 
-      it('scopes to root spans and writes the matching filter', () => {
+      it('turns root spans only on and off, apart from the span kind', () => {
         switchToBuilder();
-        cy.getElementByTestId('pplBuilderScope-root').click();
-        // The scope control stands for the filter, so it isn't shown again as a chip.
+        cy.getElementByTestId('pplBuilderScope-server').click();
+        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        // The controls stand for the filters, so they are not shown again as chips.
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
-        verifyMonacoEditorContent("| WHERE `parentSpanId` = ''");
+        verifyMonacoEditorContent("`parentSpanId` = ''");
+        verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
         cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilderStructuralToggle').click();
         cy.getElementByTestId('pplBuilderScope-all').click();
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         cy.getElementByTestId('exploreQueryPanelEditor')
@@ -210,6 +213,15 @@ const traceTestSuite = () => {
         cy.osd.verifyResultsCount(2);
       });
 
+      it('takes a quick filter out when it is picked again', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderQuickFilterOption-errors').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+      });
+
       it('offers latency metrics and groups them by service', () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderAddAggregation').click();
@@ -222,12 +234,13 @@ const traceTestSuite = () => {
           .click();
         cy.get('body').type('{esc}');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('| eval duration_ms = durationInNanos / 1000000.0');
         verifyMonacoEditorContent(
-          '| stats percentile(durationInNanos, 95) by resource.attributes.service.name'
+          '| stats percentile(duration_ms, 95) as p95_latency_ms by resource.attributes.service.name'
         );
       });
 
-      it('routes an aggregation to Statistics and collapses the span charts', () => {
+      it('routes an aggregation to Statistics and keeps the span charts', () => {
         // A plain span query shows the request / error / latency charts.
         cy.getElementByTestId('dscChartWrapper').should('exist');
 
@@ -240,7 +253,8 @@ const traceTestSuite = () => {
         cy.getElementByTestId('exploreTabs')
           .find('.euiTab-isSelected .euiTab__content')
           .should('contain.text', 'Statistics');
-        cy.getElementByTestId('dscChartWrapper').should('not.exist');
+        // The charts still describe the spans the aggregation is over.
+        cy.getElementByTestId('dscChartWrapper').should('exist');
 
         // Dropping the aggregation brings the Spans tab and its charts back.
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();

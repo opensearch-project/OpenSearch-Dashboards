@@ -38,7 +38,7 @@ import {
 import { setIsQueryEditorDirty } from '../../../application/utils/state_management/slices/query_editor/query_editor_slice';
 import { onEditorRunActionCreator } from '../../../application/utils/state_management/actions/query_editor';
 import { PPLBuilder } from './ppl_builder';
-import type { BuilderProfile } from './ppl_builder/builder_profile';
+import type { BuilderProfile } from './ppl_builder/profile';
 import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_builder_language';
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';

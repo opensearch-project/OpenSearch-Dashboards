@@ -10,6 +10,11 @@ import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 
 const mockUseTabResults = jest.fn();
 const mockUseFlavorId = jest.fn();
+let mockQuery = 'source = t | stats count()';
+
+jest.mock('react-redux', () => ({
+  useSelector: (selector: (state: unknown) => unknown) => selector({ query: { query: mockQuery } }),
+}));
 
 jest.mock('../../helpers/use_flavor_id', () => ({
   useFlavorId: () => mockUseFlavorId(),
@@ -38,6 +43,7 @@ describe('StatisticsTab', () => {
     jest.clearAllMocks();
     mockUseTabResults.mockReturnValue({ results: null, status: undefined });
     mockUseFlavorId.mockReturnValue('logs');
+    mockQuery = 'source = t | stats count()';
   });
 
   const renderWithSlot = (ui: React.ReactElement = <StatisticsTab />) => {
@@ -205,28 +211,119 @@ describe('StatisticsTab', () => {
     expect(screen.getAllByLabelText('Collapse')).toHaveLength(2);
   });
 
-  describe('span durations', () => {
-    const durationResults = () =>
+  describe('on the Traces page', () => {
+    const tracesResults = (rows: Array<Record<string, unknown>>, names: string[]) =>
       createResults(
-        [{ 'percentile(durationInNanos, 95)': 1_920_000_000, 'count()': 1_920_000_000 }],
-        [{ name: 'percentile(durationInNanos, 95)' }, { name: 'count()' }]
+        rows,
+        names.map((name) => ({ name }))
+      );
+    // The text of each body row's cells, without the column title a narrow table repeats in them.
+    const cellTexts = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('tbody tr')).map((tr) =>
+        Array.from(tr.querySelectorAll('.euiTableCellContent__text')).map((el) => el.textContent)
       );
 
-    it('shows an aggregate of durationInNanos as a duration on the Traces page', () => {
-      mockUseFlavorId.mockReturnValue('traces');
-      mockUseTabResults.mockReturnValue({ results: durationResults(), status: undefined });
-      renderWithSlot();
+    beforeEach(() => mockUseFlavorId.mockReturnValue('traces'));
 
+    it('shows an aggregate of durationInNanos as a duration', () => {
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [{ 'percentile(durationInNanos, 95)': 1_920_000_000, 'count()': 1_920_000_000 }],
+          ['percentile(durationInNanos, 95)', 'count()']
+        ),
+      });
+      renderWithSlot();
       expect(screen.getByText('1.92 s')).toBeInTheDocument();
-      // Other columns keep their raw values.
+      // A count is not a duration, whatever field it counts.
       expect(screen.getByText('1920000000')).toBeInTheDocument();
     });
 
-    it('leaves the value raw on the Logs page', () => {
-      mockUseTabResults.mockReturnValue({ results: durationResults(), status: undefined });
+    it('does not read a count or distinct count of a duration as a time', () => {
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [{ 'count(durationInNanos)': 5000000, 'distinct_count(durationInNanos)': 7000000 }],
+          ['count(durationInNanos)', 'distinct_count(durationInNanos)']
+        ),
+      });
       renderWithSlot();
+      expect(screen.getByText('5000000')).toBeInTheDocument();
+      expect(screen.getByText('7000000')).toBeInTheDocument();
+    });
 
+    it('shows a measure that a profile names in milliseconds, and a percentage', () => {
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [{ p95_latency_ms: 258.75, error_rate_pct: 12.3456 }],
+          ['p95_latency_ms', 'error_rate_pct']
+        ),
+      });
+      renderWithSlot();
+      expect(screen.getByText('258.75 ms')).toBeInTheDocument();
+      expect(screen.getByText('12.35%')).toBeInTheDocument();
+    });
+
+    it('falls back to the raw text for an empty, missing or non-numeric value', () => {
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [
+            { 'avg(durationInNanos)': null },
+            { 'avg(durationInNanos)': '' },
+            { 'avg(durationInNanos)': 'n/a' },
+            { 'avg(durationInNanos)': Infinity },
+          ],
+          ['avg(durationInNanos)']
+        ),
+      });
+      const { container } = renderWithSlot();
+      expect(container.textContent).toContain('n/a');
+      // A value that is no finite number is shown as it came, never as a time.
+      expect(container.textContent).toContain('Infinity');
+      expect(container.textContent).not.toMatch(/NaN|undefined|Infinity (ns|ms|s)/);
+    });
+
+    it('names the columns the way a person does, and puts the group key first', () => {
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [{ 'count()': 3, 'resource.attributes.service.name': 'cart' }],
+          ['count()', 'resource.attributes.service.name']
+        ),
+      });
+      const { container } = renderWithSlot();
+      const headers = Array.from(container.querySelectorAll('th')).map((th) => th.textContent);
+      expect(headers.slice(0, 2)).toEqual(['Service', 'count()']);
+    });
+
+    it('puts the biggest first measure on top, and keeps the order a query sorts itself', () => {
+      const rows = [
+        { service: 'a', 'count()': 1 },
+        { service: 'b', 'count()': 9 },
+        { service: 'c', 'count()': 5 },
+      ];
+      mockUseTabResults.mockReturnValue({ results: tracesResults(rows, ['service', 'count()']) });
+      const { container, unmount } = renderWithSlot();
+      expect(cellTexts(container).map((row) => row[0])).toEqual(['b', 'c', 'a']);
+      unmount();
+
+      mockQuery = 'source = t | stats count() by service | sort service';
+      const sorted = renderWithSlot();
+      expect(cellTexts(sorted.container).map((row) => row[0])).toEqual(['a', 'b', 'c']);
+    });
+
+    it('leaves a Logs page statistics table as it was', () => {
+      mockUseFlavorId.mockReturnValue('logs');
+      mockUseTabResults.mockReturnValue({
+        results: tracesResults(
+          [{ 'avg(durationInNanos)': 1_920_000_000, 'resource.attributes.service.name': 'cart' }],
+          ['avg(durationInNanos)', 'resource.attributes.service.name']
+        ),
+      });
+      const { container } = renderWithSlot();
       expect(screen.queryByText('1.92 s')).not.toBeInTheDocument();
+      const headers = Array.from(container.querySelectorAll('th')).map((th) => th.textContent);
+      expect(headers.slice(0, 2)).toEqual([
+        'avg(durationInNanos)',
+        'resource.attributes.service.name',
+      ]);
     });
   });
 

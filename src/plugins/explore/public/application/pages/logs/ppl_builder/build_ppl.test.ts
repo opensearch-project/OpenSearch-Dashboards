@@ -571,3 +571,40 @@ describe('builderReducer', () => {
     expect(next.filters[0].field).toBe('b');
   });
 });
+
+describe('a filter on alternate field names', () => {
+  const filter = (operator: any, values: string[], alternates = ['b.name']) => ({
+    id: 'f',
+    field: 'a.name',
+    operator,
+    values,
+    alternates,
+  });
+
+  it('holds when it holds for any name', () => {
+    expect(compileWhereFilter(filter('is_between', ['400', '500']))).toBe(
+      '(`a.name` >= 400 AND `a.name` < 500) OR (`b.name` >= 400 AND `b.name` < 500)'
+    );
+    expect(compileWhereFilter(filter('exists', []))).toBe(
+      'ISNOTNULL(`a.name`) OR ISNOTNULL(`b.name`)'
+    );
+    expect(compileWhereFilter(filter('is', ['x']))).toBe("`a.name` = 'x' OR `b.name` = 'x'");
+  });
+
+  it('holds for none of the names when it excludes', () => {
+    expect(compileWhereFilter(filter('not_exists', []))).toBe(
+      'ISNULL(`a.name`) AND ISNULL(`b.name`)'
+    );
+    expect(compileWhereFilter(filter('is_not', ['x']))).toBe("`a.name` != 'x' AND `b.name` != 'x'");
+  });
+
+  it('keeps a list as a unit inside the group', () => {
+    expect(compileWhereFilter(filter('is_one_of', ['x', 'y']))).toBe(
+      "(`a.name` = 'x' OR `a.name` = 'y') OR (`b.name` = 'x' OR `b.name` = 'y')"
+    );
+  });
+
+  it('is nothing until every name can be written', () => {
+    expect(compileWhereFilter(filter('is', []))).toBeNull();
+  });
+});

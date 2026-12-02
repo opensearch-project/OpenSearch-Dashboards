@@ -16,7 +16,8 @@ import {
   filterOperatorsFor,
   useVisualBuilder,
 } from './visual_builder_language';
-import { useFieldLabel } from './field_labels';
+import { useDurationFields, useFieldLabel } from './field_labels';
+import { formatNanosAsDuration, parseDurationToNanos } from './duration_units';
 import {
   ControlGroup,
   GhostAddButton,
@@ -352,6 +353,66 @@ const ChipListInput: React.FC<{
   );
 };
 
+/**
+ * A duration bound: shown as people say it (`1s`, `250ms`), kept as nanoseconds. Takes the text
+ * when it is committed (blur or Enter), so a half-typed `2` isn't read as two milliseconds.
+ */
+const DurationBoundInput: React.FC<{
+  nanos: string;
+  placeholder: string;
+  ariaLabel: string;
+  onChange: (nanos: string) => void;
+  dataTestSubj: string;
+}> = ({ nanos, placeholder, ariaLabel, onChange, dataTestSubj }) => {
+  const [text, setText] = useState(() => formatNanosAsDuration(nanos));
+  const [invalid, setInvalid] = useState(false);
+  // Takes the value again when it changes from outside, e.g. a reset on a field change.
+  useEffect(() => {
+    setText(formatNanosAsDuration(nanos));
+    setInvalid(false);
+  }, [nanos]);
+
+  const commit = () => {
+    if (text.trim() === '') {
+      setInvalid(false);
+      if (nanos !== '') onChange('');
+      return;
+    }
+    const parsed = parseDurationToNanos(text);
+    if (parsed === null) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setText(formatNanosAsDuration(parsed));
+    if (parsed !== nanos) onChange(parsed);
+  };
+
+  return (
+    <input
+      className="plqWhereChip__range"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+      }}
+      style={{ width: inputWidth(text || placeholder, 12, 32, 400, CHIP_MONO_FONT) }}
+      aria-label={ariaLabel}
+      aria-invalid={invalid}
+      title={
+        invalid
+          ? i18n.translate('explore.pplBuilder.durationInvalid', {
+              defaultMessage: 'Enter a duration such as 250ms, 2s or 1.5m',
+            })
+          : undefined
+      }
+      data-test-subj={dataTestSubj}
+    />
+  );
+};
+
 const ChipValues: React.FC<{
   filter: WhereFilter;
   index: number;
@@ -360,6 +421,7 @@ const ChipValues: React.FC<{
   onChange: (values: string[]) => void;
 }> = ({ filter, index, fieldType, getValues, onChange }) => {
   const arity = operatorArity(filter.operator);
+  const durationFields = useDurationFields();
   // A source that can't suggest values gets text boxes, not a dropdown that only says "Type a value".
   const typedOnly = useVisualBuilder().valueSuggestions === false;
 
@@ -368,6 +430,38 @@ const ChipValues: React.FC<{
   const numeric = fieldType === 'number';
 
   const inputMode = numeric ? 'numeric' : 'text';
+
+  if (arity === 'range' && durationFields.has(filter.field)) {
+    return (
+      <>
+        <DurationBoundInput
+          nanos={filter.values[0] ?? ''}
+          placeholder={i18n.translate('explore.pplBuilder.durationFrom', {
+            defaultMessage: 'from, e.g. 250ms',
+          })}
+          ariaLabel={i18n.translate('explore.pplBuilder.filterFromValue', {
+            defaultMessage: 'From value',
+          })}
+          onChange={(v) => onChange([v, filter.values[1] ?? ''])}
+          dataTestSubj={`pplBuilderFilterRangeFrom-${index}`}
+        />
+        <span className="plqWhereChip__nat">
+          {i18n.translate('explore.pplBuilder.filterAnd', { defaultMessage: 'and' })}
+        </span>
+        <DurationBoundInput
+          nanos={filter.values[1] ?? ''}
+          placeholder={i18n.translate('explore.pplBuilder.durationTo', {
+            defaultMessage: 'to, e.g. 2s',
+          })}
+          ariaLabel={i18n.translate('explore.pplBuilder.filterToValue', {
+            defaultMessage: 'To value',
+          })}
+          onChange={(v) => onChange([filter.values[0] ?? '', v])}
+          dataTestSubj={`pplBuilderFilterRangeTo-${index}`}
+        />
+      </>
+    );
+  }
 
   if (arity === 'range') {
     return (
@@ -469,13 +563,31 @@ const WhereChip: React.FC<{
       defaultMessage: 'Finish this condition',
     });
 
+  // One name for a condition on alternate names ("HTTP status code (either name)"); the paths
+  // are in the tooltip.
+  const names = [filter.field, ...(filter.alternates ?? [])];
+  const labels = [...new Set(names.map(fieldLabel))];
+  const chipFieldLabel =
+    names.length === 1
+      ? fieldLabel(filter.field)
+      : labels.length === 1
+        ? i18n.translate('explore.pplBuilder.eitherName', {
+            defaultMessage: '{label} (any of {count} names)',
+            values: { label: labels[0], count: names.length },
+          })
+        : labels.join(' / ');
+
   const setField = (field: string) => {
     if (field === filter.field) return;
     const operator = defaultFilterOperatorFor(
       language,
       operatorFieldType(field, getFieldType(field), isUntypedSourceField)
     );
-    dispatch({ type: 'SET_FILTER', index, filter: { field, operator, values: [] } });
+    dispatch({
+      type: 'SET_FILTER',
+      index,
+      filter: { field, operator, values: [], alternates: undefined },
+    });
   };
   const setOperator = (operator: WhereOperator) => {
     const values = operatorArity(operator) === operatorArity(filter.operator) ? filter.values : [];
@@ -493,7 +605,7 @@ const WhereChip: React.FC<{
           <EuiToolTip content={tooltip} position="top">
             <ChipCaretButton
               className="plqWhereChip__field"
-              label={fieldLabel(filter.field)}
+              label={chipFieldLabel}
               ariaLabel={i18n.translate('explore.pplBuilder.filterFieldFor', {
                 defaultMessage: 'Field for filter {index}',
                 values: { index: index + 1 },

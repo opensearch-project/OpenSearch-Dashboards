@@ -25,7 +25,7 @@ import { EXPLORE_PATTERNS_TAB_ID, EXPLORE_VISUALIZATION_TAB_ID } from '../../../
 import { setActiveTab } from '../../utils/state_management/slices';
 import { selectDataset } from '../../utils/state_management/selectors';
 import { LogsQueryPanel } from '../logs/logs_query_panel';
-import { TRACES_PROFILE } from '../logs/ppl_builder/builder_profile';
+import { TRACES_PROFILE } from '../logs/ppl_builder/profile';
 import { TraceFlyout } from './trace_flyout/trace_flyout';
 import { TraceFlyoutProvider } from './trace_flyout/trace_flyout_context';
 /**

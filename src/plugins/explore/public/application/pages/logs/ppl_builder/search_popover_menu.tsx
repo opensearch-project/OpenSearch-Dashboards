@@ -28,6 +28,8 @@ export interface SearchMenuOption {
   leadingIcon?: string;
   hint?: React.ReactNode;
   tooltip?: string;
+  /** Shown but not choosable, its `tooltip` saying why. */
+  disabled?: boolean;
   onSelect: () => void;
   dataTestSubj?: string;
 }
@@ -120,6 +122,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     });
 
   const selectOption = (option: SearchMenuOption) => {
+    if (option.disabled) return;
     option.onSelect();
     // On multi-select, clear via changeSearch (not setSearch) so a server-side
     // source restores its unfiltered list.
@@ -159,7 +162,11 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
       <button
         key={option.key}
         type="button"
-        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}`}
+        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}${
+          option.disabled ? ' plqFnPopover__item--disabled' : ''
+        }`}
+        disabled={option.disabled}
+        aria-disabled={option.disabled}
         onClick={() => selectOption(option)}
         data-test-subj={option.dataTestSubj}
       >
@@ -190,7 +197,8 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     if (!option.tooltip) return button;
     return (
       <EuiToolTip key={option.key} content={option.tooltip} position="right">
-        {button}
+        {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
+        {option.disabled ? <span className="plqFnPopover__disabledWrap">{button}</span> : button}
       </EuiToolTip>
     );
   };

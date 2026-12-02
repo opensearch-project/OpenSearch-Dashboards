@@ -1,0 +1,339 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {
+  activeScopeId,
+  alternateFieldNames,
+  applyScope,
+  availableFor,
+  isPresetActive,
+  isScopeFilter,
+  isStructuralActive,
+  localizeProfile,
+  matchesShape,
+  missingFrom,
+  prioritizeFields,
+  resolveFilterPresets,
+  setStructural,
+  togglePreset,
+} from './resolve';
+import { BuilderProfile, ProfileFilterPreset, ProfileScope } from './types';
+import { WhereFilter } from '../types';
+
+const filter = (f: Partial<WhereFilter>): WhereFilter => ({
+  id: 'x',
+  field: 'a',
+  operator: 'is',
+  values: [],
+  ...f,
+});
+
+const scopes: ProfileScope[] = [
+  { id: 'all', label: 'All', filters: [] },
+  {
+    id: 'server',
+    label: 'Server',
+    filters: [{ field: 'kind', operator: 'is_one_of', values: ['SERVER'] }],
+  },
+  {
+    id: 'client',
+    label: 'Client',
+    filters: [{ field: 'kind', operator: 'is_one_of', values: ['CLIENT'] }],
+  },
+];
+
+const range = (names: string[]): ProfileFilterPreset => ({
+  id: 'p',
+  label: 'P',
+  conditions: [{ field: names, operator: 'is_between', values: ['400', '500'], anyName: true }],
+});
+
+describe('profile resolve', () => {
+  describe('fields', () => {
+    it('keeps what a dataset lacks out of availableFor and names it in missingFrom', () => {
+      const items = [
+        { id: 1 },
+        { id: 2, requiresFields: ['a'] },
+        { id: 3, requiresFields: ['a', 'z'] },
+      ];
+      expect(availableFor(items, ['a', 'b']).map((i) => i.id)).toEqual([1, 2]);
+      expect(missingFrom(['a', 'z', 'y'], ['a'])).toEqual(['z', 'y']);
+      expect(missingFrom(undefined, [])).toEqual([]);
+    });
+
+    it('puts preferred fields that exist first and keeps the rest in order', () => {
+      expect(prioritizeFields(['a', 'b', 'c', 'd'], ['d', 'x', 'b'])).toEqual(['d', 'b', 'a', 'c']);
+    });
+  });
+
+  describe('resolveFilterPresets', () => {
+    it('filters on the first name the dataset has when the preset does not span names', () => {
+      const preset: ProfileFilterPreset = {
+        id: 'p',
+        label: 'P',
+        conditions: [{ field: ['a', 'b'], operator: 'exists', values: [] }],
+      };
+      const [only] = resolveFilterPresets([preset], ['b', 'a']);
+      expect(only.filters).toEqual([{ field: 'a', operator: 'exists', values: [] }]);
+    });
+
+    it('makes one filter on alternate names when the preset spans them', () => {
+      const [resolved] = resolveFilterPresets([range(['new', 'old'])], ['old', 'new']);
+      expect(resolved.filters).toEqual([
+        { field: 'new', alternates: ['old'], operator: 'is_between', values: ['400', '500'] },
+      ]);
+    });
+
+    it('narrows to the names that hold data, the biggest first', () => {
+      const populated = new Map([
+        ['old', 6586],
+        ['new', 1112],
+      ]);
+      const [resolved] = resolveFilterPresets([range(['new', 'old'])], ['old', 'new'], populated);
+      expect(resolved.filters[0]).toMatchObject({ field: 'old', alternates: ['new'] });
+
+      const [onlyOld] = resolveFilterPresets(
+        [range(['new', 'old'])],
+        ['old', 'new'],
+        new Map([['old', 5]])
+      );
+      expect(onlyOld.filters[0]).toEqual({
+        field: 'old',
+        operator: 'is_between',
+        values: ['400', '500'],
+      });
+    });
+
+    it('keeps every name when none is known to hold data', () => {
+      const [resolved] = resolveFilterPresets([range(['new', 'old'])], ['old', 'new'], new Map());
+      expect(resolved.filters[0].alternates).toEqual(['old']);
+    });
+
+    it('names the fields a preset needs when the dataset has none of them', () => {
+      const [resolved] = resolveFilterPresets([range(['new', 'old'])], ['other']);
+      expect(resolved.filters).toEqual([]);
+      expect(resolved.missingFields).toEqual(['new']);
+    });
+
+    it('drops an optional condition, and keeps the rest', () => {
+      const preset: ProfileFilterPreset = {
+        id: 'p',
+        label: 'P',
+        conditions: [
+          { field: 'kind', operator: 'is', values: ['x'] },
+          { field: ['db.system'], operator: 'not_exists', values: [], optional: true },
+        ],
+      };
+      const [resolved] = resolveFilterPresets([preset], ['kind']);
+      expect(resolved.filters.map((f) => f.field)).toEqual(['kind']);
+      expect(resolved.missingFields).toBeUndefined();
+    });
+
+    it('excludes every name that holds a database field, for the "not a database" condition', () => {
+      const preset: ProfileFilterPreset = {
+        id: 'p',
+        label: 'P',
+        conditions: [
+          {
+            field: ['db.system.name', 'db.system'],
+            operator: 'not_exists',
+            values: [],
+            anyName: true,
+          },
+        ],
+      };
+      const [resolved] = resolveFilterPresets([preset], ['db.system', 'db.system.name']);
+      expect(resolved.filters[0]).toEqual({
+        field: 'db.system.name',
+        alternates: ['db.system'],
+        operator: 'not_exists',
+        values: [],
+      });
+    });
+
+    it('lists the names worth checking for data', () => {
+      expect(alternateFieldNames([range(['new', 'old'])], ['old', 'new', 'kind'])).toEqual([
+        'new',
+        'old',
+      ]);
+      expect(alternateFieldNames([range(['new', 'old'])], ['old'])).toEqual([]);
+    });
+  });
+
+  describe('shapes', () => {
+    it('compares alternate names without regard to their order', () => {
+      expect(
+        matchesShape(filter({ field: 'a', alternates: ['b', 'c'], operator: 'exists' }), {
+          field: 'a',
+          alternates: ['c', 'b'],
+          operator: 'exists',
+          values: [],
+        })
+      ).toBe(true);
+      expect(
+        matchesShape(filter({ field: 'a', operator: 'exists' }), {
+          field: 'a',
+          alternates: ['b'],
+          operator: 'exists',
+          values: [],
+        })
+      ).toBe(false);
+    });
+  });
+
+  describe('scope', () => {
+    it('is "all" with no scope filter, and found from a hand-built one', () => {
+      expect(activeScopeId(scopes, [filter({ field: 'name', values: ['GET'] })])).toBe('all');
+      expect(
+        activeScopeId(scopes, [
+          filter({ field: 'kind', operator: 'is_one_of', values: ['SERVER'] }),
+        ])
+      ).toBe('server');
+    });
+
+    it('swaps the scope filters and keeps the user filters', () => {
+      const user = filter({ id: 'u', field: 'name', values: ['GET'] });
+      const server = applyScope(scopes, [user], 'server');
+      expect(server.map((f) => f.field)).toEqual(['kind', 'name']);
+      const client = applyScope(scopes, server, 'client');
+      expect(client.map((f) => f.values)).toEqual([['CLIENT'], ['GET']]);
+      expect(applyScope(scopes, client, 'all').map((f) => f.field)).toEqual(['name']);
+    });
+
+    it('does not show a scope filter as a chip, nor one of another scope', () => {
+      const serverFilter = filter({ field: 'kind', operator: 'is_one_of', values: ['SERVER'] });
+      expect(isScopeFilter(scopes, 'server', serverFilter)).toBe(true);
+      expect(isScopeFilter(scopes, 'client', serverFilter)).toBe(false);
+      expect(isScopeFilter(scopes, undefined, serverFilter)).toBe(false);
+    });
+  });
+
+  describe('structural toggle', () => {
+    const root = { field: 'parentSpanId', operator: 'is' as const, values: [''] };
+
+    it('turns on in front of the user filters, once, and off', () => {
+      const user = filter({ id: 'u', field: 'name', values: ['GET'] });
+      const on = setStructural([user], root, true);
+      expect(on.map((f) => f.field)).toEqual(['parentSpanId', 'name']);
+      expect(isStructuralActive(on, root)).toBe(true);
+      expect(setStructural(on, root, true).filter((f) => f.field === 'parentSpanId')).toHaveLength(
+        1
+      );
+      expect(setStructural(on, root, false).map((f) => f.field)).toEqual(['name']);
+      expect(isStructuralActive([user], root)).toBe(false);
+      expect(isStructuralActive(on, undefined)).toBe(false);
+    });
+
+    it('combines with a kind scope', () => {
+      const both = setStructural(applyScope(scopes, [], 'server'), root, true);
+      expect(activeScopeId(scopes, both)).toBe('server');
+      expect(isStructuralActive(both, root)).toBe(true);
+    });
+  });
+
+  describe('quick filter toggle', () => {
+    const [resolved] = resolveFilterPresets(
+      [
+        {
+          id: 'e',
+          label: 'E',
+          conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+        },
+      ],
+      ['status.code']
+    );
+
+    it('adds the filter, and takes it out when it is picked again', () => {
+      const user = filter({ id: 'u', field: 'name', values: ['GET'] });
+      const on = togglePreset([user], resolved);
+      expect(on.map((f) => f.field)).toEqual(['name', 'status.code']);
+      expect(isPresetActive(on, resolved)).toBe(true);
+      expect(togglePreset(on, resolved)).toEqual([user]);
+    });
+
+    it('is never on for a preset the dataset cannot express', () => {
+      const [unavailable] = resolveFilterPresets(
+        [{ id: 'e', label: 'E', conditions: [{ field: 'zzz', operator: 'is', values: [] }] }],
+        []
+      );
+      expect(isPresetActive([filter({ field: 'zzz' })], unavailable)).toBe(false);
+    });
+  });
+
+  describe('localizeProfile', () => {
+    const profile: BuilderProfile = {
+      id: 'p',
+      searchPlaceholder: '',
+      scopeLabel: '',
+      scopes: [
+        {
+          id: 'root',
+          label: 'Root',
+          filters: [{ field: 'parentSpanId', operator: 'is', values: [''] }],
+          requiresFields: ['parentSpanId'],
+        },
+      ],
+      filterPresets: [
+        {
+          id: 'e',
+          label: 'E',
+          conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+        },
+      ],
+      measures: [
+        {
+          id: 'm',
+          label: 'M',
+          agg: {
+            fn: 'avg',
+            field: 'duration_ms',
+            derive: { name: 'duration_ms', expression: 'durationInNanos / 1000000.0' },
+          },
+          requiresFields: ['durationInNanos'],
+        },
+      ],
+      groupBySuggestions: ['resource.attributes.service.name', 'name'],
+      fieldPriority: ['resource.attributes.service.name'],
+      fieldLabels: { 'resource.attributes.service.name': 'Service' },
+      durationFields: ['durationInNanos'],
+    };
+    const dataPrepper = [
+      'serviceName',
+      'name',
+      'statusCode',
+      'parent_span_id',
+      'duration_in_nanos',
+    ];
+
+    it('spells every field the way a Data Prepper style index does', () => {
+      const local = localizeProfile(profile, dataPrepper);
+      expect(local.groupBySuggestions).toEqual(['serviceName', 'name']);
+      expect(local.fieldPriority).toEqual(['serviceName']);
+      expect(local.scopes[0].filters[0].field).toBe('parent_span_id');
+      expect(local.scopes[0].requiresFields).toEqual(['parent_span_id']);
+      expect(local.filterPresets[0].conditions[0].field).toBe('statusCode');
+      expect(local.measures[0].requiresFields).toEqual(['duration_in_nanos']);
+      expect(local.measures[0].agg.derive?.expression).toBe('duration_in_nanos / 1000000.0');
+      expect(local.durationFields).toEqual(['duration_in_nanos']);
+    });
+
+    it('keeps the plain label for the field the dataset calls something else', () => {
+      const local = localizeProfile(profile, dataPrepper);
+      expect(local.fieldLabels.serviceName).toBe('Service');
+      expect(local.fieldLabels['resource.attributes.service.name']).toBe('Service');
+    });
+
+    it('changes nothing for a dataset that uses the profile names', () => {
+      const names = [
+        'resource.attributes.service.name',
+        'name',
+        'status.code',
+        'parentSpanId',
+        'durationInNanos',
+      ];
+      expect(localizeProfile(profile, names)).toEqual(profile);
+    });
+  });
+});

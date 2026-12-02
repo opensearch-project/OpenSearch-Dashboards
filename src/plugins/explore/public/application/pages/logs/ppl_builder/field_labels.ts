@@ -17,3 +17,13 @@ export const useFieldLabel = (): FieldLabeler => useContext(FieldLabelContext);
 
 export const createFieldLabeler = (labels?: Record<string, string>): FieldLabeler =>
   labels ? (field) => labels[field] ?? field : rawName;
+
+/** The label a profile gives the measure that produces a result column, by the column's alias. */
+export const MeasureLabelContext = createContext<Record<string, string>>({});
+
+export const useMeasureLabels = () => useContext(MeasureLabelContext);
+
+/** Fields holding a duration in nanoseconds, whose filters take `500ms` / `2s`. */
+export const DurationFieldsContext = createContext<ReadonlySet<string>>(new Set());
+
+export const useDurationFields = () => useContext(DurationFieldsContext);

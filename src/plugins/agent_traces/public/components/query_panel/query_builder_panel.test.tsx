@@ -9,17 +9,29 @@ import { QueryBuilderPanel } from './query_builder_panel';
 
 const mockDispatch = jest.fn();
 let mockBuilderMode: any;
+let mockUseBuilderModeOptions: any;
+let mockState = { loading: false, promptLoading: false, prompt: false, query: 'source = t' };
 
 jest.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
-  useSelector: jest.fn(() => false),
+  useSelector: (selector: (state: unknown) => unknown) => selector(mockState),
+}));
+
+jest.mock('../../application/utils/state_management/selectors', () => ({
+  selectIsLoading: (state: typeof mockState) => state.loading,
+  selectPromptToQueryIsLoading: (state: typeof mockState) => state.promptLoading,
+  selectIsPromptEditorMode: (state: typeof mockState) => state.prompt,
+  selectQueryString: (state: typeof mockState) => state.query,
 }));
 
 jest.mock('../../../../explore/public', () => ({
   pplVisualBuilder: {},
-  useBuilderMode: jest.fn(() => mockBuilderMode),
-  PPLBuilder: ({ onRun }: { onRun: () => void }) => (
-    <button data-test-subj="pplBuilder" onClick={onRun}>
+  useBuilderMode: jest.fn((options: unknown) => {
+    mockUseBuilderModeOptions = options;
+    return mockBuilderMode;
+  }),
+  PPLBuilder: ({ onRun, profile }: { onRun: () => void; profile: { id: string } }) => (
+    <button data-test-subj="pplBuilder" data-profile={profile?.id} onClick={onRun}>
       builder
     </button>
   ),
@@ -28,6 +40,10 @@ jest.mock('../../../../explore/public', () => ({
       toggle
     </button>
   ),
+}));
+
+jest.mock('../../application/query_builder/agent_traces_profile', () => ({
+  AGENT_TRACES_PROFILE: { id: 'agentTraces' },
 }));
 
 jest.mock('../../../../opensearch_dashboards_react/public', () => ({
@@ -79,6 +95,7 @@ describe('QueryBuilderPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockBuilderMode = { ...baseMode };
+    mockState = { loading: false, promptLoading: false, prompt: false, query: 'source = t' };
   });
 
   it('shows the code editor and the mode toggle in Code mode', () => {
@@ -94,10 +111,16 @@ describe('QueryBuilderPanel', () => {
     expect(baseMode.handleModeChange).toHaveBeenCalledWith('builder');
   });
 
-  it('shows the builder instead of the editor in Builder mode and runs its draft', () => {
+  it('shows the builder, curated for agents, instead of the editor in Builder mode', () => {
     mockBuilderMode = { ...baseMode, mode: 'builder', showBuilder: true };
     render(<QueryBuilderPanel />);
     expect(screen.queryByTestId('query-panel-editor')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilder')).toHaveAttribute('data-profile', 'agentTraces');
+  });
+
+  it("runs the builder's draft, not the last-run query", () => {
+    mockBuilderMode = { ...baseMode, mode: 'builder', showBuilder: true };
+    render(<QueryBuilderPanel />);
     fireEvent.click(screen.getByTestId('pplBuilder'));
     expect(mockDispatch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -105,5 +128,45 @@ describe('QueryBuilderPanel', () => {
         args: [expect.anything(), 'source = t | stats count()'],
       })
     );
+  });
+
+  it('has no mode toggle in prompt mode, where the editor takes AI prompts', () => {
+    mockState = { ...mockState, prompt: true };
+    render(<QueryBuilderPanel />);
+    expect(screen.queryByTestId('modeToggle')).not.toBeInTheDocument();
+    expect(mockUseBuilderModeOptions.isPromptMode).toBe(true);
+  });
+
+  it.each([
+    ['a query', { loading: true }],
+    ['a prompt', { promptLoading: true }],
+  ])('shows progress while %s runs', (_name, change) => {
+    mockState = { ...mockState, ...change };
+    render(<QueryBuilderPanel />);
+    expect(screen.getByTestId('agentTracesQueryPanelIsLoading')).toBeInTheDocument();
+  });
+
+  it('shows no progress when nothing runs', () => {
+    render(<QueryBuilderPanel />);
+    expect(screen.queryByTestId('agentTracesQueryPanelIsLoading')).not.toBeInTheDocument();
+  });
+
+  it('marks the query edited when the builder changes it', () => {
+    render(<QueryBuilderPanel />);
+    mockUseBuilderModeOptions.onDraftChange();
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: true,
+        type: expect.stringContaining('setIsQueryEditorDirty'),
+      })
+    );
+  });
+
+  it('gives the shared hook the app-wide PPL builder language and the query last run', () => {
+    render(<QueryBuilderPanel />);
+    expect(mockUseBuilderModeOptions).toMatchObject({
+      reduxQuery: 'source = t',
+      isCodeOnlyLanguage: false,
+    });
   });
 });

@@ -89,7 +89,7 @@ describe('parsePPL — canBuild gating', () => {
     ['dedup command', 'source = logs | dedup field'],
     ['head command', 'source = logs | head 10'],
     ['eval command', 'source = logs | eval x = a + b'],
-    ['aliased agg', 'source = logs | stats count() as total'],
+    ['eval no aggregation uses', 'source = logs | eval x = a + b | stats count()'],
     ['stats then more', 'source = logs | stats count() | head 1'],
     ['unmodeled scalar fn', 'source = logs | stats avg(concat(a, b))'],
     ['arithmetic field expr', 'source = logs | stats avg(latency / 1000)'],
@@ -432,5 +432,95 @@ describe('parsePPL / buildPPL round-trip', () => {
     expect(reparsed.canBuild).toBe(true);
     expect(reparsed.state.sourceClause).toBe(src);
     expect(stripIds(reparsed.state)).toEqual(stripIds(parsed.state));
+  });
+});
+
+describe('parsePPL: a condition on alternate field names', () => {
+  const parse = (where: string) => parsePPL(`source = t | WHERE ${where}`);
+
+  it.each([
+    [
+      'a range',
+      '(`a` >= 400 AND `a` < 500) OR (`b` >= 400 AND `b` < 500)',
+      'is_between',
+      ['400', '500'],
+    ],
+    ['exists', 'ISNOTNULL(`a`) OR ISNOTNULL(`b`)', 'exists', []],
+    ['an equality', "`a` = 'x' OR `b` = 'x'", 'is', ['x']],
+    ['not exists', 'ISNULL(`a`) AND ISNULL(`b`)', 'not_exists', []],
+    ['an inequality', "`a` != 'x' AND `b` != 'x'", 'is_not', ['x']],
+  ])('reads %s as one filter on both names', (_name, where, operator, values) => {
+    const parsed = parse(where);
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.filters).toHaveLength(1);
+    expect(parsed.state.filters[0]).toMatchObject({
+      field: 'a',
+      alternates: ['b'],
+      operator,
+      values,
+    });
+  });
+
+  it('round-trips through buildPPL', () => {
+    const where = '(`a` >= 400 AND `a` < 500) OR (`b` >= 400 AND `b` < 500)';
+    expect(buildPPL(parse(where).state)).toContain(`WHERE ${where}`);
+  });
+
+  it.each([
+    ['different conditions on each name', '`a` = 1 OR `b` = 2'],
+    ['an excluding condition joined with OR', 'ISNULL(`a`) OR ISNULL(`b`)'],
+    ['a including condition joined with AND', 'ISNOTNULL(`a`) AND ISNOTNULL(`b`)'],
+  ])('does not read %s as one filter', (_name, where) => {
+    expect(parse(where).canBuild).toBe(false);
+  });
+
+  it('still reads a list on one field as is_one_of', () => {
+    const parsed = parse('`a` = 1 OR `a` = 2');
+    expect(parsed.state.filters[0]).toMatchObject({ operator: 'is_one_of', values: ['1', '2'] });
+    expect(parsed.state.filters[0].alternates).toBeUndefined();
+  });
+});
+
+describe('parsePPL: aliased and derived aggregations', () => {
+  it('reads an alias on an aggregation', () => {
+    const parsed = parsePPL('source = t | stats avg(latency) as avg_latency by service');
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.aggregations[0]).toMatchObject({
+      fn: 'avg',
+      field: 'latency',
+      alias: 'avg_latency',
+    });
+  });
+
+  it('reads a field computed ahead of the aggregation', () => {
+    const query =
+      'source = t | eval duration_ms = durationInNanos / 1000000.0 | stats percentile(duration_ms, 95) as p95_ms by service';
+    const parsed = parsePPL(query);
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.aggregations[0]).toMatchObject({
+      fn: 'percentile',
+      percentile: 95,
+      field: 'duration_ms',
+      alias: 'p95_ms',
+      derive: { name: 'duration_ms', expression: 'durationInNanos / 1000000.0' },
+    });
+    expect(buildPPL(parsed.state)).toBe(query);
+  });
+
+  it('shares one eval between aggregations of the same field', () => {
+    const parsed = parsePPL('source = t | eval d = x / 2 | stats avg(d) as a, max(d) as m');
+    expect(parsed.canBuild).toBe(true);
+    expect(buildPPL(parsed.state)).toBe(
+      'source = t | eval d = x / 2 | stats avg(d) as a, max(d) as m'
+    );
+  });
+
+  it('cannot show an eval no aggregation uses', () => {
+    expect(parsePPL('source = t | eval d = x / 2 | stats count()').canBuild).toBe(false);
+    expect(parsePPL('source = t | eval d = x / 2').canBuild).toBe(false);
+  });
+
+  it('cannot show an eval after the stats', () => {
+    expect(parsePPL('source = t | stats count() as c | eval d = c / 2').canBuild).toBe(false);
   });
 });

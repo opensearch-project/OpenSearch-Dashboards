@@ -31,16 +31,10 @@ import { selectActiveTab } from '../../../../application/utils/state_management/
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { useTabError } from '../../../../application/utils/hooks/use_tab_error';
 import { AgentTracesServices } from '../../../../types';
-import { queryIsAggregation } from '../../../../../../explore/public';
-import { RootState } from '../../../../application/utils/state_management/store';
 import { AGENT_TRACES_VISUALIZATION_TAB_ID } from '../../../../../common';
 
 export const ResizableVisControlAndTabs = () => {
-  // An aggregation's rows are buckets, not traces, so the trace metrics bar collapses and its
-  // queries don't run.
-  const queryText = useSelector((state: RootState) => state.query.query);
-  const isAggregatedQuery = typeof queryText === 'string' && queryIsAggregation(queryText);
-  const metricsResult = useTraceMetrics(!isAggregatedQuery);
+  const metricsResult = useTraceMetrics(true);
   const handleErrorClick = useErrorFilterClick();
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const visualizationTab = services.tabRegistry.getTab(AGENT_TRACES_VISUALIZATION_TAB_ID);
@@ -57,9 +51,7 @@ export const ResizableVisControlAndTabs = () => {
   const tabsContent = (
     <TraceMetricsContext.Provider value={metricsResult}>
       <TraceFlyoutProvider>
-        {!isAggregatedQuery && (
-          <TraceMetricsBar metrics={metricsResult.metrics} onErrorClick={handleErrorClick} />
-        )}
+        <TraceMetricsBar metrics={metricsResult.metrics} onErrorClick={handleErrorClick} />
         <AgentTracesTabs />
       </TraceFlyoutProvider>
     </TraceMetricsContext.Provider>
@@ -70,9 +62,7 @@ export const ResizableVisControlAndTabs = () => {
     return (
       <TraceMetricsContext.Provider value={metricsResult}>
         <TraceFlyoutProvider>
-          {!isAggregatedQuery && (
-            <TraceMetricsBar metrics={metricsResult.metrics} onErrorClick={handleErrorClick} />
-          )}
+          <TraceMetricsBar metrics={metricsResult.metrics} onErrorClick={handleErrorClick} />
           <EuiResizableContainer className="tabsPanelContainer">
             {(EuiResizablePanel, EuiResizableButton, { togglePanel }) => {
               collapseFn.current = (id, direction: PanelDirection = 'left') =>

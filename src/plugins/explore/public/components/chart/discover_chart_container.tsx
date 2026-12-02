@@ -30,8 +30,6 @@ import {
 } from '../../application/utils/interfaces';
 import { TRACES_CHART_BAR_TARGET } from '../../application/utils/state_management/constants';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
-import { queryIsAggregation } from '../../application/utils/state_management/actions/utils';
-import { getPatternsDefaultMode } from '../../application/utils/languages/ppl/aggregation_commands';
 
 /**
  * Height the rendered chart settles at, per flavor, measured at 1600x1000. Reserved while the
@@ -133,13 +131,6 @@ export const DiscoverChartContainer = () => {
   const errorQueryError = errorCacheKey ? queryStatusMap[errorCacheKey]?.error : null;
   const latencyError = latencyCacheKey ? queryStatusMap[latencyCacheKey]?.error : null;
 
-  const isAggregatedQuery = useMemo(
-    () =>
-      typeof query.query === 'string' &&
-      queryIsAggregation(query.query, { patternsDefaultMode: getPatternsDefaultMode(query) }),
-    [query]
-  );
-
   const isTimeBased = useMemo(() => {
     return dataset ? dataset.isTimeBased() : false;
   }, [dataset]);
@@ -205,11 +196,6 @@ export const DiscoverChartContainer = () => {
 
   // A non-time-based query has no histogram at all, so there is nothing to render or reserve.
   if (!isTimeBased) {
-    return null;
-  }
-
-  // Aggregated rows are buckets, not spans, so the span charts collapse (their queries don't run).
-  if (flavorId === ExploreFlavor.Traces && isAggregatedQuery) {
     return null;
   }
 

@@ -23,12 +23,22 @@ export interface ScalarCall {
   params: string[];
 }
 
+/** A field computed from others before the aggregation, e.g. `eval duration_ms = durationInNanos / 1000000.0`. */
+export interface DerivedField {
+  name: string;
+  expression: string;
+}
+
 export interface Aggregation {
   id: string;
   fn: AggFn;
   field?: string;
   percentile?: number;
   functions?: ScalarCall[];
+  /** The name of the result column (`stats avg(x) as alias`). */
+  alias?: string;
+  /** What `field` is, when it isn't a field of the data: an `eval` the query runs first. */
+  derive?: DerivedField;
 }
 
 export interface TimeBucket {
@@ -57,6 +67,13 @@ export interface WhereFilter {
   field: string;
   operator: WhereOperator;
   values: string[];
+  /**
+   * Other names for the same thing (OpenTelemetry renamed `http.status_code` to
+   * `http.response.status_code`, and a dataset can carry both). The condition holds when it
+   * holds for any of them, or, for a condition that excludes ("is not", "doesn't exist"), for
+   * none of them.
+   */
+  alternates?: string[];
 }
 
 export interface Sort {

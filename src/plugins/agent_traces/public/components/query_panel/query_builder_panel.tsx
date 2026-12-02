@@ -7,12 +7,12 @@ import React, { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { EuiFlexGroup, EuiFlexItem, EuiPanel, EuiProgress } from '@elastic/eui';
 import {
-  AGENT_TRACES_PROFILE,
   ModeButtonGroup,
   PPLBuilder,
   pplVisualBuilder,
   useBuilderMode,
 } from '../../../../explore/public';
+import { AGENT_TRACES_PROFILE } from '../../application/query_builder/agent_traces_profile';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { AgentTracesServices } from '../../types';
 import { QueryPanelEditor } from './query_panel_editor';
@@ -38,7 +38,7 @@ import './query_panel.scss';
 
 /**
  * Agent Traces query panel with the Code / Builder toggle, behind
- * `explore.tracesQueryBuilder.enabled`. The mode and draft handling is Explore's
+ * `explore.agentTracesQueryBuilder.enabled`. The mode and draft handling is Explore's
  * `useBuilderMode`, the same as the Logs and Traces pages, driven by this plugin's own editor hooks.
  */
 export const QueryBuilderPanel: React.FC = () => {

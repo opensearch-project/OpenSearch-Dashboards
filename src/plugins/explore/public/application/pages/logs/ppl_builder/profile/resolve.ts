@@ -1,0 +1,246 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { WhereFilter, nextFilterId } from '../types';
+import { resolveFieldName, resolveFieldNamesIn } from './field_aliases';
+import {
+  BuilderProfile,
+  FilterShape,
+  ProfileFilterPreset,
+  ProfileScope,
+  ResolvedFilterPreset,
+} from './types';
+
+const hasAll = (required: string[] | undefined, fields: ReadonlySet<string>) =>
+  !required || required.every((field) => fields.has(field));
+
+/** The fields from `required` a dataset lacks. */
+export const missingFrom = (required: string[] | undefined, fieldNames: string[]): string[] => {
+  const present = new Set(fieldNames);
+  return (required ?? []).filter((field) => !present.has(field));
+};
+
+/** Keeps the items whose required fields the dataset has. */
+export const availableFor = <T extends { requiresFields?: string[] }>(
+  items: T[],
+  fieldNames: string[]
+): T[] => {
+  const present = new Set(fieldNames);
+  return items.filter((item) => hasAll(item.requiresFields, present));
+};
+
+/** Puts the preferred fields that exist first, keeping the rest in their order. */
+export const prioritizeFields = (fieldNames: string[], preferred: string[]): string[] => {
+  const present = new Set(fieldNames);
+  const first = preferred.filter((field) => present.has(field));
+  const firstSet = new Set(first);
+  return [...first, ...fieldNames.filter((field) => !firstSet.has(field))];
+};
+
+const unique = (names: string[]) => [...new Set(names)];
+
+/**
+ * The profile with its field names spelled the way the dataset spells them (`serviceName` on a
+ * Data Prepper index where the profile says `resource.attributes.service.name`), so a dataset that
+ * names a signal differently still gets the curated presets.
+ */
+export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): BuilderProfile => {
+  const present = new Set(fieldNames);
+  const name = (field: string) => resolveFieldName(field, present);
+  const names = (fields: string[]) => unique(fields.map(name));
+  const shape = (filter: FilterShape): FilterShape => ({
+    ...filter,
+    field: name(filter.field),
+    alternates: filter.alternates && names(filter.alternates),
+  });
+
+  const labels: Record<string, string> = { ...profile.fieldLabels };
+  Object.entries(profile.fieldLabels).forEach(([field, label]) => {
+    labels[name(field)] = label;
+  });
+
+  return {
+    ...profile,
+    scopes: profile.scopes.map((scope) => ({
+      ...scope,
+      filters: scope.filters.map(shape),
+      requiresFields: scope.requiresFields && names(scope.requiresFields),
+    })),
+    structuralToggle: profile.structuralToggle && {
+      ...profile.structuralToggle,
+      filter: shape(profile.structuralToggle.filter),
+      requiresFields: profile.structuralToggle.requiresFields
+        ? names(profile.structuralToggle.requiresFields)
+        : undefined,
+    },
+    filterPresets: profile.filterPresets.map((preset) => ({
+      ...preset,
+      conditions: preset.conditions.map((condition) => ({
+        ...condition,
+        field: Array.isArray(condition.field) ? names(condition.field) : name(condition.field),
+      })),
+    })),
+    measures: profile.measures.map((measure) => ({
+      ...measure,
+      requiresFields: measure.requiresFields && names(measure.requiresFields),
+      agg: {
+        ...measure.agg,
+        field: measure.agg.field && name(measure.agg.field),
+        derive: measure.agg.derive && {
+          ...measure.agg.derive,
+          expression: resolveFieldNamesIn(measure.agg.derive.expression, present),
+        },
+      },
+    })),
+    groupBySuggestions: names(profile.groupBySuggestions),
+    fieldPriority: names(profile.fieldPriority),
+    fieldLabels: labels,
+    durationFields: profile.durationFields && names(profile.durationFields),
+  };
+};
+
+/**
+ * The quick filters for a dataset. One it can't express is still returned, with the fields it
+ * lacks, so the menu can say why it is off instead of leaving it out.
+ */
+export const resolveFilterPresets = (
+  presets: ProfileFilterPreset[],
+  fieldNames: string[],
+  /** How many values each field is known to hold. A preset on alternate names narrows to those that hold some. */
+  populatedFields?: ReadonlyMap<string, number>
+): ResolvedFilterPreset[] => {
+  const present = new Set(fieldNames);
+  return presets.map((preset) => {
+    const filters: FilterShape[] = [];
+    const missing: string[] = [];
+    for (const condition of preset.conditions) {
+      const candidates = Array.isArray(condition.field) ? condition.field : [condition.field];
+      const found = candidates.filter((candidate) => present.has(candidate));
+      if (found.length === 0) {
+        if (!condition.optional) missing.push(candidates[0]);
+        continue;
+      }
+      let names = condition.anyName ? found : [found[0]];
+      if (condition.anyName && populatedFields) {
+        const withData = names.filter((candidate) => populatedFields.has(candidate));
+        if (withData.length > 0) {
+          names = [...withData].sort(
+            (a, b) => (populatedFields.get(b) ?? 0) - (populatedFields.get(a) ?? 0)
+          );
+        }
+      }
+      filters.push({
+        field: names[0],
+        operator: condition.operator,
+        values: [...condition.values],
+        ...(names.length > 1 ? { alternates: names.slice(1) } : {}),
+      });
+    }
+    return missing.length > 0 || filters.length === 0
+      ? { preset, filters: [], missingFields: missing.length > 0 ? missing : undefined }
+      : { preset, filters };
+  });
+};
+
+/** The names that more than one preset condition lists, so data can say which hold some. */
+export const alternateFieldNames = (
+  presets: ProfileFilterPreset[],
+  fieldNames: string[]
+): string[] => {
+  const present = new Set(fieldNames);
+  const names = new Set<string>();
+  for (const preset of presets) {
+    for (const condition of preset.conditions) {
+      if (!condition.anyName || !Array.isArray(condition.field)) continue;
+      const found = condition.field.filter((candidate) => present.has(candidate));
+      if (found.length > 1) found.forEach((candidate) => names.add(candidate));
+    }
+  }
+  return [...names];
+};
+
+const sameSet = (a: string[] = [], b: string[] = []) =>
+  a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+
+const sameValues = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
+export const matchesShape = (filter: WhereFilter, shape: FilterShape) =>
+  filter.field === shape.field &&
+  filter.operator === shape.operator &&
+  sameValues(filter.values ?? [], shape.values) &&
+  sameSet(filter.alternates, shape.alternates);
+
+const scopeIsActive = (scope: ProfileScope, filters: WhereFilter[]) =>
+  scope.filters.length > 0 &&
+  scope.filters.every((shape) => filters.some((filter) => matchesShape(filter, shape)));
+
+/** The scope a query's filters stand for: the most specific one that matches, else "all". */
+export const activeScopeId = (scopes: ProfileScope[], filters: WhereFilter[]): string => {
+  const active = scopes
+    .filter((scope) => scopeIsActive(scope, filters))
+    .sort((a, b) => b.filters.length - a.filters.length)[0];
+  return active?.id ?? scopes.find((scope) => scope.filters.length === 0)?.id ?? scopes[0].id;
+};
+
+const toFilter = (shape: FilterShape): WhereFilter => ({
+  id: nextFilterId(),
+  field: shape.field,
+  operator: shape.operator,
+  values: [...shape.values],
+  ...(shape.alternates ? { alternates: [...shape.alternates] } : {}),
+});
+
+/** The filters with the old scope's removed and the chosen scope's added. */
+export const applyScope = (
+  scopes: ProfileScope[],
+  filters: WhereFilter[],
+  scopeId: string
+): WhereFilter[] => {
+  const scopeShapes = scopes.flatMap((scope) => scope.filters);
+  const kept = filters.filter(
+    (filter) => !scopeShapes.some((shape) => matchesShape(filter, shape))
+  );
+  const target = scopes.find((scope) => scope.id === scopeId);
+  return [...(target?.filters ?? []).map(toFilter), ...kept];
+};
+
+/** Whether a filter only stands for the active scope, so the scope control shows it, not a chip. */
+export const isScopeFilter = (
+  scopes: ProfileScope[],
+  activeId: string | undefined,
+  filter: WhereFilter
+): boolean =>
+  !!activeId &&
+  (scopes.find((scope) => scope.id === activeId)?.filters ?? []).some((shape) =>
+    matchesShape(filter, shape)
+  );
+
+export const isStructuralActive = (filters: WhereFilter[], shape?: FilterShape) =>
+  !!shape && filters.some((filter) => matchesShape(filter, shape));
+
+/** The filters with the structural condition (e.g. root spans only) turned on or off. */
+export const setStructural = (
+  filters: WhereFilter[],
+  shape: FilterShape,
+  on: boolean
+): WhereFilter[] => {
+  const without = filters.filter((filter) => !matchesShape(filter, shape));
+  return on ? [toFilter(shape), ...without] : without;
+};
+
+/** Whether every condition of a quick filter is in the query already. */
+export const isPresetActive = (filters: WhereFilter[], resolved: ResolvedFilterPreset): boolean =>
+  resolved.filters.length > 0 &&
+  resolved.filters.every((shape) => filters.some((filter) => matchesShape(filter, shape)));
+
+/** The filters with a quick filter's conditions added, or taken out when they are all there. */
+export const togglePreset = (
+  filters: WhereFilter[],
+  resolved: ResolvedFilterPreset
+): WhereFilter[] =>
+  isPresetActive(filters, resolved)
+    ? filters.filter((filter) => !resolved.filters.some((shape) => matchesShape(filter, shape)))
+    : [...filters, ...resolved.filters.map(toFilter)];

@@ -11,6 +11,7 @@ import {
   Sort,
   TimeBucket,
   WhereFilter,
+  WhereOperator,
   emptyState,
   nextAggId,
   nextFilterId,
@@ -187,7 +188,18 @@ function applyFunctions(fieldExpr: string, functions?: ScalarCall[]): string {
   return expr;
 }
 
+/** The aggregation as written in `stats`, with its result column's name when it has one. */
 export function compileAggregation(agg: Aggregation): string | null {
+  const call = compileAggregationCall(agg);
+  return call && agg.alias ? `${call} as ${agg.alias}` : call;
+}
+
+/** The name of the column an aggregation produces: its alias, else the call. */
+export function aggregationColumnName(agg: Aggregation): string | null {
+  return agg.alias || compileAggregationCall(agg);
+}
+
+function compileAggregationCall(agg: Aggregation): string | null {
   if (agg.fn === 'count') {
     return 'count()';
   }
@@ -213,7 +225,7 @@ function compileGroupBy(groupBy: GroupBy): string {
 
 export function sortableColumns(
   state: PPLBuilderState,
-  aggregationColumn: AggregationColumnNamer = compileAggregation
+  aggregationColumn: AggregationColumnNamer = aggregationColumnName
 ): string[] {
   if (state.aggregations.length === 0) return [];
   const metrics = state.aggregations.map(aggregationColumn).filter((c): c is string => c !== null);
@@ -231,7 +243,7 @@ function isAggregateColumn(column: string): boolean {
 // a language whose columns are plain names (`count_1`) is covered too.
 function isOrphanedAggregateSort(
   state: PPLBuilderState,
-  aggregationColumn: AggregationColumnNamer = compileAggregation,
+  aggregationColumn: AggregationColumnNamer = aggregationColumnName,
   previous?: PPLBuilderState
 ): boolean {
   const { sort } = state;
@@ -281,7 +293,36 @@ function whereValue(value: string, fieldType?: string): string {
   return `'${trimmed.replace(/'/g, "''")}'`;
 }
 
+const NEGATIVE_OPERATORS: WhereOperator[] = [
+  'is_not',
+  'is_not_one_of',
+  'is_not_between',
+  'not_exists',
+];
+
+/** Whether the condition excludes rows, so it must hold for every name rather than any one. */
+export const isNegativeOperator = (operator: WhereOperator) =>
+  NEGATIVE_OPERATORS.includes(operator);
+
 export function compileWhereFilter(
+  filter: WhereFilter,
+  getFieldType?: FieldTypeResolver
+): string | null {
+  const names = [filter.field, ...(filter.alternates ?? [])];
+  if (names.length === 1) return compileSingleFieldFilter(filter, getFieldType);
+
+  const predicates = names.map((name) =>
+    compileSingleFieldFilter({ ...filter, field: name, alternates: undefined }, getFieldType)
+  );
+  if (predicates.some((predicate) => predicate === null)) return null;
+  const joiner = isNegativeOperator(filter.operator) ? ' AND ' : ' OR ';
+  // A predicate that is itself a range or a list must stay a unit inside the group.
+  return (predicates as string[])
+    .map((predicate) => (/ (AND|OR) /i.test(predicate) ? `(${predicate})` : predicate))
+    .join(joiner);
+}
+
+function compileSingleFieldFilter(
   filter: WhereFilter,
   getFieldType?: FieldTypeResolver
 ): string | null {
@@ -346,6 +387,19 @@ export function buildPPL(state: PPLBuilderState, getFieldType?: FieldTypeResolve
     // Uppercase WHERE matches PPLFilterUtils' shared filter-add path; parse_ppl is
     // case-insensitive so this still round-trips.
     if (predicate) parts.push(`WHERE ${predicate}`);
+  }
+
+  // Fields an aggregation computes from others, evaluated once before it.
+  const derived = new Map<string, string>();
+  state.aggregations.forEach((agg) => {
+    if (agg.derive && !derived.has(agg.derive.name)) {
+      derived.set(agg.derive.name, agg.derive.expression);
+    }
+  });
+  if (derived.size > 0) {
+    parts.push(
+      `eval ${[...derived].map(([name, expression]) => `${name} = ${expression}`).join(', ')}`
+    );
   }
 
   if (state.aggregations.length > 0) {

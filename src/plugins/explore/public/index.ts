@@ -98,18 +98,23 @@ export {
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
 
-// The visual query builder (Code / Builder toggle) for the Agent Traces page
+// The visual query builder (Code / Builder toggle), and the profile pieces a plugin curates it with
 export {
   PPLBuilder,
   ModeButtonGroup,
   useBuilderMode,
   TRACES_PROFILE,
-  AGENT_TRACES_PROFILE,
+  errorRateMeasure,
+  latencyMeasure,
+  spanKindValues,
 } from './application/pages/logs/ppl_builder';
 export type {
   BuilderModeEditor,
+  BuilderProfile,
   PPLBuilderState,
+  ProfileFilterPreset,
+  ProfileMeasure,
+  ProfileScope,
   UseBuilderModeOptions,
 } from './application/pages/logs/ppl_builder';
 export { pplVisualBuilder } from './application/pages/logs/ppl_builder/visual_builder_language';
-export { queryIsAggregation } from './application/utils/state_management/actions/utils';

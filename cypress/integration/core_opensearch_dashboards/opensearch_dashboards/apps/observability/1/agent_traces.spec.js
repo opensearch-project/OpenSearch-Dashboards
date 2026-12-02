@@ -244,9 +244,24 @@ const agentTracesTestSuite = () => {
         cy.getElementByTestId('agentTracesTabs')
           .find('.euiTab-isSelected .euiTab__content')
           .should('contain.text', 'Visualization');
+        // The builder wrote the query it shows, and a chart came back for it.
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        // Monaco draws spaces as dots, so match the text with them folded out.
+        cy.getElementByTestId('agentTracesQueryPanelEditor')
+          .find('.view-line')
+          .should(($lines) => {
+            const text = Cypress.$.makeArray($lines)
+              .map((line) => Cypress.$(line).text())
+              .join(' ')
+              .replace(/[·•∙⋅・\s]+/g, ' ');
+            expect(text).to.include(
+              '| stats sum(attributes.gen_ai.usage.input_tokens) by attributes.gen_ai.request.model'
+            );
+          });
+        cy.get('.agentTracesVisContainer canvas', { timeout: 15000 }).should('exist');
       });
 
-      it('collapses the metrics bar and shows the Visualization tab for an aggregation', () => {
+      it('keeps the metrics bar and shows the Visualization tab for an aggregation', () => {
         selectDatasetAndWaitForData();
         cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
 
@@ -260,9 +275,10 @@ const agentTracesTestSuite = () => {
         cy.getElementByTestId('agentTracesTabs')
           .find('.euiTab-isSelected .euiTab__content')
           .should('contain.text', 'Visualization');
-        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('not.exist');
+        // The metrics bar still describes the spans the aggregation is over.
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
 
-        // Dropping the aggregation brings the metrics bar back.
+        // Dropping the aggregation brings the traces list back.
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.updateTopNav({ log: false });
         cy.osd.waitForLoader(true);
