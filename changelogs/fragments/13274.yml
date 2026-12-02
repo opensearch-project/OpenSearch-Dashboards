@@ -1,2 +1,0 @@
-feat:
-- [Explore] Add curated visual query builders (Code / Builder) to the Explore Traces and Agent Traces pages behind `explore.tracesQueryBuilder.enabled` and `explore.agentTracesQueryBuilder.enabled` ([#13274](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13274))
