@@ -108,6 +108,17 @@ export const shardCountsOf = (detail?: string): string | undefined => {
       values: { count: failed },
     })
   );
+  // A shard with no available copy is neither successful nor failed; skipped shards are already
+  // counted as successful, so they are not subtracted again.
+  const missing = Number(total) - Number(successful) - Number(failed);
+  if (missing > 0) {
+    parts.push(
+      i18n.translate('explore.queryWarnings.shardsMissing', {
+        defaultMessage: '{count} missing',
+        values: { count: missing },
+      })
+    );
+  }
   if (timedOut) {
     parts.push(
       i18n.translate('explore.queryWarnings.shardsTimedOut', { defaultMessage: 'timed out' })

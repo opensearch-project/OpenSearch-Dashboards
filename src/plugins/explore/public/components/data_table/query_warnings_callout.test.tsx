@@ -59,7 +59,7 @@ describe('QueryWarningsCallout', () => {
   it('offers no error details when the detail holds only the shard counts', () => {
     render(<QueryWarningsCallout warnings={[unavailableShard]} />);
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
-    expect(screen.getByText('2 total, 1 successful, 0 failed')).toBeInTheDocument();
+    expect(screen.getByText('2 total, 1 successful, 0 failed, 1 missing')).toBeInTheDocument();
     expect(screen.queryByTestId('queryWarningsErrorToggle')).not.toBeInTheDocument();
   });
 
@@ -181,7 +181,17 @@ describe('shardCountsOf', () => {
   it('lists skipped shards and a timeout only when present', () => {
     expect(
       shardCountsOf('_shards: total 3, successful 2, skipped 1, failed 0; timed_out: true')
-    ).toBe('3 total, 2 successful, 1 skipped, 0 failed, timed out');
+    ).toBe('3 total, 2 successful, 1 skipped, 0 failed, 1 missing, timed out');
+  });
+
+  it('reports shards that were neither successful nor failed as missing', () => {
+    expect(shardCountsOf('_shards: total 4, successful 3, skipped 0, failed 0')).toBe(
+      '4 total, 3 successful, 0 failed, 1 missing'
+    );
+    // Skipped shards count as successful, so they are not missing.
+    expect(shardCountsOf('_shards: total 4, successful 4, skipped 2, failed 0')).toBe(
+      '4 total, 4 successful, 2 skipped, 0 failed'
+    );
   });
 
   it('returns undefined for a detail in another shape', () => {
