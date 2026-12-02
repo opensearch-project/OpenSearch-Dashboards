@@ -188,6 +188,24 @@ const splitTopLevelStages = (queryString: string): string[] => {
 };
 
 /**
+ * Whether a PPL query ends in a `stats` without a `by` clause: its one row is an aggregation the
+ * engine can report while it scans. A `stats ... by` returns its buckets only once each page of
+ * them is complete, so streaming it would show nothing sooner. A lone `count()` is answered as a hit
+ * count with no aggregation to report. This reads syntax only, so it includes some plans the engine
+ * cannot report early, such as one that computes on top of the aggregation.
+ */
+export const queryHasRunningAggregation = (queryString: string): boolean => {
+  const stages = splitTopLevelStages(queryString);
+  if (stages.length < 2) return false;
+  const last = maskPPLSubqueriesAndStrings(stages[stages.length - 1]);
+  return (
+    /^\s*stats\b/i.test(last) &&
+    !/\bby\b/i.test(last) &&
+    !/^\s*stats\s+count\(\s*\*?\s*\)(\s+as\s+\S+)?\s*$/i.test(last)
+  );
+};
+
+/**
  * Removes `fields` projections so the appended aggregation can still reference the time field.
  *
  * `fields` is the only command that can drop the time field while leaving the row set intact, and
