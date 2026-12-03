@@ -22,8 +22,8 @@ $plqStr: lightOrDarkTheme(#8737a8, #c98fd8);
 $plqRadius: 2px;
 $plqFade: $euiColorEmptyShade;
 $plqFadeOut: transparentize($euiColorEmptyShade, 1);
-$plqEdge: transparentize($euiColorFullShade, 0.84);
-$plqEdgeOut: transparentize($euiColorFullShade, 1);
+$plqEdge: transparentize($euiShadowColor, 0.84);
+$plqEdgeOut: transparentize($euiShadowColor, 1);
 $plqControlHeight: 36px;
 
 %plq-mono {
@@ -494,6 +494,14 @@ $plqControlHeight: 36px;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: $plqStr;
+  }
+
+  &__or {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
   }
 
   &__val--empty &__valText {

@@ -38,10 +38,12 @@ describe('ModeButtonGroup', () => {
     expect(screen.getByTestId('pplBuilderModeToggle-code')).not.toBeDisabled();
   });
 
-  it('fills the selected mode with the primary color, not the dark-gray default', () => {
+  it("shows the selected mode in OUI's default colour, not a primary fill, so Refresh stays the one primary action", () => {
     render(<ModeButtonGroup mode="code" onChange={jest.fn()} />);
+    expect(screen.getByTestId('seg-pplBuilderModeToggle-code')).toBeChecked();
+    expect(screen.getByTestId('seg-pplBuilderModeToggle-builder')).not.toBeChecked();
     const selected = screen.getByTestId('pplBuilderModeToggle-code');
-    expect(selected.className).toMatch(/primary/);
-    expect(selected.className).not.toMatch(/--text/);
+    expect(selected.className).toMatch(/--text/);
+    expect(selected.className).not.toMatch(/primary/);
   });
 });

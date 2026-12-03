@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   PinnedFilter,
   QuickFilterMenu,
@@ -42,12 +42,27 @@ describe('ScopeSwitch', () => {
       />
     );
     expect(screen.getByTestId('pplBuilderScope')).toHaveTextContent('Span kind');
-    expect(screen.getByTestId('scope-all')).toBeChecked();
+    expect(screen.getByTestId('seg-pplBuilderScope-all')).toBeChecked();
   });
 
   it('shows a scope the dataset cannot support as off', () => {
     render(<ScopeSwitch label="Span kind" scopes={scopes} activeId="all" onChange={jest.fn()} />);
-    expect(screen.getByTestId('pplBuilderScope-server').className).toMatch(/isDisabled/);
+    expect(screen.getByTestId('pplBuilderScope-server')).toBeDisabled();
+    expect(
+      screen.getByLabelText('Not available for this dataset: Server (no kind)')
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing about what is off when everything is on', () => {
+    render(
+      <ScopeSwitch
+        label="Span kind"
+        scopes={scopes.slice(0, 1)}
+        activeId="all"
+        onChange={jest.fn()}
+      />
+    );
+    expect(screen.queryByLabelText(/Not available/)).not.toBeInTheDocument();
   });
 
   it('has an info hint only when it is given one', () => {
@@ -95,6 +110,10 @@ describe('ScopeSwitch', () => {
       />
     );
     expect(screen.getByTestId('pplBuilderStructuralToggle')).toBeDisabled();
+    // OUI's button group has no tooltip on an option, so a note beside it says what is off and why.
+    expect(
+      screen.getByLabelText(/Not available for this dataset: .*Root spans only \(no parentSpanId\)/)
+    ).toBeInTheDocument();
   });
 });
 
@@ -144,18 +163,20 @@ describe('QuickFilterMenu', () => {
     );
     open();
     const option = screen.getByTestId('pplBuilderQuickFilterOption-a');
-    expect(option).toBeDisabled();
+    expect(option).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(option);
     expect(onToggle).not.toHaveBeenCalled();
   });
 
   it('explains in the button when the field check failed', () => {
     const { rerender } = render(<QuickFilterMenu presets={[resolved('a')]} onToggle={jest.fn()} />);
-    expect(screen.getByTestId('pplBuilderQuickFilters')).not.toHaveAttribute('title');
+    expect(screen.queryByLabelText(/Couldn't check/)).not.toBeInTheDocument();
     rerender(<QuickFilterMenu presets={[resolved('a')]} onToggle={jest.fn()} checkFailed />);
+    // A warning beside the button that keyboard and touch reach, and the button points to it.
+    expect(screen.getByLabelText(/Couldn't check/)).toBeInTheDocument();
     expect(screen.getByTestId('pplBuilderQuickFilters')).toHaveAttribute(
-      'title',
-      expect.stringContaining("Couldn't check")
+      'aria-describedby',
+      'plqFieldCheckFailed'
     );
   });
 
@@ -195,7 +216,7 @@ describe('PinnedFilter', () => {
     expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('cart');
     open();
     fireEvent.click(await screen.findByTestId('pplBuilderPinnedOption-service-frontend'));
-    expect(getValues).toHaveBeenCalledWith('svc', undefined);
+    expect(getValues).toHaveBeenCalledWith('svc', undefined, expect.any(AbortSignal));
     expect(onChange).toHaveBeenCalledWith(['cart', 'frontend']);
   });
 
@@ -261,6 +282,143 @@ describe('PinnedFilter', () => {
         onChange={jest.fn()}
       />
     );
-    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toBeDisabled();
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+  });
+});
+
+describe('PinnedFilter loading and access', () => {
+  const open = () => fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-service'));
+  const renderPinned = (getValues: any, extra = {}) =>
+    render(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={[]}
+        getValues={getValues}
+        onChange={jest.fn()}
+        {...extra}
+      />
+    );
+
+  it('says a failed load failed, with a retry, and does not read it as an empty field', async () => {
+    const getValues = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(['cart']);
+    renderPinned(getValues);
+    open();
+    expect(await screen.findByTestId('pplBuilderMenuError')).toHaveTextContent(
+      "Couldn't load values."
+    );
+    expect(screen.queryByText('Type a value')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pplBuilderMenuRetry'));
+    expect(await screen.findByTestId('pplBuilderPinnedOption-service-cart')).toBeInTheDocument();
+    expect(screen.queryByTestId('pplBuilderMenuError')).not.toBeInTheDocument();
+    expect(getValues).toHaveBeenCalledTimes(2);
+  });
+
+  it('still takes a typed value when the load failed', async () => {
+    const onChange = jest.fn();
+    renderPinned(jest.fn().mockRejectedValue(new Error('boom')), { onChange });
+    open();
+    await screen.findByTestId('pplBuilderMenuError');
+    fireEvent.change(screen.getByTestId('pplBuilderPinnedSearch-service'), {
+      target: { value: 'custom' },
+    });
+    fireEvent.click(await screen.findByTestId('pplBuilderPinnedCreate-service'));
+    expect(onChange).toHaveBeenCalledWith(['custom']);
+  });
+
+  it('cancels the request a newer search replaces, and the one open when it goes away', async () => {
+    const signals: AbortSignal[] = [];
+    const getValues = jest.fn((_field, _term, signal) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    const { unmount } = renderPinned(getValues);
+    open();
+    fireEvent.change(await screen.findByTestId('pplBuilderPinnedSearch-service'), {
+      target: { value: 'c' },
+    });
+    await waitFor(() => expect(signals.length).toBeGreaterThan(1));
+    expect(signals[0].aborted).toBe(true);
+    unmount();
+    expect(signals[signals.length - 1].aborted).toBe(true);
+  });
+
+  it('says whether it is open, and stays focusable with its reason when off', () => {
+    const { rerender } = renderPinned(jest.fn().mockResolvedValue([]));
+    const button = screen.getByTestId('pplBuilderPinnedButton-service');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    rerender(
+      <PinnedFilter
+        id="service"
+        label="Service"
+        field="svc"
+        values={[]}
+        missingFields={['svc']}
+        getValues={jest.fn()}
+        onChange={jest.fn()}
+      />
+    );
+    const off = screen.getByTestId('pplBuilderPinnedButton-service');
+    expect(off).not.toBeDisabled();
+    expect(off).toHaveAttribute('aria-disabled', 'true');
+    expect(off).toHaveAccessibleDescription('Not available: this dataset has no svc');
+  });
+
+  it('lists its options as a listbox', async () => {
+    renderPinned(jest.fn().mockResolvedValue(['cart']));
+    open();
+    expect(await screen.findByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'cart' })).toHaveAttribute('aria-selected', 'false');
+  });
+});
+
+describe('a quick filter that is off', () => {
+  it('gives its reason to assistive technology, not only to a hover tooltip', () => {
+    render(
+      <QuickFilterMenu
+        presets={[
+          {
+            preset: { id: 'a', label: 'Option A', conditions: [] },
+            filters: [],
+            missingFields: ['kind'],
+            active: false,
+          },
+        ]}
+        onToggle={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
+    expect(screen.getByTestId('pplBuilderQuickFilterOption-a')).toHaveAccessibleDescription(
+      'Not available: this dataset has no kind'
+    );
+  });
+});
+
+describe('PinnedFilter values', () => {
+  it('does not offer an empty value, which would be a row with no label', async () => {
+    render(
+      <PinnedFilter
+        id="severity"
+        label="Severity"
+        field="severityText"
+        values={[]}
+        getValues={jest.fn().mockResolvedValue(['INFO', '', 'ERROR'])}
+        onChange={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-severity'));
+    expect(await screen.findByTestId('pplBuilderPinnedOption-severity-INFO')).toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderPinnedOption-severity-ERROR')).toBeInTheDocument();
+    expect(screen.queryByTestId('pplBuilderPinnedOption-severity-')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
   });
 });

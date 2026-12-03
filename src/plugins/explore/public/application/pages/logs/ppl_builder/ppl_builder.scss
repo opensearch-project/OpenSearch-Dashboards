@@ -79,11 +79,11 @@
   border-radius: $plqRadius;
   cursor: pointer;
 
-  &:hover:not(:disabled) {
+  &:hover:not(.plqPinned__button--disabled) {
     border-color: $plqHoverBorder;
   }
 
-  &:disabled {
+  &--disabled {
     opacity: 0.55;
     cursor: not-allowed;
   }
@@ -104,8 +104,9 @@
 }
 
 .plqPinned__clear.euiButtonIcon {
-  width: 20px;
-  height: 20px;
+  // 24px, the smallest target WCAG 2.5.8 asks for.
+  width: 24px;
+  height: 24px;
 }
 
 .plqPinned__text {
@@ -116,7 +117,7 @@
   text-overflow: ellipsis;
 }
 
-// Every row is one compact 28px line, on Logs, Traces and Agent Traces alike.
+// Every row is one compact 24px line, on Logs, Traces and Agent Traces alike.
 .plqBuilder {
   padding: 8px 10px;
 
@@ -136,34 +137,36 @@
     margin-top: 6px;
   }
 
+  // One 24px line, the height of OUI's extra small button, which the ghost buttons are.
+  .plqRow__label,
+  .plqScope,
+  .plqPinned__button,
+  .plqPinned__control {
+    height: 24px;
+  }
+
   .plqRow__label {
-    height: 28px;
     padding: 0 10px;
   }
 
-  .plqScope,
-  .plqScope .euiButtonGroup,
-  .plqPinned__button {
-    height: 28px;
-  }
-
-  .plqScope .euiButtonGroupButton,
-  .plqScope .euiButtonGroup__buttons {
-    height: 28px;
-    min-height: 28px;
+  // The toggle rows hold OUI's compressed button group (30px, as on the Metrics page), so their
+  // labels match it.
+  .plqRow--scopes .plqRow__label,
+  .plqRow--scopes .plqScope {
+    height: 30px;
   }
 
   .plqGroup,
   .plqGhostAdd.euiButtonEmpty {
-    height: 28px;
-    min-height: 28px;
+    height: 24px;
+    min-height: 24px;
   }
 
   .plqSearchBoxEditor {
-    padding: 4px 10px;
+    padding: 3px 10px;
 
     &__placeholder {
-      top: 4px;
+      top: 3px;
     }
   }
 }

@@ -18,6 +18,8 @@ jest.mock('../../../../explore/public', () => {
     errorRateMeasure: real.errorRateMeasure,
     latencyMeasure: real.latencyMeasure,
     spanKindScopes: real.spanKindScopes,
+    HTTP_STATUS: real.HTTP_STATUS,
+    ROOT_SPANS_TOGGLE: real.ROOT_SPANS_TOGGLE,
     spanKindValues: real.spanKindValues,
   };
 });
@@ -35,6 +37,32 @@ describe('AGENT_TRACES_PROFILE', () => {
       });
       expect(scope?.label.toLowerCase()).toBe(getCategoryMeta(category).label.toLowerCase());
     });
+  });
+
+  it('keeps every scope across a Builder -> Code -> Builder round trip, even one with a single operation', () => {
+    const builder = jest.requireActual(
+      '../../../../explore/public/application/pages/logs/ppl_builder'
+    );
+    const profile = jest.requireActual(
+      '../../../../explore/public/application/pages/logs/ppl_builder/profile'
+    );
+    [AGENT_TRACES_PROFILE.scopes, AGENT_TRACES_PROFILE.secondaryScopes!.scopes].forEach((scopes) =>
+      scopes.forEach((scope) => {
+        const filters = profile.applyScope(scopes, [], scope.id);
+        const reparsed = builder.parsePPL(builder.buildPPL({ ...builder.emptyState(), filters }));
+        expect(reparsed.canBuild).toBe(true);
+        expect(profile.activeScopeId(scopes, reparsed.state.filters)).toBe(scope.id);
+        // Picking another scope takes this one out instead of stacking a second condition.
+        const other = scopes.find(
+          (candidate) => candidate.id !== scope.id && candidate.filters.length
+        );
+        if (other && scope.filters.length) {
+          const next = profile.applyScope(scopes, reparsed.state.filters, other.id);
+          expect(profile.activeScopeId(scopes, next)).toBe(other.id);
+          expect(next).toHaveLength(other.filters.length);
+        }
+      })
+    );
   });
 
   it('offers the span kind as a second row under the operation', () => {
@@ -59,12 +87,14 @@ describe('AGENT_TRACES_PROFILE', () => {
 
   it('asks only for provider errors on the spans that call a provider, not the agent itself', () => {
     const provider = AGENT_TRACES_PROFILE.filterPresets.find((p) => p.id === 'providerErrors4xx');
-    expect(provider?.conditions[0]).toMatchObject({
-      field: 'kind',
-      operator: 'is_one_of',
-      values: ['SPAN_KIND_CLIENT', 'CLIENT', 'Client'],
-    });
-    expect(provider?.conditions[1]).toMatchObject({ anyName: true, values: ['400', '500'] });
+    // It narrows through the Span kind row's Client choice, not a kind condition of its own that
+    // would stack on whatever that row already has.
+    expect(provider?.scopeId).toBe('client');
+    expect(AGENT_TRACES_PROFILE.secondaryScopes?.scopes.map((scope) => scope.id)).toContain(
+      'client'
+    );
+    expect(provider?.conditions).toHaveLength(1);
+    expect(provider?.conditions[0]).toMatchObject({ anyName: true, values: ['400', '500'] });
   });
 
   it('does not offer a group by that has a value per conversation', () => {
@@ -115,5 +145,43 @@ describe('AGENT_TRACES_PROFILE', () => {
 
   it('takes durations in a unit people use', () => {
     expect(AGENT_TRACES_PROFILE.durationFields).toEqual(['durationInNanos']);
+  });
+
+  describe('the quick filters for the agent failures people look for first', () => {
+    const preset = (id: string) => AGENT_TRACES_PROFILE.filterPresets.find((p) => p.id === id);
+    const scopeIds = [
+      ...AGENT_TRACES_PROFILE.scopes,
+      ...(AGENT_TRACES_PROFILE.secondaryScopes?.scopes ?? []),
+    ].map((scope) => scope.id);
+
+    it.each([
+      ['failedToolCalls', 'tool'],
+      ['failedModelCalls', 'llm'],
+      ['rateLimited', 'client'],
+    ])('%s narrows through the %s row of the builder, which exists', (id, scope) => {
+      expect(preset(id)?.scopeId).toBe(scope);
+      expect(scopeIds).toContain(scope);
+    });
+
+    it('fails on an error status, and rate limiting is HTTP 429 under either name', () => {
+      expect(preset('failedToolCalls')?.conditions).toEqual([
+        { field: 'status.code', operator: 'is', values: ['2'] },
+      ]);
+      expect(preset('rateLimited')?.conditions[0]).toMatchObject({
+        operator: 'is',
+        values: ['429'],
+        anyName: true,
+      });
+    });
+
+    it('catches a truncated answer by its finish reason', () => {
+      expect(preset('cutOffByLength')?.conditions).toEqual([
+        {
+          field: 'attributes.gen_ai.response.finish_reasons',
+          operator: 'is',
+          values: ['length'],
+        },
+      ]);
+    });
   });
 });

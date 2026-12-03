@@ -10,6 +10,8 @@ export { LOGS_PROFILE } from './logs_profile';
 export {
   TRACES_PROFILE,
   errorRateMeasure,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
   kindScope,
   spanKindScopes,
   latencyMeasure,

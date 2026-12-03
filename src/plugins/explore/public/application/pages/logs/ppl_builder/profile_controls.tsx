@@ -6,20 +6,11 @@
 import classNames from 'classnames';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { i18n } from '@osd/i18n';
-import {
-  EuiButtonEmpty,
-  EuiButtonGroup,
-  EuiButtonIcon,
-  EuiIcon,
-  EuiIconTip,
-  EuiToolTip,
-} from '@elastic/eui';
+import { EuiButtonEmpty, EuiButtonIcon, EuiIcon, EuiIconTip, EuiToolTip } from '@elastic/eui';
 import { ProfileScope, ResolvedFilterPreset } from './profile';
 import { SearchMenuOption, SearchPopoverMenu } from './search_popover_menu';
+import { SegmentedButtons } from './segmented_buttons';
 
-// OUI mirrors an option's `id` onto its hidden radio as `data-test-subj`, so the id differs from
-// the explicit test subject on the visible label to keep a test-id query to one element.
-const SCOPE_ID_PREFIX = 'scope-';
 const STRUCTURAL_ID = 'structural-toggle';
 
 /** What a missing field means to the user, for a tooltip on an option that is off. */
@@ -54,62 +45,82 @@ export const ScopeSwitch: React.FC<ScopeSwitchProps> = ({
   activeId,
   onChange,
   structuralToggle,
-}) => (
-  <div className="plqScope" data-test-subj="pplBuilderScope">
-    <span className="plqRow__label">
-      {label}
-      {hint && (
+}) => {
+  // OUI's button group has no tooltip on an option, so what is off, and why, is said once here.
+  const unavailable = [
+    ...scopes.filter((scope) => scope.missingFields?.length),
+    ...(structuralToggle?.missingFields?.length
+      ? [{ label: structuralToggle.label, missingFields: structuralToggle.missingFields }]
+      : []),
+  ];
+  const unavailableText = unavailable.length
+    ? i18n.translate('explore.pplBuilder.scopeUnavailable', {
+        defaultMessage: 'Not available for this dataset: {items}',
+        values: {
+          items: unavailable
+            .map((item) => `${item.label} (no ${(item.missingFields ?? []).join(', ')})`)
+            .join('; '),
+        },
+      })
+    : undefined;
+  return (
+    <div className="plqScope" data-test-subj="pplBuilderScope">
+      <span className="plqRow__label">
+        {label}
+        {hint && (
+          <EuiIconTip
+            className="plqScope__hint"
+            type="iInCircle"
+            size="s"
+            content={hint}
+            aria-label={hint}
+          />
+        )}
+      </span>
+      <SegmentedButtons
+        legend={label}
+        options={scopes.map((scope) => ({
+          id: scope.id,
+          label: scope.label,
+          testId: `pplBuilderScope${idSuffix}-${scope.id}`,
+          disabled: !!scope.missingFields?.length,
+        }))}
+        selected={[activeId]}
+        onChange={onChange}
+      />
+      {structuralToggle && (
+        <>
+          <span className="plqScope__divider" aria-hidden="true" />
+          <SegmentedButtons
+            legend={structuralToggle.label}
+            options={[
+              {
+                id: STRUCTURAL_ID,
+                label: structuralToggle.label,
+                testId: 'pplBuilderStructuralToggle',
+                disabled: !!structuralToggle.missingFields?.length,
+              },
+            ]}
+            multi
+            selected={structuralToggle.active ? [STRUCTURAL_ID] : []}
+            onChange={() => structuralToggle.onChange(!structuralToggle.active)}
+          />
+        </>
+      )}
+      {unavailableText && (
         <EuiIconTip
           className="plqScope__hint"
-          type="iInCircle"
+          type="alert"
+          color="warning"
           size="s"
-          content={hint}
-          aria-label={hint}
+          content={unavailableText}
+          aria-label={unavailableText}
+          data-test-subj="pplBuilderScopeUnavailable"
         />
       )}
-    </span>
-    <EuiButtonGroup
-      legend={label}
-      buttonSize="compressed"
-      color="primary"
-      options={scopes.map((scope) => ({
-        id: `${SCOPE_ID_PREFIX}${idSuffix}${scope.id}`,
-        label: scope.label,
-        'data-test-subj': `pplBuilderScope${idSuffix}-${scope.id}`,
-        isDisabled: !!scope.missingFields?.length,
-        toolTipContent: scope.missingFields?.length
-          ? missingFieldsTooltip(scope.missingFields)
-          : undefined,
-      }))}
-      idSelected={`${SCOPE_ID_PREFIX}${idSuffix}${activeId}`}
-      onChange={(id) => onChange(id.slice(`${SCOPE_ID_PREFIX}${idSuffix}`.length))}
-    />
-    {structuralToggle && (
-      <>
-        <span className="plqScope__divider" aria-hidden="true" />
-        <EuiButtonGroup
-          type="multi"
-          legend={structuralToggle.label}
-          buttonSize="compressed"
-          color="primary"
-          options={[
-            {
-              id: STRUCTURAL_ID,
-              label: structuralToggle.label,
-              'data-test-subj': 'pplBuilderStructuralToggle',
-              isDisabled: !!structuralToggle.missingFields?.length,
-              toolTipContent: structuralToggle.missingFields?.length
-                ? missingFieldsTooltip(structuralToggle.missingFields)
-                : undefined,
-            },
-          ]}
-          idToSelectedMap={{ [STRUCTURAL_ID]: structuralToggle.active }}
-          onChange={() => structuralToggle.onChange(!structuralToggle.active)}
-        />
-      </>
-    )}
-  </div>
-);
+    </div>
+  );
+};
 
 interface PinnedFilterProps {
   id: string;
@@ -118,7 +129,8 @@ interface PinnedFilterProps {
   values: string[];
   fixedOptions?: Array<{ value: string; label: string }>;
   missingFields?: string[];
-  getValues: (field: string, searchTerm?: string) => Promise<string[]>;
+  /** The values to offer; rejects when they can't be loaded, and may be cancelled with `signal`. */
+  getValues: (field: string, searchTerm?: string, signal?: AbortSignal) => Promise<string[]>;
   onChange: (values: string[]) => void;
 }
 
@@ -135,27 +147,46 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
 }) => {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const requestSeq = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
+  const lastTerm = useRef<string | undefined>();
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
+      controllerRef.current?.abort();
     };
   }, []);
 
   const load = (searchTerm?: string) => {
     if (fixedOptions) return;
+    lastTerm.current = searchTerm;
     const seq = ++requestSeq.current;
+    // A request a newer keystroke replaces is cancelled, not left to scan the index for nothing.
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setLoading(true);
     const settle = (apply: () => void) => {
       if (!live.current || seq !== requestSeq.current) return;
       apply();
       setLoading(false);
     };
-    getValues(field, searchTerm).then(
-      (found) => settle(() => setSuggestions(found)),
-      () => settle(() => setSuggestions([]))
+    getValues(field, searchTerm, controller.signal).then(
+      (found) =>
+        settle(() => {
+          // An empty string is not a choice: it would be a row with no label.
+          setSuggestions(found.filter((value) => value !== ''));
+          setFailed(false);
+        }),
+      () =>
+        // Said as a failure, not as a field with no values; a typed value is still taken.
+        settle(() => {
+          setSuggestions([]);
+          setFailed(true);
+        })
     );
   };
 
@@ -189,6 +220,19 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
         checkable
         keepOpenOnSelect
         loading={loading}
+        error={
+          failed && !fixedOptions
+            ? {
+                message: i18n.translate('explore.pplBuilder.pinnedLoadFailed', {
+                  defaultMessage: "Couldn't load values.",
+                }),
+                retryLabel: i18n.translate('explore.pplBuilder.pinnedRetry', {
+                  defaultMessage: 'Retry',
+                }),
+                onRetry: () => load(lastTerm.current),
+              }
+            : undefined
+        }
         rankByQuery
         onOpen={() => load()}
         onSearchChange={(searchTerm) => load(searchTerm)}
@@ -207,19 +251,28 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
           defaultMessage: 'Type a value',
         })}
         searchDataTestSubj={`pplBuilderPinnedSearch-${id}`}
-        trigger={(openMenu) => ({
+        trigger={(openMenu, isOpen) => ({
           anchor: (
             <EuiToolTip content={disabled ? missingFieldsTooltip(missingFields ?? []) : undefined}>
               <div className="plqPinned__control">
+                {disabled && (
+                  <span id={`plqPinnedReason-${id}`} className="euiScreenReaderOnly">
+                    {missingFieldsTooltip(missingFields ?? [])}
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label={`${label}: ${display}`}
                   aria-haspopup="listbox"
+                  aria-expanded={isOpen}
+                  // Not natively disabled, so it stays focusable and its reason is read out.
+                  aria-disabled={disabled}
+                  aria-describedby={disabled ? `plqPinnedReason-${id}` : undefined}
                   className={classNames('plqPinned__button', {
                     'plqPinned__button--set': values.length > 0,
+                    'plqPinned__button--disabled': disabled,
                   })}
-                  disabled={disabled}
-                  onClick={openMenu}
+                  onClick={disabled ? undefined : openMenu}
                   data-test-subj={`pplBuilderPinnedButton-${id}`}
                 >
                   <span className="plqPinned__text">{display}</span>
@@ -229,7 +282,7 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
                   <EuiButtonIcon
                     className="plqPinned__clear"
                     iconType="cross"
-                    size="xs"
+                    size="s"
                     color="text"
                     aria-label={i18n.translate('explore.pplBuilder.pinnedClear', {
                       defaultMessage: 'Clear {label}',
@@ -289,38 +342,54 @@ export const QuickFilterMenu: React.FC<QuickFilterMenuProps> = ({
 
   if (presets.length === 0) return null;
 
+  const failedText = i18n.translate('explore.pplBuilder.fieldCheckFailed', {
+    defaultMessage:
+      "Couldn't check which fields hold data, so filters on alternate names match all of them",
+  });
+
   return (
-    <SearchPopoverMenu
-      options={options}
-      checkable
-      keepOpenOnSelect
-      searchPlaceholder={i18n.translate('explore.pplBuilder.searchQuickFilters', {
-        defaultMessage: 'Search quick filters…',
-      })}
-      emptyMessage={i18n.translate('explore.pplBuilder.noMatchingQuickFilter', {
-        defaultMessage: 'No matching quick filter',
-      })}
-      trigger={(toggle) => ({
-        anchor: (
-          <EuiButtonEmpty
-            size="xs"
-            iconType="bolt"
-            className="plqGhostAdd"
-            onClick={toggle}
-            data-test-subj="pplBuilderQuickFilters"
-            title={
-              checkFailed
-                ? i18n.translate('explore.pplBuilder.fieldCheckFailed', {
-                    defaultMessage:
-                      "Couldn't check which fields hold data, so filters on alternate names match all of them",
-                  })
-                : undefined
-            }
-          >
-            {label}
-          </EuiButtonEmpty>
-        ),
-      })}
-    />
+    <>
+      <SearchPopoverMenu
+        options={options}
+        checkable
+        keepOpenOnSelect
+        searchPlaceholder={i18n.translate('explore.pplBuilder.searchQuickFilters', {
+          defaultMessage: 'Search quick filters…',
+        })}
+        emptyMessage={i18n.translate('explore.pplBuilder.noMatchingQuickFilter', {
+          defaultMessage: 'No matching quick filter',
+        })}
+        trigger={(toggle) => ({
+          anchor: (
+            <EuiButtonEmpty
+              size="xs"
+              iconType="bolt"
+              className="plqGhostAdd"
+              onClick={toggle}
+              data-test-subj="pplBuilderQuickFilters"
+              aria-describedby={checkFailed ? 'plqFieldCheckFailed' : undefined}
+            >
+              {label}
+            </EuiButtonEmpty>
+          ),
+        })}
+      />
+      {checkFailed && (
+        // A warning beside the button, reachable by keyboard and touch, not only hover text on it.
+        <EuiIconTip
+          type="alert"
+          color="warning"
+          size="s"
+          content={failedText}
+          aria-label={failedText}
+          data-test-subj="pplBuilderFieldCheckFailed"
+        />
+      )}
+      {checkFailed && (
+        <span id="plqFieldCheckFailed" className="euiScreenReaderOnly">
+          {failedText}
+        </span>
+      )}
+    </>
   );
 };

@@ -156,3 +156,102 @@ describe('TRACES_PROFILE', () => {
     ]);
   });
 });
+
+describe('a status held as text', () => {
+  const fields = ['status.code', 'durationInNanos', 'resource.attributes.service.name'];
+  const asText = (name: string) => (name === 'status.code' ? 'string' : 'number');
+  const asNumber = () => 'number';
+
+  it('lists the values the data has for the Status dropdown, not 2, 1 and 0', () => {
+    const text = localizeProfile(TRACES_PROFILE, fields, asText);
+    expect(text.pinnedFilters?.find((p) => p.id === 'status')?.options).toBeUndefined();
+    const numeric = localizeProfile(TRACES_PROFILE, fields, asNumber);
+    expect(numeric.pinnedFilters?.find((p) => p.id === 'status')?.options?.[0].value).toBe('2');
+  });
+
+  it('counts an error by its text in the error rate, and by 2 for a number', () => {
+    const rate = (type: (name: string) => string) =>
+      localizeProfile(TRACES_PROFILE, fields, type).measures.find((m) => m.id === 'errorRate')?.agg
+        .derive?.expression;
+    expect(rate(asNumber)).toBe('if(`status.code` = 2, 100.0, 0.0)');
+    const text = rate(asText);
+    expect(text).toContain("`status.code` = 'ERROR'");
+    expect(text).toContain("`status.code` = 'STATUS_CODE_ERROR'");
+    expect(text).toContain(', 100.0, 0.0)');
+    expect(text).not.toContain('= 2');
+  });
+
+  it('compares a preset on the numeric error as text too', () => {
+    const profile = {
+      ...TRACES_PROFILE,
+      filterPresets: [
+        {
+          id: 'errors',
+          label: 'Errors',
+          conditions: [{ field: 'status.code', operator: 'is' as const, values: ['2'] }],
+        },
+      ],
+    };
+    const text = localizeProfile(profile, fields, asText).filterPresets[0].conditions[0];
+    expect(text.operator).toBe('is_one_of');
+    expect(text.values).toEqual(['ERROR', 'Error', 'error', 'STATUS_CODE_ERROR']);
+    const numeric = localizeProfile(profile, fields, asNumber).filterPresets[0].conditions[0];
+    expect(numeric).toMatchObject({ operator: 'is', values: ['2'] });
+  });
+
+  it('leaves the profile alone when the type is not known', () => {
+    expect(localizeProfile(TRACES_PROFILE, fields).pinnedFilters?.[2].options).toBeDefined();
+  });
+});
+
+describe('the quick filters a new user reaches for', () => {
+  const fields = [
+    'status.code',
+    'attributes.http.response.status_code',
+    'attributes.http.status_code',
+    'attributes.error.type',
+  ];
+  const resolved = (id: string) =>
+    resolveFilterPresets(TRACES_PROFILE.filterPresets, fields).find((r) => r.preset.id === id);
+
+  it('has Failed requests: an error status, or an HTTP status of 500 and up, under either name', () => {
+    const failed = resolved('failedRequests')?.filters[0];
+    expect(failed).toMatchObject({ field: 'status.code', operator: 'is', values: ['2'] });
+    expect(failed?.orWith?.map((other) => other.field)).toEqual([
+      'attributes.http.response.status_code',
+      'attributes.http.status_code',
+    ]);
+    const state = { ...emptyState(), filters: [{ id: 'f', ...failed! }] };
+    const query = buildPPL(state);
+    expect(query).toContain('`status.code` = 2 OR (');
+    expect(query).toContain('`attributes.http.status_code` >= 500');
+    // Code -> Builder keeps it one filter, not read as three.
+    expect(parsePPL(query).state.filters).toHaveLength(1);
+  });
+
+  it('is still offered on a dataset with only one of the HTTP names, or none', () => {
+    const only = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
+      'status.code',
+      'attributes.http.status_code',
+    ]).find((r) => r.preset.id === 'failedRequests');
+    expect(only?.filters[0].orWith?.map((other) => other.field)).toEqual([
+      'attributes.http.status_code',
+    ]);
+    const none = resolveFilterPresets(TRACES_PROFILE.filterPresets, ['status.code']).find(
+      (r) => r.preset.id === 'failedRequests'
+    );
+    expect(none?.filters[0].orWith).toBeUndefined();
+  });
+
+  it('has Throttled (429) on either HTTP name, and Has an error type', () => {
+    expect(resolved('throttled')?.filters[0]).toMatchObject({
+      operator: 'is',
+      values: ['429'],
+      alternates: ['attributes.http.status_code'],
+    });
+    expect(resolved('errorType')?.filters[0]).toMatchObject({
+      field: 'attributes.error.type',
+      operator: 'exists',
+    });
+  });
+});

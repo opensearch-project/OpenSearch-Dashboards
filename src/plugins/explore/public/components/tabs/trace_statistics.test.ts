@@ -113,3 +113,25 @@ describe('trace statistics', () => {
     });
   });
 });
+
+describe('a query that groups by a time bucket', () => {
+  const columns = ['span(startTime, 5m)', 'count()'];
+
+  it('shows the time bucket as the group key, not a measure', () => {
+    expect(isMeasureColumn('span(startTime, 5m)')).toBe(false);
+    expect(isMeasureColumn('bin(startTime, 1h)')).toBe(false);
+    expect(orderColumns(['count()', 'span(startTime, 5m)'])).toEqual([
+      'span(startTime, 5m)',
+      'count()',
+    ]);
+  });
+
+  it('keeps the buckets in time order instead of ranking them by count', () => {
+    const rows = [
+      { 'span(startTime, 5m)': '10:00', 'count()': 3 },
+      { 'span(startTime, 5m)': '10:05', 'count()': 9 },
+      { 'span(startTime, 5m)': '10:10', 'count()': 5 },
+    ];
+    expect(rankRows(rows, columns, false)).toEqual(rows);
+  });
+});

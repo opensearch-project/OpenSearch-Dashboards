@@ -7,16 +7,16 @@ import { i18n } from '@osd/i18n';
 import {
   BuilderProfile,
   ProfileScope,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
   errorRateMeasure,
   spanKindScopes,
   latencyMeasure,
-  spanKindValues,
 } from '../../../../explore/public';
 import { SpanCategory, getOperationNamesForCategory } from '../../services/span_categorization';
 
 const FIVE_SECONDS_NS = '5000000000';
 const OPERATION = 'attributes.gen_ai.operation.name';
-const HTTP_STATUS = ['attributes.http.response.status_code', 'attributes.http.status_code'];
 
 /** A scope for one kind of GenAI work, made of the operations the Kind column puts in it. */
 const categoryScope = (id: string, label: string, category: SpanCategory): ProfileScope => ({
@@ -52,13 +52,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
     scopes: spanKindScopes,
   },
   // The root span of a trace: one row per agent run, so "root + error" lists the runs that failed.
-  structuralToggle: {
-    label: i18n.translate('agentTraces.queryBuilder.rootOnly', {
-      defaultMessage: 'Root spans only',
-    }),
-    filter: { field: 'parentSpanId', operator: 'is', values: [''] },
-    requiresFields: ['parentSpanId'],
-  },
+  structuralToggle: ROOT_SPANS_TOGGLE,
   matchHint: i18n.translate('agentTraces.queryBuilder.matchHint', {
     defaultMessage:
       'Each filter matches individual spans, so the Traces tab lists the traces that contain a matching span.',
@@ -102,7 +96,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Error status',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.errorsDescription', {
-        defaultMessage: 'Spans with an error status',
+        defaultMessage: 'status.code = 2 (error)',
       }),
       conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
     },
@@ -112,9 +106,58 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Has an error type',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.errorTypeDescription', {
-        defaultMessage: 'Spans that record error.type, such as a model or tool failure',
+        defaultMessage: 'Has error.type',
       }),
       conditions: [{ field: 'attributes.error.type', operator: 'exists', values: [] }],
+    },
+    {
+      id: 'failedToolCalls',
+      label: i18n.translate('agentTraces.queryBuilder.filter.failedToolCalls', {
+        defaultMessage: 'Failed tool calls',
+      }),
+      description: i18n.translate('agentTraces.queryBuilder.filter.failedToolCallsDescription', {
+        defaultMessage: 'Tool operation with an error status',
+      }),
+      scopeId: 'tool',
+      conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+    },
+    {
+      id: 'failedModelCalls',
+      label: i18n.translate('agentTraces.queryBuilder.filter.failedModelCalls', {
+        defaultMessage: 'Failed model calls',
+      }),
+      description: i18n.translate('agentTraces.queryBuilder.filter.failedModelCallsDescription', {
+        defaultMessage: 'LLM operation with an error status',
+      }),
+      scopeId: 'llm',
+      conditions: [{ field: 'status.code', operator: 'is', values: ['2'] }],
+    },
+    {
+      id: 'rateLimited',
+      label: i18n.translate('agentTraces.queryBuilder.filter.rateLimited', {
+        defaultMessage: 'Rate limited',
+      }),
+      description: i18n.translate('agentTraces.queryBuilder.filter.rateLimitedDescription', {
+        defaultMessage: 'HTTP status = 429 from a provider',
+      }),
+      scopeId: 'client',
+      conditions: [{ field: HTTP_STATUS, operator: 'is', values: ['429'], anyName: true }],
+    },
+    {
+      id: 'cutOffByLength',
+      label: i18n.translate('agentTraces.queryBuilder.filter.cutOffByLength', {
+        defaultMessage: 'Cut off by length',
+      }),
+      description: i18n.translate('agentTraces.queryBuilder.filter.cutOffByLengthDescription', {
+        defaultMessage: 'finish_reason = length (a truncated answer)',
+      }),
+      conditions: [
+        {
+          field: 'attributes.gen_ai.response.finish_reasons',
+          operator: 'is',
+          values: ['length'],
+        },
+      ],
     },
     {
       id: 'providerErrors4xx',
@@ -124,12 +167,13 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
       description: i18n.translate(
         'agentTraces.queryBuilder.filter.providerClientErrorsDescription',
         {
-          defaultMessage:
-            "HTTP 4xx: rate limits and bad requests a model provider answered an agent's call with",
+          defaultMessage: 'HTTP status ≥ 400 and < 500 from a provider',
         }
       ),
+      // The Span kind row's own Client choice, so picking it sets that row instead of adding a
+      // second kind filter that clashes with whatever the row already has.
+      scopeId: 'client',
       conditions: [
-        { field: 'kind', operator: 'is_one_of', values: spanKindValues('client') },
         { field: HTTP_STATUS, operator: 'is_between', values: ['400', '500'], anyName: true },
       ],
     },
@@ -141,11 +185,11 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
       description: i18n.translate(
         'agentTraces.queryBuilder.filter.providerServerErrorsDescription',
         {
-          defaultMessage: "HTTP 5xx: the model provider failed to handle the agent's call",
+          defaultMessage: 'HTTP status ≥ 500 and < 600 from a provider',
         }
       ),
+      scopeId: 'client',
       conditions: [
-        { field: 'kind', operator: 'is_one_of', values: spanKindValues('client') },
         { field: HTTP_STATUS, operator: 'is_between', values: ['500', '600'], anyName: true },
       ],
     },
@@ -155,7 +199,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Slower than 5 seconds',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.slowDescription', {
-        defaultMessage: 'Edit the duration on the filter to any threshold, such as 800ms',
+        defaultMessage: 'Duration ≥ 5s, editable',
       }),
       conditions: [
         { field: 'durationInNanos', operator: 'is_between', values: [FIVE_SECONDS_NS, ''] },
@@ -167,7 +211,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'High token usage',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageDescription', {
-        defaultMessage: '10,000 or more input tokens; edit the number on the filter',
+        defaultMessage: 'input_tokens ≥ 10k, editable',
       }),
       conditions: [
         {
@@ -183,7 +227,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Part of a conversation',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.inConversationDescription', {
-        defaultMessage: 'Spans that have a conversation ID',
+        defaultMessage: 'Has a conversation ID',
       }),
       conditions: [{ field: 'attributes.gen_ai.conversation.id', operator: 'exists', values: [] }],
     },

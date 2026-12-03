@@ -250,8 +250,23 @@ function parseAlternates(
       filter.values.length === first.values.length &&
       filter.values.every((value, index) => value === first.values[index])
   );
-  if (!sameCondition) return null;
-  if (isNegativeOperator(first.operator) !== (split.joiner === 'AND')) return null;
+  if (!sameCondition) {
+    // Different conditions on different fields, any one of which is enough.
+    if (split.joiner !== 'OR') return null;
+    return {
+      ...mk(first.field, first.operator, first.values),
+      orWith: rest.map(({ field, operator, values }) => ({ field, operator, values })),
+    };
+  }
+  if (isNegativeOperator(first.operator) !== (split.joiner === 'AND')) {
+    // A condition that excludes, joined with OR ("not this name, or not that one"), is not one
+    // condition on alternate names, but each side still stands for itself.
+    if (split.joiner !== 'OR') return null;
+    return {
+      ...mk(first.field, first.operator, first.values),
+      orWith: rest.map(({ field, operator, values }) => ({ field, operator, values })),
+    };
+  }
   return { ...mk(first.field, first.operator, first.values), alternates: rest.map((f) => f.field) };
 }
 
@@ -446,7 +461,9 @@ export function parsePPL(query: string): PPLParseResult {
       const sortCtx = cmd.sortCommand && cmd.sortCommand();
 
       if (whereCtx) {
-        if (seenStats || seenSort) return fallback;
+        // The builder writes every WHERE before the evals, so one written after an eval (it may
+        // filter on what the eval makes) would move ahead of it and fail. Only Code keeps the order.
+        if (seenStats || seenSort || derives.size > 0) return fallback;
         const exprCtx = whereCtx.logicalExpression && whereCtx.logicalExpression();
         const range = exprCtx ? exprRange(exprCtx) : null;
         const predicateText = range ? query.slice(range[0], range[1] + 1) : '';

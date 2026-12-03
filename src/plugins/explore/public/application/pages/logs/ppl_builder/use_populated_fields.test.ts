@@ -119,18 +119,82 @@ describe('usePopulatedFields', () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('counts again, and cancels the old count, when the time range changes', async () => {
+  it('counts again, and cancels a count still in flight, when the time range changes', async () => {
     const signals: AbortSignal[] = [];
     mockFetch.mockImplementation(({ abortSignal }) => {
       signals.push(abortSignal);
-      return Promise.resolve(row(1, 1));
+      return signals.length === 1 ? new Promise(() => {}) : Promise.resolve(row(1, 1));
     });
+    renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    mockTime = { from: 'now-24h', to: 'now' };
+    act(() => timeUpdate$.next());
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('keeps the last counts for the same fields while a new count is in flight', async () => {
+    mockFetch.mockResolvedValueOnce(row(0, 5)).mockImplementation(() => new Promise(() => {}));
     const { result } = renderHook(() => usePopulatedFields(dataset, FIELDS));
     await waitFor(() => expect(result.current.populated).toBeDefined());
     mockTime = { from: 'now-24h', to: 'now' };
     act(() => timeUpdate$.next());
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    expect(result.current.populated).toEqual(new Map([['attributes.http.status_code', 5]]));
+  });
+
+  it('does not keep the counts of another dataset', async () => {
+    mockFetch.mockResolvedValueOnce(row(0, 5)).mockImplementation(() => new Promise(() => {}));
+    const { result, rerender } = renderHook(({ ds }) => usePopulatedFields(ds, FIELDS), {
+      initialProps: { ds: dataset },
+    });
+    await waitFor(() => expect(result.current.populated).toBeDefined());
+    rerender({ ds: { id: 'other', title: 'other-*' } as any });
+    await waitFor(() => expect(result.current.populated).toBeUndefined());
+  });
+
+  it('does not cancel a count another builder is still waiting for', async () => {
+    const signals: AbortSignal[] = [];
+    let release: (value: unknown) => void = () => {};
+    mockFetch.mockImplementation(({ abortSignal }) => {
+      signals.push(abortSignal);
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    });
+    const first = renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    const second = renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await act(async () => {});
+    first.unmount();
+    expect(signals[0].aborted).toBe(false);
+    act(() => release(row(0, 9)));
+    await waitFor(() =>
+      expect(second.result.current.populated).toEqual(new Map([['attributes.http.status_code', 9]]))
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the count only when the last builder leaves', async () => {
+    const signals: AbortSignal[] = [];
+    mockFetch.mockImplementation(({ abortSignal }) => {
+      signals.push(abortSignal);
+      return new Promise(() => {});
+    });
+    const first = renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    const second = renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await act(async () => {});
+    first.unmount();
+    second.unmount();
     expect(signals[0].aborted).toBe(true);
+  });
+
+  it('runs a real failure once, not twice', async () => {
+    mockFetch.mockRejectedValue(new Error('boom'));
+    const { result } = renderHook(() => usePopulatedFields(dataset, FIELDS));
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
   it('shares one count between builders for the same dataset and time range', async () => {

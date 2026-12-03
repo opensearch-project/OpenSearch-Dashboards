@@ -372,8 +372,69 @@ describe('pinned filters', () => {
     expect(findPinned([empty], field)).toBeUndefined();
   });
 
+  it('does not take a filter that other conditions can satisfy instead', () => {
+    const either = {
+      id: 'o',
+      field,
+      operator: 'is_one_of' as const,
+      values: ['ERROR'],
+      orWith: [{ field: 'severityNumber', operator: 'is_between' as const, values: ['17', ''] }],
+    };
+    expect(findPinned([either], field)).toBeUndefined();
+  });
+
   it('ignores a condition on the same field that is not a plain value match', () => {
     const exists = { id: 'e', field, operator: 'exists' as const, values: [] };
     expect(findPinned([exists], field)).toBeUndefined();
+  });
+});
+
+describe('matchesShape', () => {
+  const shape = (extra: Partial<FilterShapeLike>) => ({
+    field: 'kind',
+    operator: 'is_one_of' as const,
+    values: ['SPAN_KIND_SERVER'],
+    ...extra,
+  });
+  type FilterShapeLike = Parameters<typeof matchesShape>[1];
+  const make = (extra: Partial<WhereFilter>): WhereFilter => ({
+    id: 'f',
+    field: 'kind',
+    operator: 'is',
+    values: ['SPAN_KIND_SERVER'],
+    ...extra,
+  });
+
+  it('takes a list of one as the plain comparison it reads back as', () => {
+    expect(matchesShape(make({}), shape({}))).toBe(true);
+    expect(
+      matchesShape(
+        make({ operator: 'is_not', values: ['x'] }),
+        shape({ operator: 'is_not_one_of', values: ['x'] })
+      )
+    ).toBe(true);
+    expect(matchesShape(make({ values: ['other'] }), shape({}))).toBe(false);
+  });
+
+  it('does not take a list of several for a plain comparison', () => {
+    expect(matchesShape(make({}), shape({ values: ['a', 'b'] }))).toBe(false);
+  });
+
+  it('ignores the order of a list', () => {
+    expect(
+      matchesShape(
+        make({ operator: 'is_one_of', values: ['b', 'a'] }),
+        shape({ values: ['a', 'b'] })
+      )
+    ).toBe(true);
+  });
+
+  it('ignores which of the names is listed first, as counts change', () => {
+    expect(
+      matchesShape(
+        make({ field: 'b', operator: 'is', values: ['x'], alternates: ['a'] }),
+        shape({ field: 'a', operator: 'is', values: ['x'], alternates: ['b'] })
+      )
+    ).toBe(true);
   });
 });

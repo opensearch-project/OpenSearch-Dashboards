@@ -18,13 +18,71 @@ export const buildPopulatedFieldsQuery = (table: string, fields: string[]): stri
 
 type Counts = ReadonlyMap<string, number>;
 
-// Counts outlive the builder, which remounts on every Code / Builder toggle, and a toggled-away
-// builder's request is shared rather than repeated.
+/**
+ * One count shared by every builder that asks for it. It has its own AbortController, which the
+ * last builder to let go of it triggers, so a builder that goes away mid-request does not cancel
+ * the answer another is still waiting for.
+ */
+interface SharedCount {
+  at: number;
+  promise: Promise<Counts>;
+  controller: AbortController;
+  subscribers: number;
+  settled: boolean;
+}
+
+// Counts outlive the builder, which remounts on every Code / Builder toggle.
 const CACHE_TTL_MS = 60 * 1000;
-const cache = new Map<string, { at: number; counts: Promise<Counts> }>();
+const cache = new Map<string, SharedCount>();
 
 /** For tests: the cache is shared by every builder. */
 export const clearPopulatedFieldsCache = () => cache.clear();
+
+const isAbort = (error: unknown) => (error as { name?: string } | undefined)?.name === 'AbortError';
+
+/** Drops the counts that are settled and past their time, so the cache holds only what can be used. */
+const prune = () => {
+  const now = Date.now();
+  cache.forEach((entry, key) => {
+    if (entry.settled && now - entry.at >= CACHE_TTL_MS) cache.delete(key);
+  });
+};
+
+const acquire = (key: string, start: (signal: AbortSignal) => Promise<Counts>): SharedCount => {
+  const hit = cache.get(key);
+  if (hit && (!hit.settled || Date.now() - hit.at < CACHE_TTL_MS)) {
+    hit.subscribers += 1;
+    return hit;
+  }
+  prune();
+  const controller = new AbortController();
+  const entry: SharedCount = {
+    at: Date.now(),
+    controller,
+    subscribers: 1,
+    settled: false,
+    promise: start(controller.signal),
+  };
+  entry.promise.then(
+    () => {
+      entry.settled = true;
+    },
+    () => {
+      entry.settled = true;
+      // Only this entry: a newer count under the same key is not a failure to forget.
+      if (cache.get(key) === entry) cache.delete(key);
+    }
+  );
+  cache.set(key, entry);
+  return entry;
+};
+
+const release = (key: string, entry: SharedCount) => {
+  entry.subscribers -= 1;
+  if (entry.subscribers > 0 || entry.settled) return;
+  entry.controller.abort();
+  if (cache.get(key) === entry) cache.delete(key);
+};
 
 /**
  * How many values each of `fields` holds, for those that hold any. A dataset can map a signal under
@@ -33,18 +91,22 @@ export const clearPopulatedFieldsCache = () => cache.clear();
  *
  * `populated` is `undefined` until the answer is in and when it can't be found, so callers treat
  * every name as possible; `failed` says the latter. The count follows the dataset's own data source
- * and time field, and the time range, and is cancelled when they change or the builder goes away.
+ * and time field, and the time range. The last counts for the same dataset and fields are kept while
+ * a new count is in flight, so a quick filter does not change shape when the time range moves.
  */
 export const usePopulatedFields = (
   dataset: DataView | undefined,
   fields: string[]
 ): { populated?: Counts; failed: boolean } => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
-  const [result, setResult] = useState<{ populated?: Counts; failed: boolean }>({ failed: false });
+  const [result, setResult] = useState<{ populated?: Counts; failed: boolean; of?: string }>({
+    failed: false,
+  });
   // Read when the check runs, so a new services object alone doesn't ask again.
   const servicesRef = useRef(services);
   servicesRef.current = services;
-  // The count is for a time range: a change of range asks again.
+  // The count is for a time range: a change of range asks again. A dependency of the effect only,
+  // not of the cache key, which holds the range itself, so a remounted builder finds the same count.
   const [timeVersion, setTimeVersion] = useState(0);
   useEffect(() => {
     const sub = services.data?.query?.timefilter?.timefilter?.getTimeUpdate$?.()?.subscribe(() => {
@@ -53,71 +115,73 @@ export const usePopulatedFields = (
     return () => sub?.unsubscribe();
   }, [services]);
 
-  const key = `${dataset?.id ?? ''}|${fields.join(',')}|${timeVersion}`;
+  const of = `${dataset?.id ?? ''}|${fields.join(',')}`;
 
   useEffect(() => {
-    setResult({ failed: false });
+    // Counts for another dataset or list of fields say nothing about this one.
+    setResult((previous) => ({
+      failed: false,
+      of,
+      populated: previous.of === of ? previous.populated : undefined,
+    }));
     if (!dataset?.title || fields.length === 0) return;
-    const controller = new AbortController();
+    let cancelled = false;
+    let held: { key: string; entry: SharedCount } | undefined;
     const run = async () => {
       try {
         const { data } = servicesRef.current;
         const time = JSON.stringify(data?.query?.timefilter?.timefilter?.getTime?.() ?? {});
-        const cacheKey = `${key}|${time}`;
+        const cacheKey = `${of}|${time}`;
         // The dataset being counted, not whatever the query bar holds, which can lag a switch:
         // it names the data source and the time field the count must follow.
         const queryDataset = await data.dataViews.convertToDataset(dataset);
-        const count = (): Promise<Counts> =>
-          (async () => {
-            const searchSource = await data.search.searchSource.create();
-            searchSource.setFields({
-              index: dataset,
-              query: {
-                query: buildPopulatedFieldsQuery(dataset.title, fields),
-                language: 'PPL',
-                dataset: queryDataset,
-              },
-            });
-            const response = await searchSource.fetch({ abortSignal: controller.signal });
-            const row = response?.hits?.hits?.[0]?._source as Record<string, unknown> | undefined;
-            if (!row) throw new Error('The count returned no row');
-            return new Map(
-              fields
-                .map((field, index) => [field, Number(row[`c${index}`])] as [string, number])
-                .filter(([, n]) => n > 0)
-            ) as Counts;
-          })();
-
-        const hit = cache.get(cacheKey);
+        const start = async (signal: AbortSignal): Promise<Counts> => {
+          const searchSource = await data.search.searchSource.create();
+          searchSource.setFields({
+            index: dataset,
+            query: {
+              query: buildPopulatedFieldsQuery(dataset.title, fields),
+              language: 'PPL',
+              dataset: queryDataset,
+            },
+          });
+          const response = await searchSource.fetch({ abortSignal: signal });
+          const row = response?.hits?.hits?.[0]?._source as Record<string, unknown> | undefined;
+          if (!row) throw new Error('The count returned no row');
+          return new Map(
+            fields
+              .map((field, index) => [field, Number(row[`c${index}`])] as [string, number])
+              .filter(([, n]) => n > 0)
+          ) as Counts;
+        };
+        if (cancelled) return;
+        held = { key: cacheKey, entry: acquire(cacheKey, start) };
         let populated: Counts;
-        if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-          try {
-            populated = await hit.counts;
-          } catch (error) {
-            // Another builder's count was cancelled; this one still wants the answer.
-            if (controller.signal.aborted) throw error;
-            populated = await count();
-          }
-        } else {
-          const counts = count();
-          cache.set(cacheKey, { at: Date.now(), counts });
-          // A failed or cancelled count must not be served again.
-          counts.catch(() => cache.delete(cacheKey));
-          populated = await counts;
+        try {
+          populated = await held.entry.promise;
+        } catch (error) {
+          // Only a cancelled count is asked again, once; a real failure is a failure.
+          if (cancelled || !isAbort(error)) throw error;
+          release(held.key, held.entry);
+          held = { key: cacheKey, entry: acquire(cacheKey, start) };
+          populated = await held.entry.promise;
         }
-        if (!controller.signal.aborted) setResult({ populated, failed: false });
+        if (!cancelled) setResult({ populated, failed: false, of });
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
         // eslint-disable-next-line no-console
         console.error('Explore: could not check which fields hold data', error);
-        setResult({ failed: true });
+        setResult({ failed: true, of });
       }
     };
     run();
-    return () => controller.abort();
-    // `key` stands for the dataset and field list, whose identity changes every render.
+    return () => {
+      cancelled = true;
+      if (held) release(held.key, held.entry);
+    };
+    // `of` stands for the dataset and field list, whose identity changes every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [of, timeVersion]);
 
-  return result;
+  return { populated: result.populated, failed: result.failed };
 };

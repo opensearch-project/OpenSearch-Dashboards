@@ -122,6 +122,15 @@ const pplQueryBuilderTestSuite = () => {
       ['errors', 'warnings', 'warningsAndAbove', 'hasTrace', 'hasException'].forEach((id) =>
         cy.getElementByTestId(`pplBuilderQuickFilterOption-${id}`).should('exist')
       );
+      // This data has no exception type and no severity, so those are shown off, not hidden, and
+      // picking one adds nothing.
+      ['hasException', 'errors'].forEach((id) =>
+        cy
+          .getElementByTestId(`pplBuilderQuickFilterOption-${id}`)
+          .should('have.attr', 'aria-disabled', 'true')
+      );
+      cy.getElementByTestId('pplBuilderQuickFilterOption-errors').click({ force: true });
+      cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
     });
 
     it('adds an aggregation that generates a stats clause', () => {

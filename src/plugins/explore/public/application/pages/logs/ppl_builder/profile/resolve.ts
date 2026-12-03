@@ -46,7 +46,12 @@ const unique = (names: string[]) => [...new Set(names)];
  * Data Prepper index where the profile says `resource.attributes.service.name`), so a dataset that
  * names a signal differently still gets the curated presets.
  */
-export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): BuilderProfile => {
+export const localizeProfile = (
+  profile: BuilderProfile,
+  fieldNames: string[],
+  /** The type of a field, so a status held as text (`ERROR`) is compared as text, not as 2. */
+  fieldType?: (name: string) => string | undefined
+): BuilderProfile => {
   const present = new Set(fieldNames);
   const name = (field: string) => resolveFieldName(field, present);
   const names = (fields: string[]) => unique(fields.map(name));
@@ -54,6 +59,7 @@ export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): 
     ...filter,
     field: name(filter.field),
     alternates: filter.alternates && names(filter.alternates),
+    orWith: filter.orWith?.map((condition) => ({ ...condition, field: name(condition.field) })),
   });
 
   const labels: Record<string, string> = { ...profile.fieldLabels };
@@ -68,7 +74,7 @@ export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): 
       requiresFields: scope.requiresFields && names(scope.requiresFields),
     }));
 
-  return {
+  const localized: BuilderProfile = {
     ...profile,
     scopes: localScopes(profile.scopes),
     secondaryScopes: profile.secondaryScopes && {
@@ -91,6 +97,10 @@ export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): 
       conditions: preset.conditions.map((condition) => ({
         ...condition,
         field: Array.isArray(condition.field) ? names(condition.field) : name(condition.field),
+        orWith: condition.orWith?.map((other) => ({
+          ...other,
+          field: Array.isArray(other.field) ? names(other.field) : name(other.field),
+        })),
       })),
     })),
     measures: profile.measures.map((measure) => ({
@@ -110,12 +120,58 @@ export const localizeProfile = (profile: BuilderProfile, fieldNames: string[]): 
     fieldLabels: labels,
     durationFields: profile.durationFields && names(profile.durationFields),
   };
+  const statusField = name(STATUS_FIELD);
+  return fieldType?.(statusField) === 'string' ? forTextStatus(localized, statusField) : localized;
 };
 
 /**
  * The quick filters for a dataset. One it can't express is still returned, with the fields it
  * lacks, so the menu can say why it is off instead of leaving it out.
  */
+/** How a text status spells an error: the OTel enum name, with or without its prefix, in any case. */
+export const STATUS_ERROR_TEXT = ['ERROR', 'Error', 'error', 'STATUS_CODE_ERROR'];
+
+const STATUS_FIELD = 'status.code';
+
+/**
+ * The profile with its status comparisons made for a status held as text. A profile compares the
+ * numeric `status.code` (2 is an error); a dataset that maps it as text ("ERROR") would match
+ * nothing, so an error is the text spellings of one, the Status dropdown lists the values the data
+ * has, and the error rate counts the same.
+ */
+const forTextStatus = (profile: BuilderProfile, statusField: string): BuilderProfile => {
+  const numeric = new RegExp(`\\\`${statusField.replace(/\./g, '\\.')}\\\`\\s*=\\s*2`, 'g');
+  const textError = `(${STATUS_ERROR_TEXT.map((value) => `\`${statusField}\` = '${value}'`).join(
+    ' or '
+  )})`;
+  return {
+    ...profile,
+    pinnedFilters: profile.pinnedFilters?.map((pinned) =>
+      pinned.field === statusField ? { ...pinned, options: undefined } : pinned
+    ),
+    filterPresets: profile.filterPresets.map((preset) => ({
+      ...preset,
+      conditions: preset.conditions.map((condition) =>
+        condition.field === statusField &&
+        condition.operator === 'is' &&
+        condition.values[0] === '2'
+          ? { ...condition, operator: 'is_one_of' as const, values: [...STATUS_ERROR_TEXT] }
+          : condition
+      ),
+    })),
+    measures: profile.measures.map((measure) => ({
+      ...measure,
+      agg: {
+        ...measure.agg,
+        derive: measure.agg.derive && {
+          ...measure.agg.derive,
+          expression: measure.agg.derive.expression.replace(numeric, textError),
+        },
+      },
+    })),
+  };
+};
+
 export const resolveFilterPresets = (
   presets: ProfileFilterPreset[],
   fieldNames: string[],
@@ -129,6 +185,43 @@ export const resolveFilterPresets = (
     for (const condition of preset.conditions) {
       const candidates = Array.isArray(condition.field) ? condition.field : [condition.field];
       const found = candidates.filter((candidate) => present.has(candidate));
+      if (condition.orWith?.length) {
+        // The same fact told by several fields (a level by its text or its number): the ones the
+        // dataset has are joined with OR, the first of them standing for the filter.
+        const have = [
+          { ...condition, field: found[0] },
+          ...condition.orWith.map((other) => ({
+            ...other,
+            field: (Array.isArray(other.field) ? other.field : [other.field]).find((name) =>
+              present.has(name)
+            ),
+          })),
+        ].filter((entry) => !!entry.field) as Array<{
+          field: string;
+          operator: WhereFilter['operator'];
+          values: string[];
+        }>;
+        if (have.length === 0) {
+          if (!condition.optional) missing.push(candidates[0]);
+          continue;
+        }
+        const [head, ...others] = have;
+        filters.push({
+          field: head.field,
+          operator: head.operator,
+          values: [...head.values],
+          ...(others.length
+            ? {
+                orWith: others.map(({ field, operator, values }) => ({
+                  field,
+                  operator,
+                  values: [...values],
+                })),
+              }
+            : {}),
+        });
+        continue;
+      }
       if (found.length === 0) {
         if (!condition.optional) missing.push(candidates[0]);
         continue;
@@ -178,11 +271,56 @@ const sameSet = (a: string[] = [], b: string[] = []) =>
 const sameValues = (a: string[], b: string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** The names a profile's measures give their result columns, for headers and chips. */
+export const measureLabelsOf = (
+  profile: Pick<BuilderProfile, 'measures'>
+): Record<string, string> =>
+  Object.fromEntries(
+    profile.measures
+      .filter((measure) => measure.agg.alias)
+      .map((measure) => [measure.agg.alias as string, measure.label])
+  );
+
+/** A list of one reads back from PPL as a plain comparison, so the two mean the same here. */
+const canonicalOperator = (operator: WhereFilter['operator'], values: string[]) => {
+  if (values.length === 1 && operator === 'is_one_of') return 'is';
+  if (values.length === 1 && operator === 'is_not_one_of') return 'is_not';
+  return operator;
+};
+
+const isList = (operator: WhereFilter['operator']) =>
+  operator === 'is_one_of' || operator === 'is_not_one_of';
+
+const sameCondition = (
+  a: Pick<WhereFilter, 'operator' | 'values'>,
+  b: Pick<WhereFilter, 'operator' | 'values'>
+) => {
+  const operator = canonicalOperator(a.operator, a.values ?? []);
+  if (operator !== canonicalOperator(b.operator, b.values ?? [])) return false;
+  // The order of a list does not change what it matches.
+  return isList(operator)
+    ? sameSet(a.values, b.values)
+    : sameValues(a.values ?? [], b.values ?? []);
+};
+
+const sameConditions = (a: FilterShape['orWith'] = [], b: FilterShape['orWith'] = []) =>
+  a.length === b.length &&
+  a.every(
+    (condition, index) => condition.field === b[index].field && sameCondition(condition, b[index])
+  );
+
+/**
+ * Whether a filter is the one a scope, quick filter or toggle stands for. The names it covers are
+ * compared as a set (which one is listed first follows how much data each holds, and that changes
+ * as counts arrive), and a list of one equals a plain comparison, as it reads back from PPL.
+ */
 export const matchesShape = (filter: WhereFilter, shape: FilterShape) =>
-  filter.field === shape.field &&
-  filter.operator === shape.operator &&
-  sameValues(filter.values ?? [], shape.values) &&
-  sameSet(filter.alternates, shape.alternates);
+  sameSet(
+    [filter.field, ...(filter.alternates ?? [])],
+    [shape.field, ...(shape.alternates ?? [])]
+  ) &&
+  sameCondition(filter, shape) &&
+  sameConditions(filter.orWith, shape.orWith);
 
 const scopeIsActive = (scope: ProfileScope, filters: WhereFilter[]) =>
   scope.filters.length > 0 &&
@@ -202,6 +340,7 @@ const toFilter = (shape: FilterShape): WhereFilter => ({
   operator: shape.operator,
   values: [...shape.values],
   ...(shape.alternates ? { alternates: [...shape.alternates] } : {}),
+  ...(shape.orWith ? { orWith: shape.orWith.map((c) => ({ ...c, values: [...c.values] })) } : {}),
 });
 
 /** The filters with the old scope's removed and the chosen scope's added. */
@@ -252,6 +391,9 @@ export const findPinned = (filters: WhereFilter[], field: string): WhereFilter |
       filter.field === field &&
       (filter.operator === 'is' || filter.operator === 'is_one_of') &&
       !filter.alternates &&
+      // One that other conditions can satisfy instead (a level by its text or its number) is
+      // more than the dropdown shows, so it keeps its own chip.
+      !filter.orWith?.length &&
       filter.values.some((value) => value !== '')
   );
 

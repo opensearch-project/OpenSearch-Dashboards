@@ -23,6 +23,13 @@ export const kindScope = (id: string, label: string): ProfileScope => ({
   requiresFields: ['kind'],
 });
 
+/** Root spans only: a span with no parent. Shared, with its label, by the profiles that offer it. */
+export const ROOT_SPANS_TOGGLE: NonNullable<BuilderProfile['structuralToggle']> = {
+  label: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
+  filter: { field: 'parentSpanId', operator: 'is', values: [''] },
+  requiresFields: ['parentSpanId'],
+};
+
 /** The span kinds, as one row of choices. */
 export const spanKindScopes: ProfileScope[] = [
   {
@@ -92,7 +99,8 @@ export const errorRateMeasure = (label: string): ProfileMeasure => ({
 
 const DB = ['attributes.db.system.name', 'attributes.db.system'];
 const MESSAGING = ['attributes.messaging.system.name', 'attributes.messaging.system'];
-const HTTP_STATUS = ['attributes.http.response.status_code', 'attributes.http.status_code'];
+/** The HTTP status under OpenTelemetry's current and older name; a dataset can carry either or both. */
+export const HTTP_STATUS = ['attributes.http.response.status_code', 'attributes.http.status_code'];
 
 export const TRACES_PROFILE: BuilderProfile = {
   id: 'traces',
@@ -137,19 +145,37 @@ export const TRACES_PROFILE: BuilderProfile = {
     defaultMessage: 'Each filter matches individual spans, not whole traces.',
   }),
   scopes: spanKindScopes,
-  structuralToggle: {
-    label: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
-    filter: { field: 'parentSpanId', operator: 'is', values: [''] },
-    requiresFields: ['parentSpanId'],
-  },
+  structuralToggle: ROOT_SPANS_TOGGLE,
   filterPresets: [
+    {
+      id: 'failedRequests',
+      label: i18n.translate('explore.tracesBuilder.filter.failedRequests', {
+        defaultMessage: 'Failed requests',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.failedRequestsDescription', {
+        defaultMessage: 'Error status, or HTTP status ≥ 500 and < 600',
+      }),
+      // Either: a span can fail by its own status or by the status of the response it carries.
+      conditions: [
+        {
+          field: 'status.code',
+          operator: 'is',
+          values: ['2'],
+          orWith: HTTP_STATUS.map((name) => ({
+            field: name,
+            operator: 'is_between' as const,
+            values: ['500', '600'],
+          })),
+        },
+      ],
+    },
     {
       id: 'httpErrors',
       label: i18n.translate('explore.tracesBuilder.filter.httpErrors', {
         defaultMessage: 'Errors and faults',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.httpErrorsDescription', {
-        defaultMessage: 'HTTP 4xx or 5xx: client errors and server faults',
+        defaultMessage: 'HTTP status ≥ 400 and < 600',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['400', '600'], anyName: true },
@@ -162,7 +188,7 @@ export const TRACES_PROFILE: BuilderProfile = {
       }),
       description: i18n.translate('explore.tracesBuilder.filter.clientErrorsDescription', {
         defaultMessage:
-          'HTTP 4xx: a bad or refused request. Server spans stay Unset on these, so Status misses them',
+          'HTTP status ≥ 400 and < 500. Server spans stay Unset, so Status misses them',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['400', '500'], anyName: true },
@@ -174,11 +200,31 @@ export const TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Faults',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.serverErrorsDescription', {
-        defaultMessage: 'HTTP 5xx: the server failed to handle a valid request',
+        defaultMessage: 'HTTP status ≥ 500 and < 600',
       }),
       conditions: [
         { field: HTTP_STATUS, operator: 'is_between', values: ['500', '600'], anyName: true },
       ],
+    },
+    {
+      id: 'throttled',
+      label: i18n.translate('explore.tracesBuilder.filter.throttled', {
+        defaultMessage: 'Throttled',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.throttledDescription', {
+        defaultMessage: 'HTTP status = 429',
+      }),
+      conditions: [{ field: HTTP_STATUS, operator: 'is', values: ['429'], anyName: true }],
+    },
+    {
+      id: 'errorType',
+      label: i18n.translate('explore.tracesBuilder.filter.errorType', {
+        defaultMessage: 'Has an error type',
+      }),
+      description: i18n.translate('explore.tracesBuilder.filter.errorTypeDescription', {
+        defaultMessage: 'Has error.type',
+      }),
+      conditions: [{ field: 'attributes.error.type', operator: 'exists', values: [] }],
     },
     {
       id: 'slow',
@@ -186,7 +232,7 @@ export const TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Slower than 1 second',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.slowDescription', {
-        defaultMessage: 'Edit the duration on the filter to any threshold, such as 250ms',
+        defaultMessage: 'Duration ≥ 1s, editable',
       }),
       conditions: [
         { field: 'durationInNanos', operator: 'is_between', values: [ONE_SECOND_NS, ''] },

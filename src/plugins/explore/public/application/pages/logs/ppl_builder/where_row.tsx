@@ -183,6 +183,8 @@ const ChipValuePopover: React.FC<{
 }> = ({ field, values, multi, index, suggest, getValues, onChange }) => {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const lastTerm = useRef<string | undefined>();
 
   const liveRef = useRef(true);
   // Monotonic request id so a slow earlier fetch can't overwrite a later one.
@@ -206,9 +208,19 @@ const ChipValuePopover: React.FC<{
       apply();
       setLoading(false);
     };
+    lastTerm.current = searchTerm;
     getValues(field, searchTerm).then(
-      (vals) => settle(() => setSuggestions(vals)),
-      () => settle(() => setSuggestions([]))
+      (vals) =>
+        settle(() => {
+          setSuggestions(vals);
+          setFailed(false);
+        }),
+      // A failure is said as one, not shown as a field with no values; a typed value still works.
+      () =>
+        settle(() => {
+          setSuggestions([]);
+          setFailed(true);
+        })
     );
   };
 
@@ -254,6 +266,19 @@ const ChipValuePopover: React.FC<{
       checkable={multi}
       keepOpenOnSelect={multi}
       loading={loading}
+      error={
+        failed
+          ? {
+              message: i18n.translate('explore.pplBuilder.valuesLoadFailed', {
+                defaultMessage: "Couldn't load values.",
+              }),
+              retryLabel: i18n.translate('explore.pplBuilder.valuesRetry', {
+                defaultMessage: 'Retry',
+              }),
+              onRetry: () => loadSuggestions(lastTerm.current),
+            }
+          : undefined
+      }
       rankByQuery
       onOpen={() => loadSuggestions()}
       onSearchChange={(searchTerm) => loadSuggestions(searchTerm)}
@@ -373,6 +398,12 @@ const DurationBoundInput: React.FC<{
   }, [nanos]);
 
   const commit = () => {
+    // Text the person did not change is not read back: it shows a rounded value (1234567 as
+    // 1.235ms), so tabbing through a filter that came from Code would rewrite it.
+    if (text === formatNanosAsDuration(nanos)) {
+      setInvalid(false);
+      return;
+    }
     if (text.trim() === '') {
       setInvalid(false);
       if (nanos !== '') onChange('');
@@ -535,6 +566,62 @@ const ChipValues: React.FC<{
   );
 };
 
+/** A condition as short text for a read-only chip: "≥ 17", "in Error, Fatal +2". */
+const conditionText = (operator: WhereOperator, values: string[]): string => {
+  if (operator === 'is_between' || operator === 'is_not_between') {
+    const [from = '', to = ''] = values;
+    const range = from && to ? `${from} – ${to}` : from ? `≥ ${from}` : `< ${to}`;
+    return operator === 'is_not_between' ? `not ${range}` : range;
+  }
+  const shown = values.slice(0, 2).join(', ');
+  const more = values.length > 2 ? ` +${values.length - 2}` : '';
+  return `${OPERATOR_DEF_MAP[operator].shortLabel} ${shown}${more}`.trim();
+};
+
+/**
+ * A filter that any one of several conditions on different fields satisfies (a level by its text
+ * or by its number). It is shown whole and can be removed; to change it, use Code.
+ */
+const OrChip: React.FC<{
+  filter: WhereFilter;
+  index: number;
+  tooltip: string;
+  dispatch: React.Dispatch<BuilderAction>;
+}> = ({ filter, index, tooltip, dispatch }) => {
+  const fieldLabel = useFieldLabel();
+  const conditions = [filter, ...(filter.orWith ?? [])];
+  return (
+    <span className="plqWhereChip" data-test-subj={`pplBuilderFilterChip-${index}`}>
+      <EuiToolTip content={tooltip} position="top">
+        <span className="plqWhereChip__or" data-test-subj={`pplBuilderFilterOr-${index}`}>
+          {conditions.map((condition, i) => (
+            <React.Fragment key={condition.field}>
+              {i > 0 && (
+                <span className="plqWhereChip__nat">
+                  {i18n.translate('explore.pplBuilder.filterOr', { defaultMessage: 'or' })}
+                </span>
+              )}
+              <span className="plqWhereChip__field">{fieldLabel(condition.field)}</span>
+              <span className="plqWhereChip__valText">
+                {conditionText(condition.operator, condition.values)}
+              </span>
+            </React.Fragment>
+          ))}
+        </span>
+      </EuiToolTip>
+      <RemoveButton
+        variant="chip"
+        ariaLabel={i18n.translate('explore.pplBuilder.removeFilter', {
+          defaultMessage: 'Remove filter on {field}',
+          values: { field: filter.field },
+        })}
+        onClick={() => dispatch({ type: 'REMOVE_FILTER', index })}
+        dataTestSubj={`pplBuilderRemoveFilter-${index}`}
+      />
+    </span>
+  );
+};
+
 const WhereChip: React.FC<{
   filter: WhereFilter;
   index: number;
@@ -562,6 +649,10 @@ const WhereChip: React.FC<{
     i18n.translate('explore.pplBuilder.filterChipIncomplete', {
       defaultMessage: 'Finish this condition',
     });
+
+  if (filter.orWith?.length) {
+    return <OrChip filter={filter} index={index} tooltip={tooltip} dispatch={dispatch} />;
+  }
 
   // One name for a condition on alternate names ("HTTP status code (either name)"); the paths
   // are in the tooltip.

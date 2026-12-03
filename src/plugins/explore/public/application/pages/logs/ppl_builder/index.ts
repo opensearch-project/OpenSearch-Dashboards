@@ -17,6 +17,8 @@ export type { BuilderModeEditor, UseBuilderModeOptions } from './use_builder_mod
 export { ModeButtonGroup } from './mode_button_group';
 export {
   LOGS_PROFILE,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
   TRACES_PROFILE,
   errorRateMeasure,
   latencyMeasure,

@@ -10,9 +10,29 @@ const fields = (...names: string[]) => new Set(names);
 describe('field aliases', () => {
   it('lists only names a query can use, not places a value sits in a row', () => {
     FIELD_ALIAS_SETS.flat().forEach((name) => {
-      expect(name).not.toMatch(/^(_source|fields|tags|span)\./);
-      expect(name).not.toContain('@');
+      expect(name).not.toMatch(/^(_source|fields|tags)\./);
     });
+  });
+
+  it('keeps the Data Prepper names with an @ or a span. prefix, which PPL takes in backticks', () => {
+    const set = FIELD_ALIAS_SETS.find(
+      (names) => names[0] === 'attributes.http.response.status_code'
+    );
+    expect(set).toContain('span.attributes.http@status_code');
+    expect(
+      resolveFieldName(
+        'attributes.http.response.status_code',
+        fields('span.attributes.http@status_code')
+      )
+    ).toBe('span.attributes.http@status_code');
+  });
+
+  it('does not take a text status or a microsecond duration for the numeric status and nanoseconds', () => {
+    const status = FIELD_ALIAS_SETS.find((names) => names[0] === 'status.code');
+    expect(status).not.toContain('otel.status_code');
+    const duration = FIELD_ALIAS_SETS.find((names) => names[0] === 'durationInNanos');
+    expect(duration).not.toContain('duration');
+    expect(duration).toContain('durationNanos');
   });
 
   it('keeps the name a dataset has', () => {

@@ -92,6 +92,7 @@ jest.mock('./use_field_data', () => ({
     timeFieldName: '@timestamp',
     getFieldType: () => undefined,
     getValues: jest.fn(async () => []),
+    fetchValues: jest.fn(async () => []),
   }),
 }));
 
@@ -110,8 +111,7 @@ const renderProfiled = () => {
 };
 
 const openQuickFilters = () => fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
-// The hidden radio carries the option id; in jsdom every label shares one generated `for`.
-const pickScope = (id: string) => fireEvent.click(screen.getByTestId(`scope-${id}`));
+const pickScope = (id: string) => fireEvent.click(screen.getByTestId(`seg-pplBuilderScope-${id}`));
 
 describe('PPLBuilder with a traces profile', () => {
   beforeEach(() => {
@@ -159,7 +159,7 @@ describe('PPLBuilder with a traces profile', () => {
       fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
       expect(lastQuery()).toContain("`parentSpanId` = ''");
       expect(lastQuery()).toContain("`kind` = 'SPAN_KIND_SERVER'");
-      expect(screen.getByTestId('scope-server')).toBeChecked();
+      expect(screen.getByTestId('seg-pplBuilderScope-server')).toBeChecked();
     });
 
     it('is a toggle button that turns off again, and leaves no chip of its own', () => {
@@ -206,16 +206,16 @@ describe('PPLBuilder with a traces profile', () => {
       renderProfiled();
       openQuickFilters();
       const grpc = screen.getByTestId('pplBuilderQuickFilterOption-grpcErrors');
-      expect(grpc).toBeDisabled();
+      expect(grpc).toHaveAttribute('aria-disabled', 'true');
       const messaging = screen.getByTestId('pplBuilderQuickFilterOption-messaging');
-      expect(messaging).toBeDisabled();
+      expect(messaging).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('sets the client scope with external calls, so the two agree', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-externalCalls'));
-      expect(screen.getByTestId('scope-client')).toBeChecked();
+      expect(screen.getByTestId('seg-pplBuilderScope-client')).toBeChecked();
       expect(lastQuery()).toContain("`kind` = 'SPAN_KIND_CLIENT'");
       expect(lastQuery()).toContain('ISNOTNULL(`attributes.server.address`)');
     });
@@ -232,10 +232,7 @@ describe('PPLBuilder with a traces profile', () => {
     it('warns in the button when it could not check which fields hold data', () => {
       mockCheckFailed = true;
       renderProfiled();
-      expect(screen.getByTestId('pplBuilderQuickFilters')).toHaveAttribute(
-        'title',
-        expect.stringContaining("Couldn't check")
-      );
+      expect(screen.getByLabelText(/Couldn't check/)).toBeInTheDocument();
     });
   });
 
@@ -312,8 +309,14 @@ describe('PPLBuilder with a traces profile', () => {
       mockHiddenFields = ['status.code'];
       renderProfiled();
       fireEvent.click(screen.getByTestId('pplBuilderAddAggregation'));
-      expect(screen.getByTestId('pplBuilderAddAggregationOption-errorRate')).toBeDisabled();
-      expect(screen.getByTestId('pplBuilderAddAggregationOption-p95Latency')).not.toBeDisabled();
+      expect(screen.getByTestId('pplBuilderAddAggregationOption-errorRate')).toHaveAttribute(
+        'aria-disabled',
+        'true'
+      );
+      expect(screen.getByTestId('pplBuilderAddAggregationOption-p95Latency')).not.toHaveAttribute(
+        'aria-disabled',
+        'true'
+      );
     });
   });
 
@@ -321,9 +324,12 @@ describe('PPLBuilder with a traces profile', () => {
     it('shows them off instead of leaving them out', () => {
       mockHiddenFields = ['kind', 'parentSpanId'];
       renderProfiled();
-      expect(screen.getByTestId('pplBuilderScope-server').className).toMatch(/isDisabled/);
-      expect(screen.getByTestId('pplBuilderScope-all').className).not.toMatch(/isDisabled/);
+      expect(screen.getByTestId('pplBuilderScope-server')).toBeDisabled();
+      expect(screen.getByTestId('pplBuilderScope-all')).not.toBeDisabled();
       expect(screen.getByTestId('pplBuilderStructuralToggle')).toBeDisabled();
+      expect(
+        screen.getByLabelText(/Not available for this dataset: .*Server \(no kind\)/)
+      ).toBeInTheDocument();
     });
   });
 
@@ -411,7 +417,7 @@ describe('PPLBuilder with a second row of scopes', () => {
     // The root toggle ends the last row only.
     expect(rows[1]).toContainElement(screen.getByTestId('pplBuilderStructuralToggle'));
     pickScope('llm');
-    fireEvent.click(screen.getByTestId('scope-Secondclient'));
+    fireEvent.click(screen.getByTestId('seg-pplBuilderScopeSecond-client'));
     const query = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
     expect(query).toContain("`name` = 'chat'");
     expect(query).toContain("`kind` = 'SPAN_KIND_CLIENT'");

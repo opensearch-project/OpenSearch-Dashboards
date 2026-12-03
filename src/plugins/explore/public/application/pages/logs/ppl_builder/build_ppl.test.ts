@@ -572,6 +572,32 @@ describe('builderReducer', () => {
   });
 });
 
+describe('a filter any one of several conditions on different fields satisfies', () => {
+  it('joins them with OR, keeping a list or a range whole', () => {
+    expect(
+      compileWhereFilter({
+        id: 'f',
+        field: 'level',
+        operator: 'is_one_of',
+        values: ['ERROR', 'Error'],
+        orWith: [{ field: 'sev', operator: 'is_between', values: ['17', ''] }],
+      })
+    ).toBe("(`level` = 'ERROR' OR `level` = 'Error') OR `sev` >= 17");
+  });
+
+  it('is incomplete when one of the conditions is', () => {
+    expect(
+      compileWhereFilter({
+        id: 'f',
+        field: 'level',
+        operator: 'is',
+        values: ['x'],
+        orWith: [{ field: '', operator: 'is', values: ['y'] }],
+      })
+    ).toBeNull();
+  });
+});
+
 describe('a filter on alternate field names', () => {
   const filter = (operator: any, values: string[], alternates = ['b.name']) => ({
     id: 'f',

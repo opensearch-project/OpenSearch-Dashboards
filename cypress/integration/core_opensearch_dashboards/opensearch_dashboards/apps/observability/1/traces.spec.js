@@ -216,17 +216,48 @@ const traceTestSuite = () => {
         verifyMonacoEditorContent('`status.code` = 2');
       });
 
-      it('picks a service from the values in the data', () => {
-        switchToBuilder();
-        cy.getElementByTestId('pplBuilderPinnedButton-service').click();
-        cy.get('[data-test-subj^="pplBuilderPinnedOption-service-"]')
+      // Picks the first value a pinned dropdown offers, and returns its text.
+      const pickFirstPinnedValue = (id) => {
+        cy.getElementByTestId(`pplBuilderPinnedButton-${id}`).click();
+        return cy
+          .get(`[data-test-subj^="pplBuilderPinnedOption-${id}-"]`)
           .first()
           .should('be.visible')
-          .click();
-        cy.get('body').type('{esc}');
-        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
-        cy.getElementByTestId('pplBuilderModeToggle-code').click();
-        verifyMonacoEditorContent('`resource.attributes.service.name` =');
+          .then(($option) => {
+            const text = $option.text().trim();
+            cy.wrap($option).click();
+            cy.get('body').type('{esc}');
+            return cy.wrap(text);
+          });
+      };
+
+      const expectSomeResults = () =>
+        cy
+          .getElementByTestId('discoverQueryRowsCount')
+          .scrollIntoView()
+          .should('be.visible')
+          .invoke('text')
+          .should('match', /^[1-9]/);
+
+      it('picks a service from the values in the data and runs it', () => {
+        switchToBuilder();
+        pickFirstPinnedValue('service').then((service) => {
+          cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+          cy.getElementByTestId('exploreQueryExecutionButton').click();
+          expectSomeResults();
+          cy.getElementByTestId('pplBuilderModeToggle-code').click();
+          verifyMonacoEditorContent(`\`resource.attributes.service.name\` = '${service}'`);
+        });
+      });
+
+      it('picks a span name from the values in the data and runs it', () => {
+        switchToBuilder();
+        pickFirstPinnedValue('spanName').then((name) => {
+          cy.getElementByTestId('exploreQueryExecutionButton').click();
+          expectSomeResults();
+          cy.getElementByTestId('pplBuilderModeToggle-code').click();
+          verifyMonacoEditorContent(`\`name\` = '${name}'`);
+        });
       });
 
       it('has Service, Span name and Status in one row', () => {
@@ -241,6 +272,12 @@ const traceTestSuite = () => {
         cy.getElementByTestId('pplBuilderQuickFilters').click();
         cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
         cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        // It is an ordinary filter on the HTTP status: 500 up to, not including, 600.
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('>= 500');
+        verifyMonacoEditorContent('< 600');
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
         cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
       });
@@ -271,11 +308,17 @@ const traceTestSuite = () => {
         cy.getElementByTestId('pplBuilderAddAggregation').click();
         cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();
         cy.getElementByTestId('pplBuilderAgg-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('| stats count()');
+        switchToBuilder();
         cy.getElementByTestId('exploreQueryExecutionButton').click();
 
         cy.getElementByTestId('exploreTabs')
           .find('.euiTab-isSelected .euiTab__content')
           .should('contain.text', 'Statistics');
+        // Statistics holds the aggregate: a count column with a number in it.
+        cy.getElementByTestId('exploreTabs').should('be.visible');
+        cy.contains('count()').should('be.visible');
         // The charts still describe the spans the aggregation is over.
         cy.getElementByTestId('dscChartWrapper').should('exist');
 

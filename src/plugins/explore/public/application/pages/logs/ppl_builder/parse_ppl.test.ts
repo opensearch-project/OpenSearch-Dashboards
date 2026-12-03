@@ -206,6 +206,18 @@ describe('parsePPL — where filters', () => {
     expect(result.state.aggregations).toHaveLength(1);
   });
 
+  it('falls back to code for a where after an eval, which the builder would write ahead of it', () => {
+    const after = parsePPL(
+      'source = t | eval duration_ms = durationInNanos / 1000000.0 | where `duration_ms` >= 500 | stats avg(duration_ms)'
+    );
+    expect(after.canBuild).toBe(false);
+    const before = parsePPL(
+      'source = t | where `status` = 200 | eval duration_ms = durationInNanos / 1000000.0 | stats avg(duration_ms)'
+    );
+    expect(before.canBuild).toBe(true);
+    expect(before.state.filters).toHaveLength(1);
+  });
+
   it.each([
     ['a where the builder cannot model', 'source = logs | where `a` = 1 AND `b` = 2 OR `c` = 3'],
     ['a where after stats', 'source = logs | stats count() by service | where `count()` > 5'],
@@ -466,12 +478,57 @@ describe('parsePPL: a condition on alternate field names', () => {
     expect(buildPPL(parse(where).state)).toContain(`WHERE ${where}`);
   });
 
-  it.each([
-    ['different conditions on each name', '`a` = 1 OR `b` = 2'],
-    ['an excluding condition joined with OR', 'ISNULL(`a`) OR ISNULL(`b`)'],
-    ['a including condition joined with AND', 'ISNOTNULL(`a`) AND ISNOTNULL(`b`)'],
-  ])('does not read %s as one filter', (_name, where) => {
-    expect(parse(where).canBuild).toBe(false);
+  it.each([['a including condition joined with AND', 'ISNOTNULL(`a`) AND ISNOTNULL(`b`)']])(
+    'does not read %s as one filter',
+    (_name, where) => {
+      expect(parse(where).canBuild).toBe(false);
+    }
+  );
+
+  it('reads an excluding condition joined with OR as an "or" of its parts, not alternate names', () => {
+    const parsed = parse('ISNULL(`a`) OR ISNULL(`b`)');
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.filters[0]).toMatchObject({
+      field: 'a',
+      operator: 'not_exists',
+      orWith: [{ field: 'b', operator: 'not_exists', values: [] }],
+    });
+    expect(parsed.state.filters[0].alternates).toBeUndefined();
+    expect(buildPPL(parsed.state)).toContain('WHERE ISNULL(`a`) OR ISNULL(`b`)');
+  });
+
+  describe('different conditions on different fields', () => {
+    const where = "`t` = 'ERROR' OR `t` = 'Error' OR (`n` >= 17 AND `n` < 25)";
+
+    it('reads them as one filter that any of them satisfies', () => {
+      const parsed = parse("(`t` = 'ERROR' OR `t` = 'Error') OR (`n` >= 17 AND `n` < 25)");
+      expect(parsed.canBuild).toBe(true);
+      expect(parsed.state.filters).toHaveLength(1);
+      expect(parsed.state.filters[0]).toMatchObject({
+        field: 't',
+        operator: 'is_one_of',
+        values: ['ERROR', 'Error'],
+        orWith: [{ field: 'n', operator: 'is_between', values: ['17', '25'] }],
+      });
+    });
+
+    it('round-trips through buildPPL', () => {
+      const text = "(`t` = 'ERROR' OR `t` = 'Error') OR (`n` >= 17 AND `n` < 25)";
+      expect(buildPPL(parse(text).state)).toContain(`WHERE ${text}`);
+    });
+
+    it('reads a plain OR across two fields', () => {
+      const parsed = parse('`a` = 1 OR `b` = 2');
+      expect(parsed.state.filters[0]).toMatchObject({
+        field: 'a',
+        operator: 'is',
+        orWith: [{ field: 'b', operator: 'is', values: ['2'] }],
+      });
+    });
+
+    it('still refuses a mix of AND and OR it cannot show', () => {
+      expect(parse(where).canBuild).toBe(false);
+    });
   });
 
   it('still reads a list on one field as is_one_of', () => {

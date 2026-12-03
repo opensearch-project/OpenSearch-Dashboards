@@ -38,6 +38,7 @@ import {
   isScopeFilter,
   isStructuralActive,
   localizeProfile,
+  measureLabelsOf,
   matchesShape,
   missingFrom,
   prioritizeFields,
@@ -104,14 +105,15 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     getFieldType,
     isUntypedSourceField,
     getValues,
+    fetchValues,
   } = useFieldData(dataset, { getFields: language.getFields, refreshKey: fieldsRefreshKey });
 
   // A profile spelled the way this dataset spells its fields (`serviceName` where the profile says
   // `resource.attributes.service.name`), so a dataset that names a signal differently still gets
   // the curated presets.
   const localized = useMemo(
-    () => (profile ? localizeProfile(profile, fieldNames) : undefined),
-    [profile, fieldNames]
+    () => (profile ? localizeProfile(profile, fieldNames, getFieldType) : undefined),
+    [profile, fieldNames, getFieldType]
   );
   // A profile puts the fields that matter for its data first.
   const pickerFieldNames = useMemo(
@@ -156,15 +158,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         : undefined,
     [localized, fieldNames]
   );
-  const measureLabels = useMemo(
-    () =>
-      Object.fromEntries(
-        (localized?.measures ?? [])
-          .filter((measure) => measure.agg.alias)
-          .map((measure) => [measure.agg.alias as string, measure.label])
-      ),
-    [localized]
-  );
+  const measureLabels = useMemo(() => (localized ? measureLabelsOf(localized) : {}), [localized]);
   const durationFields = useMemo(() => new Set(localized?.durationFields ?? []), [localized]);
   // Which of a quick filter's alternative field names hold data, found when the builder opens (a
   // dataset can map both OpenTelemetry names for a signal and fill only one).
@@ -406,7 +400,17 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
               fixedOptions={pinned.options}
               values={findPinned(state.filters, pinned.field)?.values ?? []}
               missingFields={missingFrom([pinned.field], fieldNames)}
-              getValues={getValues}
+              // The other pinned filters narrow what is offered: the chosen service's span names.
+              getValues={(field, searchTerm, signal) =>
+                fetchValues(field, {
+                  searchTerm,
+                  signal,
+                  scope: (localized.pinnedFilters ?? [])
+                    .filter((other) => other.id !== pinned.id)
+                    .map((other) => findPinned(stateRef.current.filters, other.field))
+                    .filter((filter): filter is WhereFilter => !!filter),
+                })
+              }
               onChange={(values) =>
                 dispatch({
                   type: 'INIT',

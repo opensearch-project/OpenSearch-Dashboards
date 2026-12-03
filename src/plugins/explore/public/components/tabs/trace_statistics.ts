@@ -4,7 +4,7 @@
  */
 
 import { DURATION_FIELD_PATHS } from '../../utils/trace_field_constants';
-import { TRACES_PROFILE } from '../../application/pages/logs/ppl_builder/profile';
+import { TRACES_PROFILE, measureLabelsOf } from '../../application/pages/logs/ppl_builder/profile';
 
 /**
  * How the Statistics tab reads an aggregated trace query: durations as durations, columns under the
@@ -20,8 +20,12 @@ const DURATION_FIELDS = new Set<string>([
 /** The functions whose result is a duration when they aggregate one (a count of them is not). */
 const DURATION_FUNCTIONS = /^(avg|sum|min|max|median|percentile|percentile_approx|pct)$/i;
 
+/** A time bucket (`span(startTime, 5m)`, `bin(...)`) is a group key, though it looks like a call. */
+const TIME_BUCKET = /^(span|bin)\(/i;
+
 /** `percentile(durationInNanos, 95)` -> `durationInNanos`: the field a single aggregation takes. */
 const aggregatedField = (name: string): { fn: string; field: string } | undefined => {
+  if (TIME_BUCKET.test(name.trim())) return undefined;
   const match = name.trim().match(/^(\w+)\(\s*`?([\w.@-]+)`?\s*(?:,[^)]*)?\)$/);
   return match ? { fn: match[1], field: match[2] } : undefined;
 };
@@ -46,11 +50,7 @@ export const numberOf = (value: unknown): number | undefined => {
   return Number.isFinite(number) ? number : undefined;
 };
 
-const MEASURE_LABELS: Record<string, string> = Object.fromEntries(
-  TRACES_PROFILE.measures
-    .filter((measure) => measure.agg.alias)
-    .map((measure) => [measure.agg.alias as string, measure.label])
-);
+const MEASURE_LABELS: Record<string, string> = measureLabelsOf(TRACES_PROFILE);
 
 /** The name a column goes by: a measure's label, a field's plain name, else the column's own. */
 export const columnHeader = (name: string): string =>
@@ -68,7 +68,7 @@ export const orderColumns = (names: string[]): string[] => [
 
 /**
  * The rows with the biggest first measure on top, so the worst offender leads. A query that sorts
- * itself keeps its own order, and so do rows with no number to rank by.
+ * itself keeps its own order, and so do rows with no number to rank by, and rows over time.
  */
 export const rankRows = <T extends Record<string, unknown>>(
   rows: T[],
@@ -76,7 +76,8 @@ export const rankRows = <T extends Record<string, unknown>>(
   querySorts: boolean
 ): T[] => {
   const measure = columns.find(isMeasureColumn);
-  if (!measure || querySorts) return rows;
+  // Rows grouped by time are in time order, which is the order that reads.
+  if (!measure || querySorts || columns.some((name) => TIME_BUCKET.test(name.trim()))) return rows;
   return [...rows].sort(
     (a, b) => (numberOf(b[measure]) ?? -Infinity) - (numberOf(a[measure]) ?? -Infinity)
   );

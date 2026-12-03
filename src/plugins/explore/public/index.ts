@@ -103,6 +103,8 @@ export {
   PPLBuilder,
   ModeButtonGroup,
   useBuilderMode,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
   TRACES_PROFILE,
   errorRateMeasure,
   latencyMeasure,

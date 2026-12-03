@@ -308,6 +308,17 @@ export function compileWhereFilter(
   filter: WhereFilter,
   getFieldType?: FieldTypeResolver
 ): string | null {
+  if (filter.orWith?.length) {
+    const own = compileWhereFilter({ ...filter, orWith: undefined }, getFieldType);
+    const others = filter.orWith.map((condition) =>
+      compileSingleFieldFilter({ id: filter.id, ...condition }, getFieldType)
+    );
+    if (own === null || others.some((predicate) => predicate === null)) return null;
+    // Each side stays a unit, so a range or a list inside it is not split by the OR.
+    return [own, ...(others as string[])]
+      .map((predicate) => (/ (AND|OR) /i.test(predicate) ? `(${predicate})` : predicate))
+      .join(' OR ');
+  }
   const names = [filter.field, ...(filter.alternates ?? [])];
   if (names.length === 1) return compileSingleFieldFilter(filter, getFieldType);
 

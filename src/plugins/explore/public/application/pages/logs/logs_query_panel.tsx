@@ -92,7 +92,7 @@ interface LogsQueryPanelProps {
   // read-only fallback for queries the builder can't represent; the Code/Builder
   // toggle and AI generation are hidden.
   builderOnlyMode?: boolean;
-  // Curates the builder for the page's data (Traces). Logs uses the general builder.
+  // Curates the builder for the page's data (Logs, Traces).
   builderProfile?: BuilderProfile;
 }
 
