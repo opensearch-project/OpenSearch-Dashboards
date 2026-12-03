@@ -130,6 +130,17 @@ describe('QueryBuilderPanel', () => {
     );
   });
 
+  it('tells the container whether the builder is on screen', () => {
+    const onBuilderActiveChange = jest.fn();
+    const { rerender } = render(
+      <QueryBuilderPanel onBuilderActiveChange={onBuilderActiveChange} />
+    );
+    expect(onBuilderActiveChange).toHaveBeenLastCalledWith(false);
+    mockBuilderMode = { ...baseMode, mode: 'builder', showBuilder: true };
+    rerender(<QueryBuilderPanel onBuilderActiveChange={onBuilderActiveChange} />);
+    expect(onBuilderActiveChange).toHaveBeenLastCalledWith(true);
+  });
+
   it('has no mode toggle in prompt mode, where the editor takes AI prompts', () => {
     mockState = { ...mockState, prompt: true };
     render(<QueryBuilderPanel />);

@@ -317,7 +317,7 @@ export const useQueryPanelEditor = (): UseQueryPanelEditorReturnType => {
         // Read the resizable panel's allocated height rather than the editor's
         // immediate parent, which may have been pushed taller by content.
         const domNode = editor.getDomNode();
-        const panelEl = domNode?.closest('.exploreResizableQueryContainer__queryPanel');
+        const panelEl = domNode?.closest('.agentTracesResizableQueryContainer__queryPanel');
         const containerHeight =
           panelEl?.clientHeight ?? domNode?.parentElement?.clientHeight ?? 100;
         const maxHeight = Math.max(containerHeight, 36);

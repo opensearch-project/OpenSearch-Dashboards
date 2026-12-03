@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { EuiFlexGroup, EuiFlexItem, EuiPanel, EuiProgress } from '@elastic/eui';
 import {
@@ -41,7 +41,12 @@ import './query_panel.scss';
  * `explore.agentTracesQueryBuilder.enabled`. The mode and draft handling is Explore's
  * `useBuilderMode`, the same as the Logs and Traces pages, driven by this plugin's own editor hooks.
  */
-export const QueryBuilderPanel: React.FC = () => {
+interface QueryBuilderPanelProps {
+  /** Reports whether the builder (not the code editor) is on screen, so the container can fit it. */
+  onBuilderActiveChange?: (active: boolean) => void;
+}
+
+export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({ onBuilderActiveChange }) => {
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const dispatch = useDispatch();
   const { dataset } = useDatasetContext();
@@ -80,6 +85,10 @@ export const QueryBuilderPanel: React.FC = () => {
     onDraftChange: markEditorDirty,
   });
 
+  useEffect(() => {
+    onBuilderActiveChange?.(showBuilder);
+  }, [showBuilder, onBuilderActiveChange]);
+
   // Cmd/Ctrl+Enter runs the current draft.
   const handleRun = useCallback(() => {
     // @ts-expect-error TS2345 TODO(ts-error): fixme
@@ -100,7 +109,12 @@ export const QueryBuilderPanel: React.FC = () => {
           ) : undefined
         }
       />
-      <EuiFlexGroup gutterSize="s" alignItems="flexStart" responsive={false}>
+      <EuiFlexGroup
+        className="agentTracesQueryPanel__contentRow"
+        gutterSize="s"
+        alignItems="flexStart"
+        responsive={false}
+      >
         <EuiFlexItem>
           {showBuilder ? (
             <PPLBuilder
