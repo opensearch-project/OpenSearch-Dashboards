@@ -10,10 +10,16 @@ import { RootState } from './state_management/store';
 import { useEditorRef } from '../hooks';
 import { datasetRequiresExplicitRun } from './requires_explicit_run';
 import { runEditorQuery } from './run_editor_query';
+import { getSourceTypeRegistry } from '../../services/source_type_registry';
 
 export interface ExplicitRunEmptyState {
   /** The dataset's type requires an explicit Run, so the empty state asks for Update. */
   requiresExplicitRun: boolean;
+  /**
+   * For such a dataset, the text its source type supplies (`explicitRunEmptyStateText`);
+   * undefined for the default text.
+   */
+  explicitRunText?: string;
   /** The empty state's button: the editor's text for such a dataset, else `onDefaultRefresh`. */
   onRefresh: () => void;
 }
@@ -34,6 +40,9 @@ export const useExplicitRunEmptyState = (onDefaultRefresh: () => void): Explicit
     services?.data?.query?.queryString,
     dataset
   );
+  const explicitRunText = requiresExplicitRun
+    ? getSourceTypeRegistry().getForDataset(dataset).explicitRunEmptyStateText
+    : undefined;
   const onRefresh = () => {
     if (!services || !requiresExplicitRun) {
       onDefaultRefresh();
@@ -41,5 +50,5 @@ export const useExplicitRunEmptyState = (onDefaultRefresh: () => void): Explicit
     }
     runEditorQuery(dispatch, services, editorRef);
   };
-  return { requiresExplicitRun, onRefresh };
+  return { requiresExplicitRun, explicitRunText, onRefresh };
 };

@@ -45,8 +45,11 @@ export const BottomRightContainer = () => {
   const query = useSelector((state: RootState) => state.query);
   // The empty state's Update for an explicit-run dataset runs what is typed in the editor, as
   // TopNav's Update does: its query is only staged there, not committed.
-  const { requiresExplicitRun, onRefresh: onUninitializedRefresh } =
-    useExplicitRunEmptyState(onRefresh);
+  const {
+    requiresExplicitRun,
+    explicitRunText,
+    onRefresh: onUninitializedRefresh,
+  } = useExplicitRunEmptyState(onRefresh);
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
   });
@@ -108,6 +111,7 @@ export const BottomRightContainer = () => {
         <DiscoverUninitialized
           onRefresh={onUninitializedRefresh}
           requiresExplicitRun={requiresExplicitRun}
+          explicitRunText={explicitRunText}
         />
       );
     }

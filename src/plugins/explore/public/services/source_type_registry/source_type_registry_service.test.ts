@@ -144,6 +144,16 @@ describe('SourceTypeRegistryService', () => {
     expect(registry.getForDataset({ type: 'FAKE' }).metricsEmptyHint).toBeUndefined();
   });
 
+  it("keeps a source's explicit-run empty state text to its own datasets", () => {
+    registry.register(
+      fakeSource({ id: 'own', datasetTypes: ['OWN'], explicitRunEmptyStateText: 'Own text.' })
+    );
+    expect(registry.getForDataset({ type: 'OWN' }).explicitRunEmptyStateText).toBe('Own text.');
+    expect(
+      registry.getForDataset({ type: 'INDEX_PATTERN' }).explicitRunEmptyStateText
+    ).toBeUndefined();
+  });
+
   it('treats PromQL and the languages Metrics sources list as metrics languages', () => {
     registry.register(
       fakeSource({ flavors: [ExploreFlavor.Metrics], languageSettings: { MY_SQL: {} } })
