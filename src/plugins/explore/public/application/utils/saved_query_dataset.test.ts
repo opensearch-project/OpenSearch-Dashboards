@@ -5,7 +5,7 @@
 
 import { getDatasetForSavedQuery, getStoredSavedQueryDataset } from './saved_query_dataset';
 
-const LOG_GROUPS = { id: 'my-logs::group-a', title: 'group-a', type: 'MY_LOGS_TYPE' };
+const SOURCE_DATASET = { id: 'my-logs::group-a', title: 'group-a', type: 'MY_LOGS_TYPE' };
 
 describe('getDatasetForSavedQuery', () => {
   it('keeps no dataset for an index pattern or an index', () => {
@@ -17,14 +17,14 @@ describe('getDatasetForSavedQuery', () => {
   it("keeps another type's dataset, limited to the fields of the saved query mapping", () => {
     expect(
       getDatasetForSavedQuery({
-        ...LOG_GROUPS,
+        ...SOURCE_DATASET,
         language: 'FakeQL',
         signalType: 'logs',
         displayName: 'Group A',
         dataSource: { id: 'c', title: 'conn', type: 'SRC', version: '1', meta: { name: 'c' } },
       } as any)
     ).toEqual({
-      ...LOG_GROUPS,
+      ...SOURCE_DATASET,
       language: 'FakeQL',
       dataSource: { id: 'c', title: 'conn', type: 'SRC', meta: { name: 'c' } },
     });
@@ -32,7 +32,7 @@ describe('getDatasetForSavedQuery', () => {
   it.each(['metrics', 'traces'])(
     'keeps no dataset for a %s source, whose page needs a signal type the mapping has no field for',
     (signalType) => {
-      expect(getDatasetForSavedQuery({ ...LOG_GROUPS, signalType } as any)).toBeUndefined();
+      expect(getDatasetForSavedQuery({ ...SOURCE_DATASET, signalType } as any)).toBeUndefined();
     }
   );
 });
@@ -49,15 +49,15 @@ describe('getStoredSavedQueryDataset', () => {
   const savedQuery = { id: 'q', attributes: { query: { query: 'x', language: 'FakeQL' } } } as any;
 
   it('reads the stored dataset from the saved object', async () => {
-    expect(await getStoredSavedQueryDataset(service(LOG_GROUPS), queryString, savedQuery)).toEqual(
-      LOG_GROUPS
-    );
+    expect(
+      await getStoredSavedQueryDataset(service(SOURCE_DATASET), queryString, savedQuery)
+    ).toEqual(SOURCE_DATASET);
   });
 
   it('does not switch to a stored metrics or traces dataset', async () => {
     expect(
       await getStoredSavedQueryDataset(
-        service({ ...LOG_GROUPS, signalType: 'metrics' }),
+        service({ ...SOURCE_DATASET, signalType: 'metrics' }),
         queryString,
         savedQuery
       )

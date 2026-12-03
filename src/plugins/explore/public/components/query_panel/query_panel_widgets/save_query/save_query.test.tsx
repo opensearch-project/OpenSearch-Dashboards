@@ -645,8 +645,8 @@ describe('SaveQueryButton', () => {
   describe('the dataset of a saved query', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const slices = require('../../../../application/utils/state_management/slices');
-    const LOG_GROUPS = {
-      id: 'my-logs::us-west-2::group-a,group-b',
+    const SOURCE_DATASET = {
+      id: 'my-logs::r1::group-a,group-b',
       title: 'group-a, group-b',
       type: 'EXPLICIT_RUN_TYPE',
       language: 'FakeQL',
@@ -686,15 +686,15 @@ describe('SaveQueryButton', () => {
         query: 'stats count(*) by level',
         language: 'FakeQL',
         dataset: {
-          ...LOG_GROUPS,
+          ...SOURCE_DATASET,
           signalType: 'logs',
-          displayName: 'Two log groups',
+          displayName: 'Two selections',
           dataSource: {
             id: 'conn',
             title: 'My connection',
             type: 'MY_SOURCE',
             version: '',
-            meta: { name: 'conn', sessionId: 's1', region: 'us-west-2' },
+            meta: { name: 'conn', sessionId: 's1', region: 'r1' },
           },
         } as any,
       } as any);
@@ -702,7 +702,7 @@ describe('SaveQueryButton', () => {
       const saved = await save();
 
       expect(saved.dataset).toEqual({
-        ...LOG_GROUPS,
+        ...SOURCE_DATASET,
         dataSource: {
           id: 'conn',
           title: 'My connection',
@@ -717,7 +717,7 @@ describe('SaveQueryButton', () => {
       mockSavedQueryService.getSavedQuery.mockResolvedValue({
         id: 'flyout-query-id',
         attributes: {
-          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: SOURCE_DATASET },
         },
       });
       renderWithStore();
@@ -726,7 +726,7 @@ describe('SaveQueryButton', () => {
 
       await waitFor(() =>
         expect(slices.setQueryState).toHaveBeenCalledWith(
-          expect.objectContaining({ language: 'FakeQL', dataset: LOG_GROUPS })
+          expect.objectContaining({ language: 'FakeQL', dataset: SOURCE_DATASET })
         )
       );
       expect(mockSetEditorTextWithQuery).toHaveBeenCalledWith('stats count(*) by level');
@@ -746,15 +746,15 @@ describe('SaveQueryButton', () => {
       mockSavedQueryService.getSavedQuery.mockResolvedValue({
         id: 'flyout-query-id',
         attributes: {
-          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: SOURCE_DATASET },
         },
       });
       mockSelectQuery.mockReturnValue({
         query: '',
         language: 'FakeQL',
-        dataset: LOG_GROUPS,
+        dataset: SOURCE_DATASET,
       } as any);
-      renderWithStore({ query: { query: '', language: 'FakeQL', dataset: LOG_GROUPS } });
+      renderWithStore({ query: { query: '', language: 'FakeQL', dataset: SOURCE_DATASET } });
       fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
       fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
 
@@ -773,11 +773,15 @@ describe('SaveQueryButton', () => {
       // The stored copy holds only the fields the saved query mapping has; the dataset on screen
       // has every field (e.g. signalType). Replacing it with the copy would be a dataset change.
       registerTypes();
-      const onScreen = { ...LOG_GROUPS, signalType: 'logs', displayName: 'Two log groups' } as any;
+      const onScreen = {
+        ...SOURCE_DATASET,
+        signalType: 'logs',
+        displayName: 'Two selections',
+      } as any;
       mockSavedQueryService.getSavedQuery.mockResolvedValue({
         id: 'flyout-query-id',
         attributes: {
-          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: LOG_GROUPS },
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: SOURCE_DATASET },
         },
       });
       mockSelectQuery.mockReturnValue({ query: '', language: 'FakeQL', dataset: onScreen });
@@ -810,7 +814,9 @@ describe('SaveQueryButton', () => {
         .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
         .mockResolvedValueOnce({
           id: 'flyout-query-id',
-          attributes: { query: { query: 'second pick', language: 'FakeQL', dataset: LOG_GROUPS } },
+          attributes: {
+            query: { query: 'second pick', language: 'FakeQL', dataset: SOURCE_DATASET },
+          },
         });
       renderWithStore();
       fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
@@ -821,7 +827,7 @@ describe('SaveQueryButton', () => {
       // The first pick resolves last: it must not apply over the second.
       resolveFirst({
         id: 'flyout-query-id',
-        attributes: { query: { query: 'first pick', language: 'FakeQL', dataset: LOG_GROUPS } },
+        attributes: { query: { query: 'first pick', language: 'FakeQL', dataset: SOURCE_DATASET } },
       });
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(slices.setQueryState).toHaveBeenCalledTimes(1);

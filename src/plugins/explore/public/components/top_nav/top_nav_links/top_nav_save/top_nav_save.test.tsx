@@ -287,7 +287,7 @@ describe('top_nav_save', () => {
       expect(saveSavedExplore).toHaveBeenCalled();
     });
 
-    // A refined selection (other log groups) sets the query state to the editor's draft without
+    // A refined selection (another selection of the same source) sets the query state to the editor's draft without
     // running it, and keeps the previous results as stale.
     it('refuses to save over an existing search on a stale selection, whatever the editor holds', async () => {
       const { saveSavedExplore } = jest.requireMock('../../../../helpers/save_explore');

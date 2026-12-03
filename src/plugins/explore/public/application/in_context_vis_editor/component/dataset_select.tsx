@@ -101,7 +101,7 @@ export const DatasetSelectWidget = () => {
 
         const initialQuery = queryString.getInitialQueryByDataset(dataset);
 
-        // A dataset that runs the current language (e.g. other log groups of the same source) keeps
+        // A dataset that runs the current language (e.g. another selection of the same source) keeps
         // the query, so the chart keeps the columns it is built on, and the editor keeps its text.
         // A query that names the previous dataset (a PPL source or SQL FROM) is for that dataset
         // only, and another language can't run it: those start from an empty query.

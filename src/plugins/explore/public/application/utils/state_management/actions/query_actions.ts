@@ -108,7 +108,7 @@ export const abortAllActiveQueries = () => {
   abortAllTraceQueries();
 };
 
-// The same selection: a dataset's id names it (e.g. the source's region and log groups).
+// The same selection: a dataset's id names it (e.g. the source's selection).
 const isSameDataset = (a: Query['dataset'], b: Query['dataset']) =>
   a?.id === b?.id && a?.type === b?.type;
 

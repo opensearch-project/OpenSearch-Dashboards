@@ -72,7 +72,7 @@ export const DatasetSelectWidget = () => {
           return;
         }
 
-        // Other log groups (or the like) of the same explicit-Run source that can run the current
+        // Another selection of the same explicit-Run source that can run the current
         // language: keep the user's query for them to run on the new selection. The query is the
         // editor's text (the query panel remounts per dataset and would otherwise reload the last
         // query that ran), but only in Query mode: in prompt mode the editor holds a prompt.

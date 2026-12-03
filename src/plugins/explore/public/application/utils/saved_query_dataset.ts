@@ -30,7 +30,7 @@ const definedOnly = <T extends Record<string, unknown>>(object: T): Partial<T> =
  *   dataset anyway, so such a saved query loads on the dataset on screen, as it did before saved
  *   queries kept one. A Logs dataset is kept: the Logs page takes a dataset with no signal type.
  *
- * Anything else (a registered source's dataset, e.g. a set of log groups) is kept, since its query
+ * Anything else (a registered source's dataset) is kept, since its query
  * doesn't say what it runs on.
  */
 const SIGNAL_TYPES_A_PAGE_REQUIRES: string[] = [
@@ -102,7 +102,7 @@ export const getStoredSavedQueryDataset = async (
 /**
  * Whether opening the saved query reads it again for a stored dataset (getStoredSavedQueryDataset):
  * only from a dataset that needs an explicit Run, or for a query in a language the dataset on
- * screen can't run (e.g. a CloudWatch Logs query opened on an index pattern). A PPL, SQL or DQL
+ * screen can't run (e.g. a query in another source's language opened on an index pattern). A PPL, SQL or DQL
  * saved query opened on an OpenSearch dataset loads as it always has, with no extra request.
  */
 export const savedQueryMayHaveStoredDataset = (

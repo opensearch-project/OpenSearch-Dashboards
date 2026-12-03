@@ -240,8 +240,8 @@ describe('DatasetSelectWidget', () => {
   });
 
   describe('keeping the query on a dataset pick', () => {
-    const LOG_GROUPS = { id: 'groups-a', title: 'group-a', type: 'MY_LOGS_TYPE' };
-    const OTHER_LOG_GROUPS = { id: 'groups-b', title: 'group-b', type: 'MY_LOGS_TYPE' };
+    const SOURCE_DATASET = { id: 'groups-a', title: 'group-a', type: 'MY_LOGS_TYPE' };
+    const OTHER_SOURCE_DATASET = { id: 'groups-b', title: 'group-b', type: 'MY_LOGS_TYPE' };
 
     const withQueryState = (queryState: Record<string, any>) =>
       (useQueryBuilderState as jest.Mock).mockReturnValue({
@@ -281,18 +281,18 @@ describe('DatasetSelectWidget', () => {
       mockGetInitialQueryByDataset.mockReturnValue({
         query: '',
         language: 'my_language',
-        dataset: OTHER_LOG_GROUPS,
+        dataset: OTHER_SOURCE_DATASET,
       });
       withQueryState({
         query: 'stats count(*) by bin(5m)',
         language: 'my_language',
-        dataset: LOG_GROUPS,
+        dataset: SOURCE_DATASET,
       });
 
-      await pick(OTHER_LOG_GROUPS);
+      await pick(OTHER_SOURCE_DATASET);
 
       expect(mockUpdateQueryState).toHaveBeenCalledTimes(1);
-      expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_LOG_GROUPS });
+      expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_SOURCE_DATASET });
       expect(mockUpdateQueryEditorState).toHaveBeenCalledWith({ isQueryEditorDirty: true });
       expect(mockClearEditor).not.toHaveBeenCalled();
     });
@@ -307,7 +307,7 @@ describe('DatasetSelectWidget', () => {
       withQueryState({
         query: 'stats count(*) by bin(5m)',
         language: 'my_language',
-        dataset: LOG_GROUPS,
+        dataset: SOURCE_DATASET,
       });
 
       await pick({ id: 'logs', title: 'logs', type: 'INDEX_PATTERN' });
@@ -323,18 +323,18 @@ describe('DatasetSelectWidget', () => {
       mockGetInitialQueryByDataset.mockReturnValue({
         query: '',
         language: 'my_language',
-        dataset: OTHER_LOG_GROUPS,
+        dataset: OTHER_SOURCE_DATASET,
       });
       withQueryState({
         query: 'stats count(*) by bin(5m)',
         language: 'my_language',
-        dataset: LOG_GROUPS,
+        dataset: SOURCE_DATASET,
       });
 
-      await pick(OTHER_LOG_GROUPS);
+      await pick(OTHER_SOURCE_DATASET);
 
       expect(mockUpdateQueryState).toHaveBeenCalledWith(
-        expect.objectContaining({ query: '', dataset: OTHER_LOG_GROUPS })
+        expect.objectContaining({ query: '', dataset: OTHER_SOURCE_DATASET })
       );
       expect(mockClearEditor).toHaveBeenCalled();
     });

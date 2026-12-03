@@ -67,9 +67,9 @@ const dataset = (id: string, type = EXPLICIT) => ({
   type,
   timeFieldName: undefined,
 });
-const GROUP_A = dataset('source::us-west-2::group-a');
-const GROUP_B = dataset('source::us-west-2::group-b');
-const OTHER_REGION = dataset('source::us-east-1::group-a');
+const SELECTION_A = dataset('source::r1::group-a');
+const SELECTION_B = dataset('source::r1::group-b');
+const OTHER_REGION = dataset('source::r2::group-a');
 
 const rows = (label: string) => ({
   hits: { hits: [{ _id: label, _source: { message: label } }], total: 1 },
@@ -197,7 +197,7 @@ describe('queries still running when what they were run for is replaced', () => 
       meta: REFINE_SELECTION_META,
     });
 
-  // Any other dataset change, e.g. opening a saved search on other log groups.
+  // Any other dataset change, e.g. opening a saved search on another selection.
   const open = (store: Store, next: ReturnType<typeof dataset>) =>
     store.dispatch(setQueryState({ ...store.getState().query, dataset: next } as any));
 
@@ -225,13 +225,13 @@ describe('queries still running when what they were run for is replaced', () => 
 
   describe('a dataset change', () => {
     it.each([
-      ['opening other log groups (a saved search)', open, GROUP_B],
-      ['picking other log groups', pick, GROUP_B],
+      ['opening another selection (a saved search)', open, SELECTION_B],
+      ['picking another selection', pick, SELECTION_B],
       ['picking another region', pick, OTHER_REGION],
     ])(
       'stops the running query, and its rows never land under the new selection: %s',
       async (_label, change, next) => {
-        const store = createStore({ query: QUERY, dataset: GROUP_A });
+        const store = createStore({ query: QUERY, dataset: SELECTION_A });
         run(store);
         await flush();
         expect(fetches).toHaveLength(1);
@@ -250,15 +250,15 @@ describe('queries still running when what they were run for is replaced', () => 
       }
     );
 
-    // Once the page has had a dataset change, picking other log groups keeps finished results as
+    // Once the page has had a dataset change, picking another selection keeps finished results as
     // stale; a query still running is stopped as Stop stops it.
     it('stops the running query on a refined selection, which settles as stopped', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
-      open(store, GROUP_A);
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
+      open(store, SELECTION_A);
       run(store);
       await flush();
 
-      pick(store, GROUP_B);
+      pick(store, SELECTION_B);
       expect(fetches[0].signal.aborted).toBe(true);
       fetches[0].reject(abortError());
       await flush();
@@ -283,12 +283,12 @@ describe('queries still running when what they were run for is replaced', () => 
         return loadDataView(...args);
       });
 
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
       expect(fetches).toHaveLength(0);
 
-      open(store, GROUP_B);
+      open(store, SELECTION_B);
       releaseDataView();
       await flush();
 
@@ -298,11 +298,11 @@ describe('queries still running when what they were run for is replaced', () => 
     });
 
     it('leaves no status behind for the stopped run when it settles as aborted', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
 
-      open(store, GROUP_B);
+      open(store, SELECTION_B);
       fetches[0].reject(abortError());
       await flush();
 
@@ -311,13 +311,13 @@ describe('queries still running when what they were run for is replaced', () => 
     });
 
     it('drops the partial rows the stopped run reports after the change', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       // An earlier change, so the pick below refines: the statuses, and so the key, stay.
-      open(store, GROUP_A);
+      open(store, SELECTION_A);
       run(store);
       await flush();
 
-      pick(store, GROUP_B);
+      pick(store, SELECTION_B);
       fetches[0].onPartialResults?.(rows('group-a'), { schema: [], meta: {} });
 
       expect(resultsFor(store)).toBeUndefined();
@@ -347,7 +347,7 @@ describe('queries still running when what they were run for is replaced', () => 
 
     // A source switch (to a source that runs on its own) starts the new source's run at once.
     it("switching the source stops the old source's queries", async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
 
@@ -367,7 +367,7 @@ describe('queries still running when what they were run for is replaced', () => 
 
     // Browser back/forward replaces the state without a dataset change action.
     it("drops a run's rows when the state is replaced with another dataset's", async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
 
@@ -376,7 +376,7 @@ describe('queries still running when what they were run for is replaced', () => 
         type: 'app/hydrateState',
         payload: {
           ...state,
-          query: { ...state.query, dataset: GROUP_B },
+          query: { ...state.query, dataset: SELECTION_B },
           queryEditor: { ...state.queryEditor, queryStatusMap: {} },
         },
       });
@@ -392,15 +392,15 @@ describe('queries still running when what they were run for is replaced', () => 
     // no change): its rows are dropped, and its key must settle instead of staying LOADING for
     // good, which also kept auto-refresh from ever refreshing.
     it('a run for a dataset the page no longer shows settles instead of staying loading', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
-      open(store, GROUP_B);
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
+      open(store, SELECTION_B);
       await flush();
       const state = store.getState();
       store.dispatch({
         type: 'app/hydrateState',
         payload: {
           ...state,
-          query: { ...state.query, dataset: GROUP_A },
+          query: { ...state.query, dataset: SELECTION_A },
           queryEditor: { ...state.queryEditor, queryStatusMap: {} },
         },
       });
@@ -408,7 +408,7 @@ describe('queries still running when what they were run for is replaced', () => 
       await flush();
       expect(fetches).toHaveLength(1);
 
-      pick(store, GROUP_B);
+      pick(store, SELECTION_B);
 
       fetches[0].resolve(rows('group-a'));
       await flush();
@@ -418,17 +418,17 @@ describe('queries still running when what they were run for is replaced', () => 
     });
   });
 
-  describe('the first log group change after a page load', () => {
+  describe('the first selection change after a page load', () => {
     // The page opened from a URL: no query state action has run yet.
     it('keeps the results as stale instead of clearing them', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
       fetches[0].resolve(rows('group-a'));
       await flush();
       expect(resultsFor(store)?.hasResults).toBe(true);
 
-      pick(store, GROUP_B);
+      pick(store, SELECTION_B);
       await flush();
 
       expect(resultsFor(store)?.hasResults).toBe(true);
@@ -437,11 +437,11 @@ describe('queries still running when what they were run for is replaced', () => 
     });
 
     it('stops a running query, which settles as stopped', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
 
-      pick(store, GROUP_B);
+      pick(store, SELECTION_B);
       expect(fetches[0].signal.aborted).toBe(true);
       fetches[0].reject(abortError());
       await flush();
@@ -452,13 +452,13 @@ describe('queries still running when what they were run for is replaced', () => 
     });
 
     it('changes nothing when the picker re-applies the selection the page shows', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
       fetches[0].resolve(rows('group-a'));
       await flush();
 
-      pick(store, GROUP_A);
+      pick(store, SELECTION_A);
       await flush();
 
       expect(resultsFor(store)?.hasResults).toBe(true);
@@ -468,7 +468,7 @@ describe('queries still running when what they were run for is replaced', () => 
 
   describe('a new run or a new search', () => {
     it('stops the queries of the query it replaces', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
 
@@ -489,7 +489,7 @@ describe('queries still running when what they were run for is replaced', () => 
     });
 
     it('New search stops the running queries', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       run(store);
       await flush();
       const initial = store.getState();
@@ -526,7 +526,7 @@ describe('queries still running when what they were run for is replaced', () => 
     ])(
       'while the query runs does nothing, and the next one after it settles runs it: %s',
       async (_label, type) => {
-        const store = createStore({ query: QUERY, dataset: dataset(GROUP_A.id, type) });
+        const store = createStore({ query: QUERY, dataset: dataset(SELECTION_A.id, type) });
         const hook = subscribeToTicks(store);
         run(store);
         await flush();
@@ -554,7 +554,7 @@ describe('queries still running when what they were run for is replaced', () => 
     );
 
     it('a Refresh while the query runs still replaces it', async () => {
-      const store = createStore({ query: QUERY, dataset: GROUP_A });
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
       const hook = subscribeToTicks(store);
       run(store);
       await flush();
