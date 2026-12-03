@@ -262,9 +262,9 @@ describe('BottomRightContainer', () => {
       expect(renderUninitialized('INDEX_PATTERN', ['EXPLICIT_RUN_TYPE'])).toBe('false');
     });
 
-    it('keeps the default copy outside the Logs page', () => {
+    it('follows the dataset, not the page: the explicit-run copy on Traces too', () => {
       mockUseFlavorId.mockReturnValue(ExploreFlavor.Traces);
-      expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('false');
+      expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('true');
     });
 
     describe('Update', () => {

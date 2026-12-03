@@ -27,16 +27,13 @@ import { useFlavorId } from '../../../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../../../common';
 import { TraceAutoDetectCallout } from '../../../trace_auto_detect_callout';
 import { SourceEmptyState } from '../../../source_empty_state/source_empty_state';
-import { datasetRequiresExplicitRun } from '../../../../application/utils/requires_explicit_run';
-import { useEditorRef } from '../../../../application/hooks';
-import { runEditorQuery } from '../../../../application/utils/run_editor_query';
+import { useExplicitRunEmptyState } from '../../../../application/utils/use_explicit_run_empty_state';
 
 export const BottomRightContainer = () => {
   const dispatch = useDispatch();
   const { dataset } = useDatasetContext();
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const flavorId = useFlavorId();
-  const editorRef = useEditorRef();
 
   const onRefresh = () => {
     if (services) {
@@ -46,18 +43,10 @@ export const BottomRightContainer = () => {
   };
 
   const query = useSelector((state: RootState) => state.query);
-  const requiresExplicitRun =
-    flavorId === ExploreFlavor.Logs &&
-    datasetRequiresExplicitRun(services?.data?.query?.queryString, query?.dataset);
   // The empty state's Update for an explicit-run dataset runs what is typed in the editor, as
   // TopNav's Update does: its query is only staged there, not committed.
-  const onUninitializedRefresh = () => {
-    if (!services || !requiresExplicitRun) {
-      onRefresh();
-      return;
-    }
-    runEditorQuery(dispatch, services, editorRef);
-  };
+  const { requiresExplicitRun, onRefresh: onUninitializedRefresh } =
+    useExplicitRunEmptyState(onRefresh);
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
   });
