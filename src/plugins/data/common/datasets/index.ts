@@ -21,7 +21,9 @@ export {
 export { datasetTypeRequiresExplicitRun } from './requires_explicit_run';
 export {
   extractPPLSourceIndex,
+  isPPLMultisearchQuery,
   pplSourceDiffersFromDataset,
+  stripLeadingPipeBeforeFirstCommand,
   PPLSourceTimeFieldChecker,
   getPPLSourceTimeFieldChecker,
 } from './ppl_source_utils';

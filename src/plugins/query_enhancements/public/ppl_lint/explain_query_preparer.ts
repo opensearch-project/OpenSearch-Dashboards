@@ -5,6 +5,7 @@
 
 import type { PrepareExplainQuery } from '@osd/monaco';
 import { DataPublicPluginStart, IIndexPattern, Query, UI_SETTINGS } from '../../../data/public';
+import { isPPLMultisearchQuery, stripLeadingPipeBeforeFirstCommand } from '../../../data/common';
 import { IUiSettingsClient } from '../../../../core/public';
 import { isPPLSearchQuery } from '../../common';
 import { PPLFilterUtils } from '../search/filters';
@@ -17,11 +18,6 @@ import { PPLFilterUtils } from '../search/filters';
 const FILTER_MANAGER_SUPPORTED_APP_NAMES = ['dashboards'];
 
 const INDEX_PATTERN_DATASET_TYPES = ['INDEXES', 'INDEX_PATTERN'];
-
-// Mirrors explore's `addPPLSourceClause`: the PPL API accepts an optional leading `|` before a
-// command that must open the query, and prepending a source would push it out of first position.
-const LEADING_PIPE_BEFORE_FIRST_COMMAND =
-  /^\s*\|\s*(?=(?:search\s+)?source\s*=|describe\s|show\s|multisearch\b)/i;
 
 interface PreparerServices {
   data: DataPublicPluginStart;
@@ -64,9 +60,9 @@ function backtickWrapSource(queryString: string): string {
  * an existing unquoted source clause, which the host also rewrites before executing.
  */
 function prependSource(rawQuery: string, dataset: Query['dataset']): string {
-  const raw = rawQuery.replace(LEADING_PIPE_BEFORE_FIRST_COMMAND, '');
+  const raw = stripLeadingPipeBeforeFirstCommand(rawQuery);
   const lower = raw.toLowerCase();
-  if (/^\s*multisearch\b/.test(lower)) {
+  if (isPPLMultisearchQuery(raw)) {
     return raw;
   }
   const hasSource = /^[^|]*\bsource\s*=/.test(lower);

@@ -22,16 +22,37 @@ export interface PPLSourceCheckDataset {
   dataSource?: { id?: string };
 }
 
+// The PPL API accepts an optional leading `|` before a command that must open the query.
+const LEADING_PIPE_BEFORE_FIRST_COMMAND =
+  /^\s*\|\s*(?=(?:search\s+)?source\s*=|describe\b|show\b|multisearch\b)/i;
+
+/**
+ * Drops an optional leading `|` before `source=`, `search source=`, `describe`, `show` or
+ * `multisearch`, so prepending `source = <dataset>` cannot push that command out of first position.
+ * Any other leading-pipe query (`| where ...`) is returned unchanged.
+ */
+export const stripLeadingPipeBeforeFirstCommand = (queryString: string): string =>
+  queryString.replace(LEADING_PIPE_BEFORE_FIRST_COMMAND, '');
+
+/**
+ * True when the query opens with `multisearch`, optionally after a leading `|`. Its subsearches
+ * name their own sources, so callers must not prepend a source or rewrite it.
+ */
+export const isPPLMultisearchQuery = (queryString: string): boolean =>
+  /^\s*multisearch\b/i.test(stripLeadingPipeBeforeFirstCommand(queryString));
+
 /**
  * Extracts the index named after the first `source=` in a PPL query, stripped of surrounding
- * backticks/quotes. Returns `undefined` when no `source=` is found.
+ * backticks/quotes. Returns `undefined` when no `source=` is found, or for a `multisearch` query,
+ * which has no single source.
  *
  * Intentionally simple: it reads the first `source=` token only and does not resolve aliases or
- * handle multi-source/subquery forms. Aliases and cross-cluster names are resolved later by
+ * handle other multi-source/subquery forms. Aliases and cross-cluster names are resolved later by
  * {@link PPLSourceTimeFieldChecker}, which asks the cluster for the target's fields.
  */
 export const extractPPLSourceIndex = (queryString: string): string | undefined => {
-  const match = /\bsource\s*=\s*([`'"]?)([^\s`'"|,]+)\1/i.exec(queryString);
+  if (isPPLMultisearchQuery(queryString)) return undefined;
+  const match = /\bsource\s*=\s*([`'"]?)([^\s`'"|,\]]+)\1/i.exec(queryString);
   return match?.[2];
 };
 
