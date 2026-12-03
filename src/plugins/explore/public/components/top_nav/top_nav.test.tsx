@@ -9,6 +9,7 @@ import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { TopNav } from './top_nav';
+import type { SavedExplore } from '../../saved_explore';
 import { rootReducer } from '../../application/utils/state_management/store';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
@@ -67,7 +68,9 @@ jest.mock('./query_execution_button', () => ({
 
 const mockTopNavMenu = jest.fn((_props: any) => <div data-test-subj="top-nav-menu" />);
 
-const renderTopNav = (chromeVisible = true) => {
+const mockSetBreadcrumbs = jest.fn();
+
+const renderTopNav = (chromeVisible = true, savedExplore?: SavedExplore) => {
   const store = configureStore({ reducer: rootReducer });
   const dispatchSpy = jest.spyOn(store, 'dispatch');
   (useOpenSearchDashboards as jest.Mock).mockReturnValue({
@@ -81,7 +84,10 @@ const renderTopNav = (chromeVisible = true) => {
         },
       },
       navigation: { ui: { TopNavMenu: mockTopNavMenu } },
-      chrome: { getIsVisible$: () => new BehaviorSubject(chromeVisible) },
+      chrome: {
+        getIsVisible$: () => new BehaviorSubject(chromeVisible),
+        setBreadcrumbs: mockSetBreadcrumbs,
+      },
       osdUrlStateStorage: {},
       tabRegistry: { getTab: jest.fn() },
       http: {},
@@ -89,7 +95,7 @@ const renderTopNav = (chromeVisible = true) => {
   });
   render(
     <Provider store={store}>
-      <TopNav />
+      <TopNav savedExplore={savedExplore} />
     </Provider>
   );
   const menuProps = mockTopNavMenu.mock.calls[mockTopNavMenu.mock.calls.length - 1][0];
@@ -101,6 +107,16 @@ const renderTopNav = (chromeVisible = true) => {
 describe('TopNav', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('names a new search by its flavor in the breadcrumb, instead of the app title fallback', () => {
+    renderTopNav();
+    expect(mockSetBreadcrumbs).toHaveBeenCalledWith([{ text: 'Logs' }]);
+  });
+
+  it("leaves a saved search's crumbs to the saved search", () => {
+    renderTopNav(true, { id: 'saved-1', title: 'Errors' } as SavedExplore);
+    expect(mockSetBreadcrumbs).not.toHaveBeenCalled();
   });
 
   it('supplies its own run/stop control and leaves cancelling out of the search bar', () => {
