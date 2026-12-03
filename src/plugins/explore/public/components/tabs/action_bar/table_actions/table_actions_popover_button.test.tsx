@@ -139,6 +139,17 @@ describe('TableActionsPopoverButton', () => {
     expect(screen.getByTestId('exploreExpandAllJsonInfo')).toBeInTheDocument();
   });
 
+  it('states the JSON tree limits in the Expand all tooltip', async () => {
+    renderWithState({ showJsonFormat: true });
+    fireEvent.click(screen.getByTestId('exploreTableActionsButton'));
+    fireEvent.mouseOver(screen.getByTestId('exploreExpandAllJsonInfo'));
+    expect(
+      await screen.findByText(
+        'Opens up to 15 levels of each JSON tree. An object or array over 1,000 characters of its own starts closed, and a whole field value over 50,000 characters opens only its top level'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('shows both JSON switches on and turns each one off', () => {
     const store = renderWithState({ showJsonFormat: true, expandAllJson: true });
     fireEvent.click(screen.getByTestId('exploreTableActionsButton'));

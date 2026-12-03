@@ -168,23 +168,23 @@ const leafText = (value: unknown) =>
       ? value.source
       : String(value);
 
+// The Expand all tooltip in table_actions_popover_button.tsx reads the three limits below.
+
 // A branch below the root opens by itself, through Expand all, the expanded document or a
 // search match, only while its own entries fit in this many characters, with each nested branch
 // counted as {} or []. So one long value keeps only its own branch closed, and a wide branch stays
 // closed however short each entry is.
-const MAX_BRANCH_CHARS_TO_AUTO_OPEN = 1000;
+export const MAX_BRANCH_CHARS_TO_AUTO_OPEN = 1000;
 
 // Expand all, the expanded document and a search match open at most this many levels by
 // themselves, the root as level 1. A deeper branch opens on a click, one level at a time, so a
-// value thousands of levels deep never mounts every level at once. The Expand all tooltip and the
-// expandAllJson doc in ui_slice.ts state this number too.
-const MAX_LEVELS_TO_AUTO_OPEN = 15;
+// value thousands of levels deep never mounts every level at once.
+export const MAX_LEVELS_TO_AUTO_OPEN = 15;
 
 // A raw string longer than this many characters opens only its root by itself. The branch limit
 // above bounds one branch and the level limit bounds only depth, so neither bounds how many nodes
-// the tree mounts. A click opens that branch only. The Expand all tooltip and the expandAllJson
-// doc in ui_slice.ts state this number too.
-const MAX_RAW_CHARS_TO_AUTO_OPEN = 50000;
+// the tree mounts. A click opens that branch only.
+export const MAX_RAW_CHARS_TO_AUTO_OPEN = 50000;
 
 const ownEntriesFit = (branch: JsonObjectOrArray) => {
   const isArray = Array.isArray(branch);

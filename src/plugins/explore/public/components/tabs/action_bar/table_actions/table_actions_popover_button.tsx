@@ -33,6 +33,11 @@ import {
   setWrapCellText,
 } from '../../../../application/utils/state_management/slices';
 import { isOnTracesPage } from '../../../data_table/table_cell/trace_utils/trace_utils';
+import {
+  MAX_BRANCH_CHARS_TO_AUTO_OPEN,
+  MAX_LEVELS_TO_AUTO_OPEN,
+  MAX_RAW_CHARS_TO_AUTO_OPEN,
+} from '../../../json_tree/json_tree';
 
 /**
  * Overflow menu for the settings that change how the results table renders.
@@ -211,7 +216,12 @@ export const TableActionsPopoverButton = () => {
                   })}
                   content={i18n.translate('explore.discover.expandAllJsonInfo', {
                     defaultMessage:
-                      'Opens up to 15 levels of each JSON tree. An object or array over 1,000 characters of its own starts closed, and a whole field value over 50,000 characters opens only its top level',
+                      'Opens up to {levels, number} levels of each JSON tree. An object or array over {branchChars, number} characters of its own starts closed, and a whole field value over {rawChars, number} characters opens only its top level',
+                    values: {
+                      levels: MAX_LEVELS_TO_AUTO_OPEN,
+                      branchChars: MAX_BRANCH_CHARS_TO_AUTO_OPEN,
+                      rawChars: MAX_RAW_CHARS_TO_AUTO_OPEN,
+                    },
                   })}
                   iconProps={{
                     // @ts-expect-error TS2353 iconProps is typed as Omit<unknown, 'type'> in this EUI version

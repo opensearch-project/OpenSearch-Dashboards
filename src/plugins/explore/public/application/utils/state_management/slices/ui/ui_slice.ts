@@ -21,8 +21,10 @@ export interface UIState {
    */
   showJsonFormat?: boolean;
   /**
-   * Opens up to 15 levels of each JSON tree in the table, or only the top level of a whole field
-   * value over 50,000 characters. Only applies while showJsonFormat is on.
+   * Opens up to MAX_LEVELS_TO_AUTO_OPEN levels of each JSON tree in the table, each branch only
+   * while it fits MAX_BRANCH_CHARS_TO_AUTO_OPEN, and only the root of a whole field value over
+   * MAX_RAW_CHARS_TO_AUTO_OPEN, all in components/json_tree/json_tree.tsx. Only applies while
+   * showJsonFormat is on.
    */
   expandAllJson?: boolean;
   metricsPageMode?: 'explore' | 'query';
