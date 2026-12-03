@@ -5,7 +5,7 @@
 
 import './query_warnings_callout.scss';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { i18n } from '@osd/i18n';
 import {
   EuiBadge,
@@ -16,7 +16,6 @@ import {
   EuiHorizontalRule,
   EuiIcon,
   EuiLink,
-  EuiPanel,
   EuiPopover,
   EuiTitle,
   EuiSpacer,
@@ -44,8 +43,8 @@ const dismissLabel = i18n.translate('explore.queryWarnings.dismiss', {
   defaultMessage: 'Dismiss',
 });
 
-const countsMayBeLow = i18n.translate('explore.queryWarnings.countsMayBeLow', {
-  defaultMessage: 'Counts may be lower than the actual values.',
+const valuesMayBeIncomplete = i18n.translate('explore.queryWarnings.valuesMayBeIncomplete', {
+  defaultMessage: 'Counts and aggregate values may be incomplete.',
 });
 
 const shardsLabel = i18n.translate('explore.queryWarnings.shards', {
@@ -65,15 +64,17 @@ export const summaryOf = (warning: QueryWarning): string =>
     ? (warning.message ?? '').replace(/^\s*results are partial:\s*/i, '')
     : (warning.message ?? '');
 
+const SHARD_COUNTS =
+  /^_shards: total (\d+), successful (\d+), skipped (\d+), failed (\d+)(; timed_out: true)?/;
+
 /**
  * Reads the shard counts out of the backend detail, which starts
  * "_shards: total 4, successful 3, skipped 0, failed 1" and may continue with
- * "; timed_out: true" and "; failures: [...]". Returns undefined for any other shape.
+ * "; timed_out: true", "; failures: [...]" or "; _clusters: ...". Returns undefined for any other
+ * shape.
  */
 export const shardCountsOf = (detail?: string): string | undefined => {
-  const shards = detail?.match(
-    /^_shards: total (\d+), successful (\d+), skipped (\d+), failed (\d+)(; timed_out: true)?/
-  );
+  const shards = detail?.match(SHARD_COUNTS);
   if (!shards) return undefined;
   const [, total, successful, skipped, failed, timedOut] = shards;
   const parts = [
@@ -119,14 +120,27 @@ export const shardCountsOf = (detail?: string): string | undefined => {
   return parts.join(', ');
 };
 
-/** The raw detail is worth a click when it says more than the shard counts already shown. */
-const hasErrorDetails = (detail?: string): boolean =>
-  !!detail && (!shardCountsOf(detail) || detail.includes('; failures: '));
+/**
+ * The raw detail is shown when it says more than the shard counts row: failure reasons, skipped
+ * clusters, or a shape the counts can't be read from.
+ */
+export const hasMoreDetail = (detail?: string): boolean => {
+  if (!detail) return false;
+  const shards = detail.match(SHARD_COUNTS);
+  return !shards || detail.slice(shards[0].length).trim() !== '';
+};
 
 const keyOf = (w: QueryWarning) => `${w.type}\u0000${w.message}\u0000${w.detail ?? ''}`;
 
 export const distinctWarnings = (warnings?: QueryWarning[]): QueryWarning[] =>
   Array.from(new Map((warnings ?? []).map((w) => [keyOf(w), w])).values());
+
+/** Warnings grouped by type, in first-seen order, so each type's title shows once. */
+const byType = (warnings: QueryWarning[]): Array<[string, QueryWarning[]]> => {
+  const groups = new Map<string, QueryWarning[]>();
+  warnings.forEach((w) => groups.set(w.type, [...(groups.get(w.type) ?? []), w]));
+  return Array.from(groups.entries());
+};
 
 /** Whether the result is incomplete, so a count shown for it shouldn't read as complete. */
 export const hasPartialResult = (warnings?: QueryWarning[]): boolean =>
@@ -140,7 +154,7 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
       <EuiText size="s">
         <p>
           {summaryOf(warning)}
-          {warning.type === PARTIAL_RESULT_TYPE ? ` ${countsMayBeLow}` : ''}
+          {warning.type === PARTIAL_RESULT_TYPE ? ` ${valuesMayBeIncomplete}` : ''}
         </p>
       </EuiText>
       {counts ? (
@@ -163,7 +177,7 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
           </EuiFlexGroup>
         </>
       ) : null}
-      {hasErrorDetails(warning.detail) ? (
+      {hasMoreDetail(warning.detail) ? (
         <>
           <EuiHorizontalRule margin="s" className="exploreQueryWarnings__rule" />
           <EuiCodeBlock
@@ -181,7 +195,7 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
   );
 };
 
-/** Popover body: the cause, the shard counts and, when a shard failed, the raw detail. */
+/** Popover body: the cause, the shard counts and, when it says more, the raw detail. */
 export const QueryWarningsDetails: React.FC<{ warnings: QueryWarning[] }> = ({ warnings }) => {
   const distinct = distinctWarnings(warnings);
   return (
@@ -235,18 +249,16 @@ interface QueryWarningsCalloutProps {
  * leaves the "Partial" badge on the stats line.
  */
 export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warnings }) => {
-  const [dismissed, setDismissed] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-
   const distinct = distinctWarnings(warnings);
   const hasWarnings = distinct.length > 0;
-  // Keyed on content, not the array: a streamed result delivers the same warnings in a new array
-  // on every poll, which must not reopen a dismissed line or close an open Details.
+  // State is tied to the warnings' content, not the array: a streamed result delivers the same
+  // warnings in a new array on every poll, which must not reopen a dismissed line or close an open
+  // Details. New content simply doesn't match the stored key, so it starts fresh in the same render.
   const contentKey = distinct.map(keyOf).join('\u0001');
-  useEffect(() => {
-    setDismissed(false);
-    setDetailsOpen(false);
-  }, [contentKey]);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const dismissed = dismissedKey === contentKey;
+  const detailsOpen = openKey === contentKey;
 
   if (!hasWarnings || dismissed) {
     return null;
@@ -254,37 +266,37 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
 
   return (
     <>
-      <EuiPanel
-        color="transparent"
-        paddingSize="none"
-        grow={false}
-        hasShadow={false}
-        hasBorder={false}
-        borderRadius="none"
+      <div
         className="exploreQueryWarnings__line"
         role="status"
         data-test-subj="queryWarningsCallout"
       >
-        <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
+        <EuiFlexGroup
+          gutterSize="s"
+          alignItems="center"
+          responsive={false}
+          className="exploreQueryWarnings__row"
+        >
           <EuiFlexItem grow={false}>
             <EuiIcon type="alert" className="exploreQueryWarnings__icon" />
           </EuiFlexItem>
           <EuiFlexItem className="exploreQueryWarnings__text">
             <EuiText size="s">
-              {distinct.map((warning, i) => (
-                <React.Fragment key={keyOf(warning)}>
-                  {i > 0 ? ' ' : null}
-                  <strong className="exploreQueryWarnings__title">
-                    {titleForType(warning.type)}
-                  </strong>
-                  <span className="exploreQueryWarnings__summary">{summaryOf(warning)}</span>
+              {byType(distinct).map(([type, group]) => (
+                <React.Fragment key={type}>
+                  <strong className="exploreQueryWarnings__title">{titleForType(type)}</strong>
+                  {group.map((warning) => (
+                    <span key={keyOf(warning)} className="exploreQueryWarnings__summary">
+                      {summaryOf(warning)}
+                    </span>
+                  ))}
                 </React.Fragment>
               ))}
               <DetailsPopover
                 warnings={distinct}
                 testSubj="queryWarningsDetailsPopover"
                 isOpen={detailsOpen}
-                setIsOpen={setDetailsOpen}
+                setIsOpen={(open) => setOpenKey(open ? contentKey : null)}
                 button={(toggle, isOpen) => (
                   <EuiLink
                     onClick={toggle}
@@ -304,19 +316,22 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
               color="text"
               size="xs"
               aria-label={dismissLabel}
-              onClick={() => setDismissed(true)}
+              onClick={() => setDismissedKey(contentKey)}
               data-test-subj="queryWarningsDismiss"
             />
           </EuiFlexItem>
         </EuiFlexGroup>
-      </EuiPanel>
+      </div>
       <EuiSpacer size="xs" />
     </>
   );
 };
 
 /** "Partial" badge for a stats line; it opens the warning details under itself. */
-export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[] }> = ({ warnings }) => {
+export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[]; className?: string }> = ({
+  warnings,
+  className,
+}) => {
   if (!hasPartialResult(warnings)) return null;
   return (
     <DetailsPopover
@@ -326,7 +341,7 @@ export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[] }> = ({ wa
         <EuiBadge
           color="hollow"
           iconType="alert"
-          className="dscResultCount__partial exploreQueryWarnings__badge"
+          className={['exploreQueryWarnings__badge', className].filter(Boolean).join(' ')}
           onClick={toggle}
           onClickAriaLabel={i18n.translate('explore.queryWarnings.partialBadgeAriaLabel', {
             defaultMessage: 'Show partial result details',

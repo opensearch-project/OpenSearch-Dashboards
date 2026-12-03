@@ -25,12 +25,12 @@ $exploreQueryWarningsRule: lightOrDarkTheme(
   padding: $euiSizeXS $euiSizeS $euiSizeXS $euiSizeM;
   display: flex;
   align-items: center;
+  background-color: $exploreQueryWarningsBg;
+  border-left: $euiBorderWidthThick * 2 solid $exploreQueryWarningsBorder;
+}
 
-  // Doubled so it outranks the panel's own background and border reset.
-  &#{&} {
-    background-color: $exploreQueryWarningsBg;
-    border-left: $euiBorderWidthThick * 2 solid $exploreQueryWarningsBorder;
-  }
+.exploreQueryWarnings__row {
+  flex-grow: 1;
 }
 
 .exploreQueryWarnings__icon {
@@ -58,32 +58,32 @@ $exploreQueryWarningsRule: lightOrDarkTheme(
 }
 
 .exploreQueryWarnings__details {
-  width: 340px;
+  width: $euiSizeXXL * 8.5;
   color: $euiTextColor;
 }
 
 .exploreQueryWarnings__shardsLabel {
-  width: 80px;
+  width: $euiSizeXXL * 2;
 }
 
-.exploreQueryWarnings__errors#{&}.exploreQueryWarnings__errors {
+// The class is repeated to outrank the OUI component's own background, which it replaces.
+.exploreQueryWarnings__errors.exploreQueryWarnings__errors {
   background-color: $exploreQueryWarningsCodeBg;
-  border-radius: 6px;
+  border-radius: $euiBorderRadius * 1.5;
   overflow: hidden;
 }
 
-.exploreQueryWarnings__badge#{&}.exploreQueryWarnings__badge {
+.exploreQueryWarnings__rule.exploreQueryWarnings__rule {
+  background-color: $exploreQueryWarningsRule;
+}
+
+.exploreQueryWarnings__badge.exploreQueryWarnings__badge {
   background-color: $exploreQueryWarningsBg;
   border-color: $exploreQueryWarningsBadgeBorder;
   color: $exploreQueryWarningsInk;
   font-weight: $euiFontWeightSemiBold;
 
-  .exploreQueryWarnings__icon,
   svg {
     fill: $exploreQueryWarningsInk;
   }
-}
-
-.exploreQueryWarnings__rule#{&}.exploreQueryWarnings__rule {
-  background-color: $exploreQueryWarningsRule;
 }

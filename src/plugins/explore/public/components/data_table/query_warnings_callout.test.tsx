@@ -9,6 +9,7 @@ import {
   PartialResultBadge,
   PartialResultIcon,
   QueryWarningsCallout,
+  hasMoreDetail,
   hasPartialResult,
   shardCountsOf,
   summaryOf,
@@ -25,6 +26,13 @@ const unavailableShard = {
   type: 'PARTIAL_RESULT',
   message: 'Results are partial: 1 of 2 shards did not return data.',
   detail: '_shards: total 2, successful 1, skipped 0, failed 0',
+};
+
+const skippedCluster = {
+  type: 'PARTIAL_RESULT',
+  message: 'Results are partial: 1 of 2 clusters was skipped.',
+  detail:
+    '_shards: total 1, successful 1, skipped 0, failed 0; _clusters: total 2, successful 1, skipped 1',
 };
 
 describe('QueryWarningsCallout', () => {
@@ -44,7 +52,7 @@ describe('QueryWarningsCallout', () => {
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
     expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
     expect(
-      screen.getByText('1 of 4 shards failed. Counts may be lower than the actual values.')
+      screen.getByText('1 of 4 shards failed. Counts and aggregate values may be incomplete.')
     ).toBeInTheDocument();
     expect(screen.getByText('4 total, 3 successful, 1 failed')).toBeInTheDocument();
 
@@ -109,6 +117,29 @@ describe('QueryWarningsCallout', () => {
     expect(screen.getByText(/Results are partial: notice\./)).toBeInTheDocument();
   });
 
+  it('shows the title once per type, with each summary after it', () => {
+    render(
+      <QueryWarningsCallout
+        warnings={[
+          shardFailure,
+          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 2 clusters was skipped.' },
+        ]}
+      />
+    );
+    expect(screen.getAllByText('Partial results')).toHaveLength(1);
+    expect(screen.getByText('1 of 4 shards failed.')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 clusters was skipped.')).toBeInTheDocument();
+  });
+
+  it('shows the skipped clusters behind complete-looking shard counts', () => {
+    render(<QueryWarningsCallout warnings={[skippedCluster]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsToggle'));
+    expect(screen.getByText('1 total, 1 successful, 0 failed')).toBeInTheDocument();
+    expect(screen.getByTestId('queryWarningsErrors')).toHaveTextContent(
+      '_clusters: total 2, successful 1, skipped 1'
+    );
+  });
+
   it('renders a single line and collapses duplicate warnings', () => {
     render(<QueryWarningsCallout warnings={[shardFailure, { ...shardFailure }]} />);
     expect(screen.getAllByTestId('queryWarningsCallout')).toHaveLength(1);
@@ -116,7 +147,25 @@ describe('QueryWarningsCallout', () => {
   });
 });
 
+describe('hasMoreDetail', () => {
+  it('is true when anything follows the shard counts, or they cannot be read', () => {
+    expect(hasMoreDetail(unavailableShard.detail)).toBe(false);
+    expect(
+      hasMoreDetail('_shards: total 3, successful 2, skipped 0, failed 0; timed_out: true')
+    ).toBe(false);
+    expect(hasMoreDetail(shardFailure.detail)).toBe(true);
+    expect(hasMoreDetail(skippedCluster.detail)).toBe(true);
+    expect(hasMoreDetail('clusters total 2, skipped 1')).toBe(true);
+    expect(hasMoreDetail(undefined)).toBe(false);
+  });
+});
+
 describe('PartialResultBadge', () => {
+  it('carries the class the caller passes in', () => {
+    render(<PartialResultBadge warnings={[shardFailure]} className="callerClass" />);
+    expect(screen.getByTestId('explorePartialResultBadge')).toHaveClass('callerClass');
+  });
+
   it('renders nothing for a complete result', () => {
     const { container } = render(<PartialResultBadge warnings={[]} />);
     expect(container).toBeEmptyDOMElement();
@@ -194,7 +243,7 @@ describe('shardCountsOf', () => {
   });
 
   it('returns undefined for a detail in another shape', () => {
-    expect(shardCountsOf('clusters: total 2, skipped 1')).toBeUndefined();
+    expect(shardCountsOf('clusters total 2, skipped 1')).toBeUndefined();
     expect(shardCountsOf(undefined)).toBeUndefined();
   });
 });

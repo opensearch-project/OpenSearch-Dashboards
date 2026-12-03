@@ -197,7 +197,7 @@ export function HitsCounter({
         </EuiFlexItem>
         {hasPartialResult(warnings) && (
           <EuiFlexItem grow={false}>
-            <PartialResultBadge warnings={warnings} />
+            <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
           </EuiFlexItem>
         )}
         {isNonTimeSeries && (
