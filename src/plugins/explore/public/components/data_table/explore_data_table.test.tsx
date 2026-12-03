@@ -3,11 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import * as useFlavorHooks from '../../helpers/use_flavor_id/use_flavor_id';
 import { ExploreDataTable } from './explore_data_table';
+import {
+  setExpandAllJson,
+  setShowJsonFormat,
+  setWrapCellText,
+  UIState,
+} from '../../application/utils/state_management/slices';
 import {
   legacyReducer,
   uiReducer,
@@ -72,10 +78,25 @@ jest.mock('../../application/legacy/discover/opensearch_dashboards_services', ()
   })),
 }));
 
+// The props the last DataTable render got, so a test can read the row layout key and call
+// scrollContainerBy.
+let mockLastDataTableProps: any;
 jest.mock('./data_table', () => ({
-  DataTable: ({ rows }: { rows: any[] }) => (
-    <div data-test-subj="data-table">Data Table with {rows.length} rows</div>
-  ),
+  DataTable: (props: { rows: any[] }) => {
+    mockLastDataTableProps = props;
+    // Reads the Table settings the way the cells do, so the test can see what reaches them.
+    const { useContext } = jest.requireActual('react');
+    const { JsonTreeSettingsContext } = jest.requireActual('../json_tree/json_tree');
+    const { showJsonFormat, expandAllJson } = useContext(JsonTreeSettingsContext);
+    return (
+      <div
+        data-test-subj="data-table"
+        data-json-tree-settings={`${showJsonFormat},${expandAllJson}`}
+      >
+        Data Table with {props.rows.length} rows
+      </div>
+    );
+  },
 }));
 
 jest.mock('../../helpers/view_component_utils/filter_columns', () => ({
@@ -115,7 +136,7 @@ const fullTestResult = {
 };
 
 describe('ExploreDataTable', () => {
-  const createMockStore = (hasResults = true) => {
+  const createMockStore = (hasResults = true, uiState: Partial<UIState> = {}) => {
     if (hasResults) {
       resultsCache.set('test-cache-key', fullTestResult as any);
     }
@@ -140,6 +161,7 @@ describe('ExploreDataTable', () => {
         ui: {
           activeTabId: 'logs',
           showHistogram: true,
+          ...uiState,
         },
         query: {
           query: 'source=logs',
@@ -179,6 +201,69 @@ describe('ExploreDataTable', () => {
 
   afterEach(() => {
     clearResultsCache();
+  });
+
+  const drawnSettings = () => screen.getByTestId('data-table').dataset.jsonTreeSettings;
+
+  it('passes both JSON switches from the store to the cells, each off by default', () => {
+    const store = createMockStore();
+    render(
+      <Provider store={store}>
+        <ExploreDataTable />
+      </Provider>
+    );
+    expect(drawnSettings()).toBe('false,false');
+
+    act(() => {
+      store.dispatch(setShowJsonFormat(true));
+    });
+    expect(drawnSettings()).toBe('true,false');
+    act(() => {
+      store.dispatch(setExpandAllJson(true));
+    });
+    expect(drawnSettings()).toBe('true,true');
+    act(() => {
+      store.dispatch(setShowJsonFormat(false));
+    });
+    expect(drawnSettings()).toBe('false,true');
+  });
+
+  it('gives the table a new row layout key when a JSON switch changes, and keeps it otherwise', () => {
+    const store = createMockStore(true, { showJsonFormat: true });
+    render(
+      <Provider store={store}>
+        <ExploreDataTable />
+      </Provider>
+    );
+    const keyAtStart = mockLastDataTableProps.rowLayoutKey;
+
+    act(() => {
+      store.dispatch(setWrapCellText(true));
+    });
+    expect(mockLastDataTableProps.rowLayoutKey).toBe(keyAtStart);
+
+    act(() => {
+      store.dispatch(setExpandAllJson(true));
+    });
+    const keyAfterExpandAll = mockLastDataTableProps.rowLayoutKey;
+    expect(keyAfterExpandAll).not.toBe(keyAtStart);
+
+    act(() => {
+      store.dispatch(setShowJsonFormat(false));
+    });
+    expect(mockLastDataTableProps.rowLayoutKey).not.toBe(keyAfterExpandAll);
+  });
+
+  it('scrolls its container by the amount the table asks for', () => {
+    renderComponent();
+    const container = screen.getByTestId('discoverTable');
+    container.scrollTop = 1000;
+
+    act(() => {
+      mockLastDataTableProps.scrollContainerBy(-930);
+    });
+
+    expect(container.scrollTop).toBe(70);
   });
 
   it('renders the explore data table container', () => {
