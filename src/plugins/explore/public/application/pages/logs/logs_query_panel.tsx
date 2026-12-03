@@ -15,7 +15,7 @@ import { QueryPanelGeneratedQuery } from '../../../components/query_panel/query_
 import { usePPLExecuteQueryAction } from '../../../components/query_panel/actions/ppl_execute_query_action';
 import { usePPLLintFixAction } from '../../../components/query_panel/actions/ppl_lint_fix_action';
 import { useEditorRef, useEditorText, useSetEditorTextWithQuery } from '../../../application/hooks';
-import { useStreamingStatus } from '../../../components/streaming/use_streaming_status';
+import { usePageStreamingStatus } from '../../../components/streaming/use_streaming_status';
 import {
   StreamingAnnouncer,
   StreamingProgressBar,
@@ -109,7 +109,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   const queryIsLoading = useSelector(selectIsLoading);
   const promptToQueryIsLoading = useSelector(selectPromptToQueryIsLoading);
   const isLoading = queryIsLoading || promptToQueryIsLoading;
-  const { streaming, isPolling: isStreaming } = useStreamingStatus();
+  const { streaming, isPolling: isStreaming } = usePageStreamingStatus();
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const reduxQuery = useSelector(selectQueryString);
   const queryProgress = useSelector(selectQueryProgress);
