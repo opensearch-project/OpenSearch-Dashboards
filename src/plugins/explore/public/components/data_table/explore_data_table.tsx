@@ -6,7 +6,7 @@
 import './explore_data_table.scss';
 
 import { i18n } from '@osd/i18n';
-import { useCallback, useLayoutEffect, useMemo, useRef, memo } from 'react';
+import { useCallback, useMemo, useRef, memo } from 'react';
 import { EuiFlexGroup, EuiFlexItem } from '@elastic/eui';
 import { useDispatch, useSelector } from 'react-redux';
 import { ExploreFlavor, SAMPLE_SIZE_SETTING } from '../../../common';
@@ -32,26 +32,6 @@ import { useDatasetContext } from '../../application/context';
 import { addColumn, removeColumn } from '../../application/utils/state_management/slices';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { useDisplayedColumns } from '../../helpers/use_displayed_columns';
-
-// The CSS selectors below follow DataTable's markup in data_table.tsx and expanded_table_row.tsx.
-
-// Where rows start showing on screen, at the bottom of the main table's sticky column header.
-const visibleRowsTop = (container: HTMLElement) =>
-  container.querySelector('[data-test-subj="docTable"] > thead')?.getBoundingClientRect().bottom ??
-  container.getBoundingClientRect().top;
-
-// The row the reader is on, the first one still showing below the column header. A sliver of a pixel
-// or less does not count, since moving a row to the top on an earlier switch can leave one behind. An
-// expanded row counts as the log row it expands, so that log row stays in view above its details.
-const rowBeingRead = (container: HTMLElement | null) => {
-  if (!container) return undefined;
-  const cutoff = visibleRowsTop(container) + 1;
-  const row = Array.from(
-    container.querySelectorAll('[data-test-subj="docTable"] > tbody > tr')
-  ).find((candidate) => candidate.getBoundingClientRect().bottom > cutoff);
-  const detailsCell = row?.querySelector(':scope > [data-test-subj="osdDocTableDetailsParent"]');
-  return (detailsCell && row?.previousElementSibling) || row;
-};
 
 const ExploreDataTableComponent = () => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
@@ -101,22 +81,11 @@ const ExploreDataTableComponent = () => {
     }
   }, []);
 
-  // A JSON switch can change the height of every row, so the row being read is found before the
-  // cells redraw and moved to the top of the table after, before the browser paints. It is found
-  // during render, since that is the last point this component can still see the old layout.
-  const previousJsonTreeSettingsRef = useRef(jsonTreeSettings);
-  const rowToMoveToTopRef = useRef<Element>();
-  if (previousJsonTreeSettingsRef.current !== jsonTreeSettings) {
-    previousJsonTreeSettingsRef.current = jsonTreeSettings;
-    rowToMoveToTopRef.current = rowBeingRead(containerRef.current);
-  }
-  useLayoutEffect(() => {
-    const row = rowToMoveToTopRef.current;
-    const container = containerRef.current;
-    rowToMoveToTopRef.current = undefined;
-    if (!row?.isConnected || !container) return;
-    container.scrollTop += row.getBoundingClientRect().top - visibleRowsTop(container);
-  }, [jsonTreeSettings]);
+  const scrollContainerBy = useCallback((pixels: number) => {
+    if (containerRef.current) {
+      containerRef.current.scrollTop += pixels;
+    }
+  }, []);
 
   const docViewsRegistry = useMemo(() => getDocViewsRegistry(), []);
 
@@ -167,6 +136,8 @@ const ExploreDataTableComponent = () => {
               onRemoveColumn={onRemoveColumn}
               expandedTableHeader={expandedTableHeader}
               wrapCellText={wrapCellText}
+              rowLayoutKey={jsonTreeSettings}
+              scrollContainerBy={scrollContainerBy}
             />
           </JsonTreeSettingsContext.Provider>
         </EuiFlexItem>
