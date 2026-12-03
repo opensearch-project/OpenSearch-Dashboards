@@ -569,12 +569,108 @@ describe('JsonTree', () => {
     expect(openStates(container)).toEqual([true, true, true]);
   });
 
-  it('opens a matching branch that Show more adds', () => {
+  it('draws the page that holds the first match, and opens only the branch that holds it', () => {
     const raw = JSON.stringify(keyed('k', 60, (i) => ({ v: i === 55 ? 'deep' : 'x' })));
     const { container } = renderTree(raw, ['deep']);
-    expect(openKeys(container)).toEqual([]);
-    fireEvent.click(screen.getByText('Show 10 more'));
+    expect(
+      container.querySelectorAll('.exploreJsonTree > details > .exploreJsonTree__children > *')
+    ).toHaveLength(60);
     expect(openKeys(container)).toEqual(['k55']);
+    expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
+      'deep',
+    ]);
+    expect(screen.queryByText(/^Show \d+ more$/)).not.toBeInTheDocument();
+  });
+
+  it('shows a matching array element past the first page without a click', () => {
+    const raw = JSON.stringify({
+      items: Array.from({ length: 60 }, (_, i) => (i === 55 ? 'deep' : 'x')),
+    });
+    const { container } = renderTree(raw, ['deep']);
+    expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
+      'deep',
+    ]);
+    expect(screen.queryByText(/^Show \d+ more$/)).not.toBeInTheDocument();
+  });
+
+  it('draws only the pages up to the first match, with Show more for the rest', () => {
+    const raw = JSON.stringify(
+      Array.from({ length: 200 }, (_, i) => (i === 120 || i === 180 ? 'deep' : 'x'))
+    );
+    const { container } = renderTree(raw, ['deep']);
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(150);
+    expect(container.querySelectorAll('mark')).toHaveLength(1);
+
+    fireEvent.click(screen.getByText('Show 50 more'));
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(200);
+    expect(container.querySelectorAll('mark')).toHaveLength(2);
+  });
+
+  it('draws the page that holds a new search match on the same value', () => {
+    const raw = JSON.stringify(Array.from({ length: 120 }, (_, i) => `item${i}`));
+    const value = parseJsonObjectOrArray(raw)!;
+    const { container, rerender } = render(
+      <JsonTree value={value} raw={raw} highlightTerms={['item7']} />
+    );
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(50);
+
+    rerender(<JsonTree value={value} raw={raw} highlightTerms={['item110']} />);
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(120);
+    expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
+      'item110',
+    ]);
+  });
+
+  it.each([
+    [49, 50, 'Show 50 more'],
+    [50, 100, 'Show 20 more'],
+  ])('draws the page that holds a match at entry %i of 120', (index, drawn, showMore) => {
+    const raw = JSON.stringify(Array.from({ length: 120 }, (_, i) => (i === index ? 'deep' : 'x')));
+    const { container } = renderTree(raw, ['deep']);
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(drawn);
+    expect(container.querySelectorAll('mark')).toHaveLength(1);
+    expect(screen.getByText(showMore)).toBeInTheDocument();
+  });
+
+  it('draws the page that holds a key matching the search', () => {
+    const raw = JSON.stringify(keyed('k', 60, () => 'x'));
+    const { container } = renderTree(raw, ['k55']);
+    expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
+      'k55',
+    ]);
+  });
+
+  it('draws only the first page for a term that matches only an array index', () => {
+    const { container } = renderTree(JSON.stringify(Array.from({ length: 60 }, () => 'x')), ['55']);
+    expect(container.querySelectorAll('.exploreJsonTree__children > div')).toHaveLength(50);
+    expect(screen.getByText('Show 10 more')).toBeInTheDocument();
+  });
+
+  it('draws the first page again when the search moves to an earlier entry or clears', () => {
+    const raw = JSON.stringify(Array.from({ length: 120 }, (_, i) => `item${i}`));
+    const value = parseJsonObjectOrArray(raw)!;
+    const entries = () => container.querySelectorAll('.exploreJsonTree__children > div');
+    const { container, rerender } = render(
+      <JsonTree value={value} raw={raw} highlightTerms={['item110']} />
+    );
+    expect(entries()).toHaveLength(120);
+
+    rerender(<JsonTree value={value} raw={raw} highlightTerms={['item3']} />);
+    expect(entries()).toHaveLength(50);
+    rerender(<JsonTree value={value} raw={raw} />);
+    expect(entries()).toHaveLength(50);
+  });
+
+  it('draws the page that holds the match once the user opens a branch past 1,000 characters', async () => {
+    const raw = JSON.stringify({ a: keyed('k', 60, (i) => (i === 55 ? 'deep' : 'x'.repeat(20))) });
+    const { container } = renderTree(raw, ['deep']);
+    expect(openKeys(container)).toEqual([]);
+
+    fireEvent.click(summaryFor(container, 'a'));
+    await settle();
+    expect(Array.from(container.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual([
+      'deep',
+    ]);
   });
 
   it('opens the root in the expanded document even past 1,000 characters', () => {
@@ -777,6 +873,19 @@ describe('JsonTree around the 50,000 character raw limit', () => {
 
   it('keeps a branch that holds a search match closed on a raw string of 50,001 characters', () => {
     expect(openStates(renderTree(rawOfLength(50001), ['b']).container)).toEqual([true, false]);
+  });
+
+  it('draws only the first page of a branch whose match sits past it on a raw string over 50,000 characters', async () => {
+    const items = Array.from({ length: 60 }, (_, i) => (i === 55 ? 'deep' : 'x'));
+    const unpadded = JSON.stringify({ items, pad: '' }).length;
+    const raw = JSON.stringify({ items, pad: 'x'.repeat(50001 - unpadded) });
+    const { container } = renderTree(raw, ['deep']);
+
+    fireEvent.click(summaryFor(container, 'items'));
+    await settle();
+
+    expect(container.querySelectorAll('mark')).toHaveLength(0);
+    expect(screen.getByText('Show 10 more')).toBeInTheDocument();
   });
 
   it('counts the whitespace around the JSON toward the limit', () => {

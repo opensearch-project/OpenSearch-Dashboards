@@ -199,9 +199,8 @@ const ownEntriesFit = (branch: JsonObjectOrArray) => {
   return true;
 };
 
-// Whether a key or leaf anywhere inside the branch matches the search. It is true even when the
-// match sits past the first page of a branch, where the user reaches it through Show more. Order
-// does not matter here, so the keys are not sorted. A loop, so no depth overflows the call stack.
+// Whether a key or leaf anywhere inside the branch matches the search. Order does not matter here,
+// so the keys are not sorted. A loop, so no depth overflows the call stack.
 const containsMatch = (branch: JsonObjectOrArray, pattern: RegExp) => {
   const pending = [branch];
   for (let value = pending.pop(); value; value = pending.pop()) {
@@ -214,6 +213,16 @@ const containsMatch = (branch: JsonObjectOrArray, pattern: RegExp) => {
   }
   return false;
 };
+
+// Whether one entry of a branch is or holds a match. An array index is not a key, so it never
+// matches.
+const entryMatches = (key: string, child: unknown, inArray: boolean, pattern: RegExp) =>
+  (!inArray && key.search(pattern) !== -1) ||
+  (isObjectOrArray(child) ? containsMatch(child, pattern) : leafText(child).search(pattern) !== -1);
+
+// The search a branch draws pages for, so the entry with its first match is drawn. Only while the
+// raw string fits MAX_RAW_CHARS_TO_AUTO_OPEN, which bounds how many nodes the tree mounts.
+const FirstMatchPatternContext = createContext<RegExp | undefined>(undefined);
 
 const JsonTreeSummary = ({ name, value }: { name?: string; value: JsonObjectOrArray }) => {
   const [openingBracket, closingBracket] = bracketsOf(value);
@@ -251,12 +260,25 @@ interface JsonTreeChildrenProps {
 }
 
 // A branch draws this many entries at a time, so a wide branch costs at most this many nodes until
-// the user asks for more.
+// the user asks for more, or a search draws the pages up to its first match.
 const ENTRIES_PER_PAGE = 50;
 
 const JsonTreeChildren = ({ value, level, shouldStartOpen }: JsonTreeChildrenProps) => {
-  const [shownCount, setShownCount] = useState(ENTRIES_PER_PAGE);
+  const [pagesRequested, setPagesRequested] = useState(1);
   const entries = useMemo(() => entriesOf(value), [value]);
+  // A search draws pages up to the entry with its first match, and Show more adds pages after it.
+  const firstMatchPattern = useContext(FirstMatchPatternContext);
+  const firstMatchIndex = useMemo(() => {
+    if (!firstMatchPattern) return -1;
+    const inArray = Array.isArray(value);
+    return entries.findIndex(([key, child]) =>
+      entryMatches(key, child, inArray, firstMatchPattern)
+    );
+  }, [entries, value, firstMatchPattern]);
+  const pagesToFirstMatch =
+    firstMatchIndex === -1 ? 0 : Math.floor(firstMatchIndex / ENTRIES_PER_PAGE) + 1;
+  const pagesDrawn = Math.max(pagesRequested, pagesToFirstMatch);
+  const shownCount = pagesDrawn * ENTRIES_PER_PAGE;
   const nextPageSize = Math.min(ENTRIES_PER_PAGE, entries.length - shownCount);
   return (
     <>
@@ -274,7 +296,7 @@ const JsonTreeChildren = ({ value, level, shouldStartOpen }: JsonTreeChildrenPro
       {nextPageSize > 0 && (
         <div className="exploreJsonTree__showMore">
           <EuiLink
-            onClick={() => setShownCount(shownCount + ENTRIES_PER_PAGE)}
+            onClick={() => setPagesRequested(pagesDrawn + 1)}
             data-test-subj="exploreJsonTreeShowMore"
           >
             {i18n.translate('explore.jsonTree.showMore', {
@@ -380,19 +402,21 @@ export const JsonTree = ({
   return (
     <div className="exploreJsonTree" data-test-subj={dataTestSubj}>
       <HighlightPatternContext.Provider value={highlightPattern}>
-        {showRaw ? (
-          <div className="exploreJsonTree__raw">
-            <HighlightedText text={raw} />
-          </div>
-        ) : (
-          <JsonTreeNode
-            // Expand all redraws the tree, so every level, the root included, takes the new rule.
-            key={String(opensFittingBranches)}
-            value={value}
-            level={1}
-            shouldStartOpen={shouldStartOpen}
-          />
-        )}
+        <FirstMatchPatternContext.Provider value={rawFits ? highlightPattern : undefined}>
+          {showRaw ? (
+            <div className="exploreJsonTree__raw">
+              <HighlightedText text={raw} />
+            </div>
+          ) : (
+            <JsonTreeNode
+              // Expand all redraws the tree, so every level, the root included, takes the new rule.
+              key={String(opensFittingBranches)}
+              value={value}
+              level={1}
+              shouldStartOpen={shouldStartOpen}
+            />
+          )}
+        </FirstMatchPatternContext.Provider>
       </HighlightPatternContext.Provider>
       <EuiLink onClick={() => setShowRaw(!showRaw)} data-test-subj="exploreJsonTreeRawToggle">
         {showRaw
