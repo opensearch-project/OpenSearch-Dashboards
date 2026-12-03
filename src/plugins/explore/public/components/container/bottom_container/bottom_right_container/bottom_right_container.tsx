@@ -27,6 +27,7 @@ import { useFlavorId } from '../../../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../../../common';
 import { TraceAutoDetectCallout } from '../../../trace_auto_detect_callout';
 import { SourceEmptyState } from '../../../source_empty_state/source_empty_state';
+import { useExplicitRunEmptyState } from '../../../../application/utils/use_explicit_run_empty_state';
 
 export const BottomRightContainer = () => {
   const dispatch = useDispatch();
@@ -42,6 +43,10 @@ export const BottomRightContainer = () => {
   };
 
   const query = useSelector((state: RootState) => state.query);
+  // The empty state's Update for an explicit-run dataset runs what is typed in the editor, as
+  // TopNav's Update does: its query is only staged there, not committed.
+  const { requiresExplicitRun, onRefresh: onUninitializedRefresh } =
+    useExplicitRunEmptyState(onRefresh);
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
   });
@@ -99,7 +104,12 @@ export const BottomRightContainer = () => {
     }
 
     if (status === QueryExecutionStatus.UNINITIALIZED) {
-      return <DiscoverUninitialized onRefresh={onRefresh} />;
+      return (
+        <DiscoverUninitialized
+          onRefresh={onUninitializedRefresh}
+          requiresExplicitRun={requiresExplicitRun}
+        />
+      );
     }
 
     if (
@@ -137,7 +147,10 @@ export const BottomRightContainer = () => {
         dataset={query.dataset}
         data={services.data}
         flavor={flavorId}
-        onRefresh={onRefresh}
+        // A source's replacement for the "Start searching" prompt gets the prompt's own Update.
+        onRefresh={
+          status === QueryExecutionStatus.UNINITIALIZED ? onUninitializedRefresh : onRefresh
+        }
       >
         {results}
       </SourceEmptyState>
