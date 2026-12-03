@@ -137,7 +137,7 @@
     margin-top: 6px;
   }
 
-  // One 24px line, the height of OUI's extra small button, which the ghost buttons are.
+  // One compact line: 24px for the labels and pinned dropdowns, 28px for the groups and add buttons.
   .plqRow__label,
   .plqScope,
   .plqPinned__button,
@@ -156,10 +156,17 @@
     height: 30px;
   }
 
-  .plqGroup,
+  // The dashed add buttons sit in a row with the 28px groups, and match them.
   .plqGhostAdd.euiButtonEmpty {
-    height: 24px;
-    min-height: 24px;
+    height: 28px;
+    min-height: 28px;
+  }
+
+  // A group of chips (Where, Aggregations, Group by) is 28px: an 18px chip and its 20px add button
+  // need that. At 24px they were squeezed against the border.
+  .plqGroup {
+    height: 28px;
+    min-height: 28px;
   }
 
   .plqSearchBoxEditor {
