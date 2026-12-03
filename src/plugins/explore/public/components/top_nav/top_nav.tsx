@@ -292,6 +292,16 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
   // When chrome is hidden (e.g. `?embed=true`) the header portal isn't
   // rendered, so render the search bar + date picker inline instead.
   const isEmbedded = !useObservable(services.chrome.getIsVisible$(), true);
+
+  // A new (unsaved) search sets its own crumb, the flavor's name ("Logs"), so the trail reads
+  // "Workspace / Logs" rather than the chrome's fallback app title ("Overview"). A saved search's
+  // crumbs are set when it loads (`usePageInitialization`).
+  const newSearchCrumb = flavorId ? `${flavorId[0].toUpperCase()}${flavorId.slice(1)}` : '';
+  useEffect(() => {
+    if (savedExplore?.id || !newSearchCrumb) return;
+    services.chrome.setBreadcrumbs([{ text: newSearchCrumb }]);
+  }, [savedExplore?.id, newSearchCrumb, services.chrome]);
+
   const datePickerMode = isEmbedded
     ? TopNavMenuItemRenderType.IN_PLACE
     : showDatePicker && TopNavMenuItemRenderType.IN_PORTAL;
