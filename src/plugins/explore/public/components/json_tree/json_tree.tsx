@@ -10,6 +10,7 @@ import { escapeRegExp } from 'lodash';
 import { EuiLink } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import { parse } from '@osd/std';
+import { IndexPattern, DataView as Dataset } from 'src/plugins/data/public';
 
 type JsonObjectOrArray = Record<string, unknown> | unknown[];
 
@@ -68,6 +69,25 @@ export const JsonTreeSettingsContext = createContext<JsonTreeSettings>({
   showJsonFormat: false,
   expandAllJson: false,
 });
+
+// Whether the field shows the String format's text unchanged, the only text the tree replaces. Any
+// other format keeps its text, per field or from format:defaultTypeMap, and so does String with a
+// transform. A field the dataset does not list gets the default for strings, as formatHit does.
+// With no dataset yet, or one with no formatter lookup, the field counts as plain String.
+export const usesPlainStringFormatter = (
+  dataset: IndexPattern | Dataset | undefined,
+  fieldName: string
+): boolean => {
+  if (!dataset) return true;
+  if (typeof dataset.getFormatterForField !== 'function') return true;
+  const field = dataset.fields.getByName(fieldName) ?? { name: fieldName, type: 'string' };
+  const formatter = dataset.getFormatterForField(field);
+  // The field editor saves its None option as the string "false", which formats as plain text too.
+  const transform = formatter.param('transform');
+  return (
+    (formatter.type as { id?: string }).id === 'string' && (!transform || transform === 'false')
+  );
+};
 
 // The parsed tree for a raw field value, or undefined when Show as JSON format is off or the value
 // is not JSON, plus the search terms the formatter marked in its HTML. Shared by the data table

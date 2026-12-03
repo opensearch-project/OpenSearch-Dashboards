@@ -309,7 +309,7 @@ describe('DocViewTableRow', () => {
 
     it('keeps the formatted value for a field with a per-field format', () => {
       renderWithJsonFormatOn(
-        <DocViewTableRow {...defaultProps} valueRaw={jsonValue} hasFieldFormat={true} />
+        <DocViewTableRow {...defaultProps} valueRaw={jsonValue} keepsFormattedValue={true} />
       );
 
       const valueElement = screen.getByTestId('tableDocViewRow-test_field-value');

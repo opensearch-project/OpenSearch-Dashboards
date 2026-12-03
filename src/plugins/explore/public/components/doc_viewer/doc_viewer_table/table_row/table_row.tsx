@@ -23,9 +23,9 @@ export interface Props {
   // True when this field is the dataset's configured time field. Used, together with
   // the date-typed check, to suppress value filters (see below).
   isTimeField?: boolean;
-  // True when the index pattern sets a per-field format for this field. Such a field keeps the
-  // formatter's output and never draws as a JSON tree.
-  hasFieldFormat?: boolean;
+  // True when the row keeps the formatter's output and never draws a JSON tree, as for a field
+  // with any format but plain String.
+  keepsFormattedValue?: boolean;
   displayNoMappingWarning: boolean;
   displayUnderscoreWarning: boolean;
   isCollapsible: boolean;
@@ -43,7 +43,7 @@ export function DocViewTableRow({
   fieldMapping,
   fieldType,
   isTimeField,
-  hasFieldFormat,
+  keepsFormattedValue,
   displayNoMappingWarning,
   displayUnderscoreWarning,
   isCollapsible,
@@ -69,7 +69,7 @@ export function DocViewTableRow({
   const isDateField = fieldType === 'date' || fieldType === 'date_nanos';
   const disableValueFilter = isTimeField || isDateField;
   const { jsonTreeValue, highlightTerms } = useJsonTreeValue(
-    hasFieldFormat ? undefined : valueRaw,
+    keepsFormattedValue ? undefined : valueRaw,
     value
   );
 

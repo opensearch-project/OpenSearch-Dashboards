@@ -21,7 +21,7 @@ import {
   isDurationColumn,
 } from './trace_utils/trace_utils';
 import { LogActionMenu } from '../../log_action_menu';
-import { JsonTree, useJsonTreeValue } from '../../json_tree/json_tree';
+import { usesPlainStringFormatter, JsonTree, useJsonTreeValue } from '../../json_tree/json_tree';
 
 export interface ITableCellProps {
   /**
@@ -69,11 +69,12 @@ export const TableCellUI = ({
   // Prefer the explicitly-passed dataset; fall back to context for callers that
   // don't supply it.
   const dataset = datasetProp ?? contextDataset;
-  const hasFieldFormat = Boolean(dataset?.fieldFormatMap?.[columnId]);
-  // Time values, every traces-page column and a field with a per-field format keep the
-  // formatter's output.
+  // Time values, every traces-page column and a field with a format other than plain String keep
+  // the formatter's output.
+  const keepsFormattedValue =
+    isTimeField || isOnTracesPage || !usesPlainStringFormatter(dataset, columnId);
   const { jsonTreeValue, highlightTerms } = useJsonTreeValue(
-    isTimeField || isOnTracesPage || hasFieldFormat ? undefined : fieldMapping,
+    keepsFormattedValue ? undefined : fieldMapping,
     sanitizedCellValue
   );
 
