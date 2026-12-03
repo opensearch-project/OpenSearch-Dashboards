@@ -294,6 +294,134 @@ describe('DefaultDiscoverTable', () => {
     });
   });
 
+  describe('Row being read', () => {
+    // Renders two rows with wrapCellText off, then redraws them with a new rowLayoutKey and
+    // wrapCellText on, so a row's rect can tell whether the redraw has reached the page.
+    const renderTwoRows = () => {
+      const scrollContainerBy = jest.fn();
+      const tableFor = (rowLayoutKey: number, wrapCellText = false) => (
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTable
+            columns={mockColumns}
+            rows={mockRows.slice(0, 2)}
+            dataset={indexPatternMock}
+            sampleSize={2}
+            isShortDots={false}
+            docViewsRegistry={docViewsRegistry}
+            onFilter={jest.fn()}
+            wrapCellText={wrapCellText}
+            rowLayoutKey={rowLayoutKey}
+            scrollContainerBy={scrollContainerBy}
+          />
+        </IntlProvider>
+      );
+      const { container, rerender } = render(tableFor(1));
+      const table = container.querySelector('table') as HTMLTableElement;
+      // The sticky column header ends at 130 px on screen, so rows show from 130 px down.
+      (table.tHead as HTMLElement).getBoundingClientRect = () =>
+        ({ top: 100, bottom: 130 }) as DOMRect;
+      const hasRedrawn = () => table.classList.contains('explore-table--wrap');
+      // The rect is read on each call, so a row can report one place before the redraw and
+      // another after. A row a test does not place reports jsdom's zero rect, so it is skipped.
+      const placeRow = (index: number, rectFor: () => { top: number; bottom: number }) => {
+        table.tBodies[0].rows[index].getBoundingClientRect = () => rectFor() as DOMRect;
+      };
+      const redrawWithRowLayoutKey = (rowLayoutKey = 2) => rerender(tableFor(rowLayoutKey, true));
+      return { container, scrollContainerBy, placeRow, redrawWithRowLayoutKey, hasRedrawn };
+    };
+
+    it('moves the row being read to the top of the table when the row layout key changes', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey, hasRedrawn } = renderTwoRows();
+      // The second row sits right below the header, and the redraw grows the first row by 600 px.
+      const secondRowTop = () => (hasRedrawn() ? 730 : 130);
+      placeRow(0, () => ({ top: -400, bottom: secondRowTop() }));
+      placeRow(1, () => ({ top: secondRowTop(), bottom: secondRowTop() + 40 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledTimes(1);
+      expect(scrollContainerBy).toHaveBeenCalledWith(600);
+    });
+
+    it('ignores a sliver of a pixel or less that an earlier move left showing', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey, hasRedrawn } = renderTwoRows();
+      const secondRowTop = () => (hasRedrawn() ? 730.75 : 130.75);
+      placeRow(0, () => ({ top: -400, bottom: secondRowTop() }));
+      placeRow(1, () => ({ top: secondRowTop(), bottom: secondRowTop() + 40 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledWith(600.75);
+    });
+
+    it('ignores a row with exactly one pixel still showing below the header', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey, hasRedrawn } = renderTwoRows();
+      const secondRowTop = () => (hasRedrawn() ? 731 : 131);
+      placeRow(0, () => ({ top: -400, bottom: secondRowTop() }));
+      placeRow(1, () => ({ top: secondRowTop(), bottom: secondRowTop() + 40 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledWith(601);
+    });
+
+    it('counts a row with two pixels still showing below the header', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey, hasRedrawn } = renderTwoRows();
+      const firstRowBottom = () => (hasRedrawn() ? 732 : 132);
+      placeRow(0, () => ({ top: -400, bottom: firstRowBottom() }));
+      placeRow(1, () => ({ top: firstRowBottom(), bottom: firstRowBottom() + 40 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledWith(-530);
+    });
+
+    it('moves a row running through the top of the table to the top', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey } = renderTwoRows();
+      placeRow(0, () => ({ top: -900, bottom: -800 }));
+      placeRow(1, () => ({ top: -800, bottom: 300 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledWith(-930);
+    });
+
+    it('moves the row an expanded row belongs to when the reader is in the expanded row', async () => {
+      const { container, scrollContainerBy, placeRow, redrawWithRowLayoutKey } = renderTwoRows();
+      await userEvent.click(
+        container.querySelector('button[data-test-subj="docTableExpandToggleColumn"]') as Element
+      );
+      // Row 1 is now the first row's expanded document, running through the top of the table.
+      placeRow(0, () => ({ top: -900, bottom: -300 }));
+      placeRow(1, () => ({ top: -300, bottom: 900 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).toHaveBeenCalledWith(-1030);
+    });
+
+    it('leaves the scroll alone when every row is above the header', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey } = renderTwoRows();
+      placeRow(0, () => ({ top: -900, bottom: -800 }));
+      placeRow(1, () => ({ top: -800, bottom: 120 }));
+
+      redrawWithRowLayoutKey();
+
+      expect(scrollContainerBy).not.toHaveBeenCalled();
+    });
+
+    it('leaves the scroll alone when the table redraws with the same row layout key', () => {
+      const { scrollContainerBy, placeRow, redrawWithRowLayoutKey } = renderTwoRows();
+      placeRow(0, () => ({ top: -400, bottom: 180 }));
+      placeRow(1, () => ({ top: 180, bottom: 220 }));
+
+      redrawWithRowLayoutKey(1);
+
+      expect(scrollContainerBy).not.toHaveBeenCalled();
+    });
+  });
+
   // Tests for header tooltip functionality
   describe('Header Tooltips', () => {
     it('should render header text with clickable elements', () => {
