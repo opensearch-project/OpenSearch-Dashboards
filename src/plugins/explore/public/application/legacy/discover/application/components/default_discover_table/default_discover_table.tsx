@@ -11,6 +11,7 @@ import { FormattedMessage } from '@osd/i18n/react';
 import { TableHeader } from './table_header';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { TableRow } from './table_row';
+import { DocumentFlyout } from './document_flyout';
 import { getServices, IndexPattern } from '../../../opensearch_dashboards_services';
 import { Pagination } from './pagination';
 import { getLegacyDisplayedColumns } from './helper';
@@ -95,6 +96,11 @@ const DefaultDiscoverTableUI = ({
     startRow: 0,
     endRow: rows.length < PAGINATED_PAGE_SIZE ? rows.length : PAGINATED_PAGE_SIZE,
   });
+
+  const [expandedDoc, setExpandedDoc] = useState<OpenSearchSearchHit | null>(null);
+  const handleToggleExpand = useCallback((row: OpenSearchSearchHit) => {
+    setExpandedDoc((prev) => (prev?._id === row._id ? null : row));
+  }, []);
 
   const observerRef = useRef<IntersectionObserver | null>(null);
   // `sentinelElement` is attached to the bottom of the table to observe when the table is scrolled all the way.
@@ -268,6 +274,8 @@ const DefaultDiscoverTableUI = ({
                     onFilter={onFilter}
                     onClose={onClose}
                     isShortDots={isShortDots}
+                    isExpanded={expandedDoc?._id === row._id}
+                    onToggleExpand={handleToggleExpand}
                   />
                 );
               }
@@ -316,6 +324,36 @@ const DefaultDiscoverTableUI = ({
             sampleSize={sampleSize}
           />
         ) : null}
+        {expandedDoc &&
+          (() => {
+            const visibleRows = showPagination ? displayedRows : rows.slice(0, renderedRowCount);
+            const expandedIndex = visibleRows.findIndex((r) => r._id === expandedDoc._id);
+            const hitIndex = expandedIndex >= 0 ? expandedIndex + 1 : 1;
+            const totalInView = visibleRows.length;
+            return (
+              <DocumentFlyout
+                hit={expandedDoc}
+                indexPattern={indexPattern}
+                columns={displayedColumnNames}
+                onClose={() => setExpandedDoc(null)}
+                onFilter={onFilter}
+                onAddColumn={onAddColumn}
+                onRemoveColumn={onRemoveColumn}
+                hitIndex={hitIndex}
+                totalInView={totalInView}
+                onNavigatePrev={
+                  expandedIndex > 0
+                    ? () => setExpandedDoc(visibleRows[expandedIndex - 1])
+                    : undefined
+                }
+                onNavigateNext={
+                  expandedIndex >= 0 && expandedIndex < totalInView - 1
+                    ? () => setExpandedDoc(visibleRows[expandedIndex + 1])
+                    : undefined
+                }
+              />
+            );
+          })()}
       </>
     )
   );

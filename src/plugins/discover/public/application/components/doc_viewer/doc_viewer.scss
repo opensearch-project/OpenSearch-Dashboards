@@ -3,10 +3,11 @@
 }
 
 .osdDocViewer {
+
   pre,
   .osdDocViewer__value {
     display: inline-block;
-    word-break: break-all;
+    word-break: break-word; // Changed from break-all to prevent aggressive splitting
     word-wrap: break-word;
     white-space: pre-wrap;
     color: $euiColorFullShade;
@@ -56,7 +57,8 @@
 }
 
 .osdDocViewer__field {
-  width: 160px;
+  width: 200px; // Increased width for better readability
+  vertical-align: top; // Ensure alignment with value
 }
 
 .osdDocViewer__actionButton {
@@ -69,4 +71,15 @@
 
 .osdDocViewer__warning {
   margin-right: $euiSizeS;
+}
+
+.osdDocViewer__valueWithCopy {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: $euiSizeXS;
+
+  .osdDocViewer__copyButton {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
 }
