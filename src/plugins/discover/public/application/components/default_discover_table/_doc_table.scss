@@ -6,7 +6,9 @@ doc-table {
 
   overflow: auto;
   flex: 1 1 100%;
-  flex-direction: column; /* 1 */
+  flex-direction: column;
+
+  /* 1 */
 
   th {
     text-align: left;
@@ -116,6 +118,15 @@ doc-table {
   text-align: center;
 }
 
+.osdDocTable__pagination--sticky {
+  position: sticky;
+  bottom: 0;
+  background-color: $euiColorEmptyShade;
+  z-index: $euiZLevel2;
+  padding: $euiSizeS;
+  border-top: $euiBorderThin;
+}
+
 .truncate-by-height {
   overflow: hidden;
 }
@@ -174,5 +185,16 @@ table {
     i.fa-sort-up {
       color: $euiColorPrimary;
     }
+  }
+}
+
+.osdDocTableCell__toggleDetails {
+  width: 28px; // Match header width
+  padding: 0 !important; // Override default cell padding
+  text-align: center;
+  vertical-align: top;
+
+  .osdDocTableCell__toggleButton {
+    margin-top: 4px; // Align with text
   }
 }
