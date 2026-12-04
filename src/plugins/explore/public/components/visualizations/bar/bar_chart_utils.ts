@@ -5,7 +5,7 @@
 
 import { BarSeriesOption } from 'echarts';
 import { TimeUnit } from '../types';
-import { generateThresholdLines } from '../utils/utils';
+import { generateThresholdLines, getValueColorByThreshold } from '../utils/utils';
 import { BarChartStyle, DEFAULT_BAR_FILL_OPACITY } from './bar_vis_config';
 import { BaseChartStyle, PipelineFn } from '../utils/echarts_spec';
 import { getSeriesDisplayName } from '../utils/series';
@@ -42,6 +42,29 @@ export const buildBarRadius = ({
   const radius = seriesEncode === 'x' ? [0, barRadius, barRadius, 0] : [barRadius, barRadius, 0, 0];
 
   return { borderRadius: radius };
+};
+
+const getSeriesThresholdColor = (
+  seriesField: string,
+  transformedData: any[],
+  thresholdOptions: BarChartStyle['thresholdOptions']
+) => {
+  const headers = transformedData[0];
+  const seriesFieldIndex = Array.isArray(headers) ? headers.indexOf(seriesField) : -1;
+
+  if (seriesFieldIndex < 0) {
+    return thresholdOptions.baseColor;
+  }
+
+  // for stack bar, one series can have multiple threshold colors, use the highest value to get the threshold color
+  const maxValue = transformedData.slice(1).reduce((max: number, row: any[]) => {
+    const value = Number(row?.[seriesFieldIndex]);
+    return Number.isFinite(value) ? Math.max(max, value) : max;
+  }, -Infinity);
+
+  return Number.isFinite(maxValue)
+    ? getValueColorByThreshold(maxValue, thresholdOptions)
+    : thresholdOptions.baseColor;
 };
 
 export const inferTimeIntervals = (data: Array<Record<string, any>>, field: string | undefined) => {
@@ -134,7 +157,10 @@ export const createBarSeries =
       const displayLabel = seriesDisplayNames?.[seriesField] ?? name;
 
       const color = getLegendColor(name, palette, sortedNames);
-      legendItems.push(createSeriesLegendItem(displayLabel, color, name));
+      const legendColor = styles.useThresholdColor
+        ? getSeriesThresholdColor(seriesField, transformedData, styles.thresholdOptions) || color
+        : color;
+      legendItems.push(createSeriesLegendItem(displayLabel, legendColor, name));
       const seriesConfig = {
         type: 'bar',
         emphasis: {

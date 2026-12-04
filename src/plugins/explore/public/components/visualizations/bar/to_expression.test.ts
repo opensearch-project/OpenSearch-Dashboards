@@ -117,6 +117,25 @@ describe('bar to_expression', () => {
       expect(seriesWithMarkLine.markLine.data[0].yAxis).toBe(15);
     });
 
+    test('uses the highest threshold color for the legend when threshold colors are enabled', () => {
+      const customStyles = {
+        ...defaultBarChartStyles,
+        useThresholdColor: true,
+        thresholdOptions: {
+          baseColor: '#00BD6B',
+          thresholds: [{ value: 15, color: '#00FF00' }],
+          thresholdStyle: ThresholdMode.Solid,
+        },
+      };
+
+      const { legendItems } = createBarSpec(mockData, customStyles, {
+        [AxisRole.X]: mockCategoricalColumn,
+        [AxisRole.Y]: [mockNumericalColumn],
+      });
+
+      expect(legendItems[0].color).toBe('#00FF00');
+    });
+
     test('leaves bars sharp and unlabeled by default', () => {
       const { spec } = createBarSpec(mockData, defaultBarChartStyles, {
         [AxisRole.X]: mockCategoricalColumn,
