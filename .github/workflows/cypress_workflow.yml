@@ -44,7 +44,10 @@ env:
 
 jobs:
   cypress-tests:
-    runs-on: ubuntu-latest
+    # runs-on: ubuntu-latest
+    # Cypress jobs started failing once ubuntu-latest moved to ubuntu-26.04 (same container
+    # image digest as the last passing run). Pin the host until 2.19 CI supports the new image.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

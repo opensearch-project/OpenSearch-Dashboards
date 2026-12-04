@@ -71,6 +71,15 @@ jobs:
           java-version: '11'
           distribution: 'adopt'
 
+      # ubuntu-latest defaults JAVA_HOME to JDK 25, which removed the Security Manager
+      # that OpenSearch 2.19 enables in jvm.options. Pin JDK 21 so the test clusters can start.
+      - name: Setup JDK (Linux only)
+        if: matrix.os != 'windows-latest'
+        uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
       - name: Setup Node
         uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
@@ -212,6 +221,15 @@ jobs:
           java-version: '11'
           distribution: 'adopt'
 
+      # ubuntu-latest defaults JAVA_HOME to JDK 25, which removed the Security Manager
+      # that OpenSearch 2.19 enables in jvm.options. Pin JDK 21 so the test clusters can start.
+      - name: Setup JDK (Linux only)
+        if: matrix.os != 'windows-latest'
+        uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
       - name: Setup Node
         uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
         with:
@@ -327,6 +345,15 @@ jobs:
         with:
           java-version: '11'
           distribution: 'adopt'
+
+      # ubuntu-latest defaults JAVA_HOME to JDK 25, which removed the Security Manager
+      # that OpenSearch 2.19 enables in jvm.options. Pin JDK 21 so the test clusters can start.
+      - name: Setup JDK (Linux only)
+        if: matrix.os != 'windows-latest'
+        uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3
+        with:
+          java-version: '21'
+          distribution: 'temurin'
 
       - name: Setup Node
         uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
