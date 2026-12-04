@@ -89,7 +89,7 @@ const run = async (args: Record<string, unknown> = {}) => {
   const statuses = dispatched
     .filter((a) => a?.type === setIndividualQueryStatus.type)
     .map((a) => a.payload);
-  return { action, results, statuses };
+  return { action, results, statuses, dispatched };
 };
 
 /** How the http client reports a connection that never got a response. */
@@ -316,65 +316,120 @@ describe('executeStreamingQuery', () => {
     expect(fractions[fractions.length - 1]).toBe(1);
   });
 
-  it('publishes histogram buckets from its own aggregation job', async () => {
-    mockSubmit.mockResolvedValue(snapshot({ id: 'job-1' }));
-    mockPoll.mockResolvedValue({
-      status: 'SUCCEEDED',
-      schema: [
-        { name: 'count()', type: 'bigint' },
-        { name: 'span(`@timestamp`,1h)', type: 'timestamp' },
-      ],
-      datarows: [
-        [58823, '2026-09-14 19:00:00'],
-        [211765, '2026-09-14 20:00:00'],
-      ],
-      size: 2,
-      total: 2,
+  describe('with a histogram counted from the rows', () => {
+    const HOUR = 3_600_000;
+    const histogram = () => ({
+      cacheKey: 'histogram:ck',
+      aggId: '2',
+      timeFieldName: '@timestamp',
+      bucketStart: (ms: number) => Math.floor(ms / HOUR) * HOUR,
+    });
+    const rowsAt = (...times: string[]) => times.map((t, i) => [t, i] as [string, number]);
+    const forHistogram = (r: { results: any[]; statuses: any[] }) => ({
+      results: r.results.filter((x) => x.cacheKey === 'histogram:ck'),
+      statuses: r.statuses.filter((x) => x.cacheKey === 'histogram:ck').map((x) => x.status.status),
+    });
+    const counts = (result: any) =>
+      result.results.aggregations['2'].buckets.map((b: any) => b.doc_count);
+
+    it('publishes buckets that grow with the rows, under the histogram key', async () => {
+      const first = rowsAt('2026-09-14 19:10:00', '2026-09-14 20:20:00');
+      const all = [...first, ...rowsAt('2026-09-14 20:40:00', '2026-09-14 21:05:00')];
+      mockSubmit.mockResolvedValue(snapshot({ id: 'job-1', datarows: first }));
+      mockPoll.mockResolvedValue(snapshot({ id: 'job-1', status: 'SUCCEEDED', datarows: all }));
+
+      const run1 = forHistogram(await run({ histogram: histogram() }));
+
+      expect(run1.results.map(counts)).toEqual([
+        [1, 1],
+        [1, 2, 1],
+      ]);
+      const last = run1.results[run1.results.length - 1].results;
+      expect(last.aggregations['2'].buckets[0].key).toBe(Date.UTC(2026, 8, 14, 19));
+      // hits.total must be non-zero or the chart renders nothing.
+      expect(last.hits.total).toBe(4);
+      expect(run1.statuses[0]).toBe('loading');
+      expect(run1.statuses[run1.statuses.length - 1]).toBe('ready');
     });
 
-    const { results } = await run({ asHistogram: { aggId: '2' } });
-    const aggs = results[results.length - 1].results.aggregations;
+    it('counts from the start again when the rows are replaced rather than extended', async () => {
+      mockSubmit.mockResolvedValue(
+        snapshot({ id: 'job-1', datarows: rowsAt('2026-09-14 19:10:00', '2026-09-14 19:20:00') })
+      );
+      mockPoll.mockResolvedValue(
+        snapshot({ id: 'job-1', status: 'SUCCEEDED', datarows: rowsAt('2026-09-14 22:00:00') })
+      );
 
-    // Authoritative engine counts, not a derivation from fetched rows.
-    expect(aggs['2'].buckets.map((b: any) => b.doc_count)).toEqual([58823, 211765]);
-    // hits.total must be non-zero or the chart renders nothing.
-    expect(results[results.length - 1].results.hits.total).toBe(270588);
-  });
+      const { results } = forHistogram(await run({ histogram: histogram() }));
 
-  const histogramSnapshot = (status: string, datarows: unknown[][]) => ({
-    id: 'job-1',
-    status,
-    schema: [
-      { name: 'count()', type: 'bigint' },
-      { name: 'span(`@timestamp`,1h)', type: 'timestamp' },
-    ],
-    datarows,
-    size: datarows.length,
-    total: datarows.length,
-  });
+      expect(results.map(counts)).toEqual([[2], [1]]);
+    });
 
-  // At the start of a run, an empty set would blank the previous run's chart.
-  it('does not publish an empty bucket set before any bucket is shown', async () => {
-    mockSubmit.mockResolvedValue(histogramSnapshot('RUNNING', []));
-    mockPoll
-      .mockResolvedValueOnce(histogramSnapshot('RUNNING', []))
-      .mockResolvedValueOnce(histogramSnapshot('SUCCEEDED', [[5, '2026-09-14 19:00:00']]));
+    // At the start of a run, an empty set would blank the previous run's chart.
+    it('publishes nothing before the first row', async () => {
+      mockSubmit.mockResolvedValue(snapshot({ id: 'job-1' }));
+      mockPoll
+        .mockResolvedValueOnce(snapshot({ id: 'job-1' }))
+        .mockResolvedValueOnce(
+          snapshot({ id: 'job-1', status: 'SUCCEEDED', datarows: rowsAt('2026-09-14 19:10:00') })
+        );
 
-    const { results } = await run({ asHistogram: { aggId: '2' } });
+      const { results } = forHistogram(await run({ histogram: histogram() }));
 
-    expect(results.map((r) => r.results.aggregations['2'].buckets.length)).toEqual([1]);
-  });
+      expect(results.map(counts)).toEqual([[1]]);
+    });
 
-  // The backend drops a query's buckets when it falls back to the legacy engine.
-  it('clears the buckets shown when a running snapshot drops them', async () => {
-    mockSubmit.mockResolvedValue(histogramSnapshot('RUNNING', [[5, '2026-09-14 19:00:00']]));
-    mockPoll
-      .mockResolvedValueOnce(histogramSnapshot('RUNNING', []))
-      .mockResolvedValueOnce(histogramSnapshot('SUCCEEDED', [[7, '2026-09-14 19:00:00']]));
+    // The backend drops a query's rows when it falls back to the legacy engine.
+    it('clears the buckets shown when the rows are dropped', async () => {
+      mockSubmit.mockResolvedValue(
+        snapshot({ id: 'job-1', datarows: rowsAt('2026-09-14 19:10:00') })
+      );
+      mockPoll
+        .mockResolvedValueOnce(snapshot({ id: 'job-1' }))
+        .mockResolvedValueOnce(
+          snapshot({ id: 'job-1', status: 'SUCCEEDED', datarows: rowsAt('2026-09-14 19:10:00') })
+        );
 
-    const { results } = await run({ asHistogram: { aggId: '2' } });
+      const { results } = forHistogram(await run({ histogram: histogram() }));
 
-    expect(results.map((r) => r.results.aggregations['2'].buckets.length)).toEqual([1, 0, 1]);
+      expect(results.map(counts)).toEqual([[1], [], [1]]);
+    });
+
+    // Clearing the key lets the chart read the histogram query instead.
+    it('clears its key once and stops counting when the rows carry no time field', async () => {
+      const noTime = {
+        schema: [{ name: 'event_id', type: 'int' }],
+        datarows: [[1], [2]],
+      };
+      mockSubmit.mockResolvedValue(snapshot({ id: 'job-1', ...noTime }));
+      mockPoll.mockResolvedValue(snapshot({ id: 'job-1', status: 'SUCCEEDED', ...noTime }));
+
+      const r = await run({ histogram: histogram() });
+      const h = forHistogram(r);
+
+      expect(h.results).toHaveLength(0);
+      // Only the claim before submit.
+      expect(h.statuses).toEqual(['loading']);
+      const cleared = r.dispatched.filter(
+        (a: any) => a?.type === clearResultsByKey.type && a.payload === 'histogram:ck'
+      );
+      expect(cleared).toHaveLength(1);
+    });
+
+    it('reports the failure on the histogram key too', async () => {
+      mockSubmit.mockResolvedValue(
+        snapshot({ id: 'job-1', datarows: rowsAt('2026-09-14 19:10:00') })
+      );
+      mockPoll.mockResolvedValue({
+        id: 'job-1',
+        status: 'FAILED',
+        error: { type: 'SemanticCheckException', reason: 'bad field' },
+      });
+
+      const r = forHistogram(await run({ histogram: histogram() }));
+
+      expect(r.statuses[r.statuses.length - 1]).toBe('error');
+    });
   });
 
   it('leaves aggregations alone when no histogram is configured', async () => {
@@ -689,15 +744,6 @@ describe('executeStreamingQuery', () => {
 
       expect(onFirstRows).not.toHaveBeenCalled();
     });
-
-    it('does not fire for a histogram job', async () => {
-      const onFirstRows = jest.fn();
-      mockSubmit.mockResolvedValue(rowsSnap({ status: 'SUCCEEDED' }));
-
-      await run({ onFirstRows, asHistogram: { aggId: '2' } });
-
-      expect(onFirstRows).not.toHaveBeenCalled();
-    });
   });
 
   it('polls with only the job id, its data source and the long-numerals flag', async () => {
@@ -863,15 +909,6 @@ describe('executeStreamingQuery', () => {
       expect(mockCancel).toHaveBeenCalledWith('job-1', undefined);
     });
 
-    it('falls back when a histogram job fails before any bucket is shown', async () => {
-      mockSubmit.mockResolvedValue(snapshot({ id: 'job-1' }));
-      mockPoll.mockRejectedValue({ response: { status: 403 }, body: { statusCode: 403 } });
-
-      const { action } = await run({ asHistogram: { aggId: '2' } });
-
-      expect(isStreamUnavailable(action)).toBe(true);
-    });
-
     // A superseded run must stay silent: its successor owns the cache key.
     it('does not claim unavailability when the run is no longer current', async () => {
       mockSubmit.mockRejectedValue(new Error('no handler'));
@@ -914,17 +951,6 @@ describe('executeStreamingQuery', () => {
       expect(mockPoll).toHaveBeenCalledWith(
         expect.objectContaining({ withLongNumeralsSupport: true })
       );
-    });
-
-    // An aggregation job returns buckets, so profiling its plan says nothing useful.
-    it('does not ask the engine to profile a histogram job', async () => {
-      services.queryProfilingEnabled = true;
-      mockSubmit.mockResolvedValue(snapshot({ status: 'SUCCEEDED' }));
-
-      await run({ asHistogram: { aggId: '2' } });
-
-      expect(mockSubmit.mock.calls[0][0]).not.toHaveProperty('profile');
-      services.queryProfilingEnabled = false;
     });
   });
 
