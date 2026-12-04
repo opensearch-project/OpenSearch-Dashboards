@@ -95,6 +95,9 @@
     "url": "https://github.com/opensearch-project/opensearch-dashboards.git"
   },
   "resolutions": {
+    "zod": "4.6.6",
+    "postcss-selector-parser": "6.1.5",
+    "browserslist": "4.28.7",
     "**/@babel/traverse": "^7.29.8",
     "**/@babel/helpers": "^7.27.0",
     "**/@babel/runtime": "^7.27.0",
@@ -147,6 +150,7 @@
     "**/grunt/minimatch": "^3.1.5",
     "**/lodash-es": "^4.18.0",
     "**/lodash": "^4.18.0",
+    "**/moment": "2.31.0",
     "**/mime-db": "^1.54.0",
     "**/axios": "1.20.0",
     "**/node-forge": "1.4.1",
@@ -192,6 +196,7 @@
     "@hapi/podium": "^5.0.2",
     "@hapi/vision": "^7.0.3",
     "@hapi/wreck": "^18.1.2",
+    "@modelcontextprotocol/sdk": "1.31.0",
     "@opensearch-dashboards-test/opensearch-dashboards-test-library": "https://github.com/opensearch-project/opensearch-dashboards-test-library/archive/refs/tags/1.0.6.tar.gz",
     "@opensearch-project/opensearch": "^1.1.0",
     "@opensearch-project/opensearch-next": "npm:@opensearch-project/opensearch@^2.13.0",
@@ -254,7 +259,7 @@
     "moment-timezone": "^0.5.27",
     "mustache": "^2.3.2",
     "node-fetch": "^2.6.7",
-    "node-forge": "^1.4.0",
+    "node-forge": "1.4.1",
     "p-map": "^4.0.0",
     "pegjs": "0.10.0",
     "proxy-from-env": "1.0.0",
@@ -280,8 +285,7 @@
     "type-detect": "^4.0.8",
     "uuid": "3.3.2",
     "whatwg-fetch": "^3.0.0",
-    "yauzl": "^2.10.0",
-    "@modelcontextprotocol/sdk": "^1.25.2"
+    "yauzl": "^2.10.0"
   },
   "devDependencies": {
     "@babel/core": "^7.22.9",
@@ -298,7 +302,7 @@
     "@elastic/filesaver": "1.1.2",
     "@elastic/makelogs": "^6.1.0",
     "@electron-internal/extract-zip": "^1.0.5",
-    "@faker-js/faker": "^7.6.0",
+    "@faker-js/faker": "10.5.0",
     "@microsoft/api-documenter": "^7.13.78",
     "@microsoft/api-extractor": "^7.19.3",
     "@osd/babel-preset": "1.0.0",
@@ -471,7 +475,7 @@
     "load-grunt-config": "^4.0.1",
     "load-json-file": "^6.2.0",
     "luxon": "^3.2.1",
-    "markdown-it": "^14.1.1",
+    "markdown-it": "^14.3.1",
     "mocha-next": "npm:mocha@^10.1.0",
     "mock-fs": "^4.12.0",
     "monaco-editor": "~0.17.0",
