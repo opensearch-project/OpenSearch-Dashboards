@@ -23,7 +23,7 @@ export const ValueMappingPanel = ({ valueMappingOption, onChange }: ValueMapping
   };
   return (
     <StyleAccordion
-      id="thresholdSection"
+      id="valueMappingSection"
       accordionLabel={i18n.translate('explore.stylePanel.valueMapping.panel.title', {
         defaultMessage: 'Value mappings',
       })}
