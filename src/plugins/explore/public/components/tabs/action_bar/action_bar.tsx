@@ -88,6 +88,11 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
   // When the count query hasn't returned or failed, degrade to the standard hits format.
   const isLogsTab = activeTabId === EXPLORE_LOGS_TAB_ID;
   const effectiveBucketCount = isBucketCountable && !isLogsTab ? bucketCount : undefined;
+  // The total next to the badge comes from the histogram query, so its warnings count too.
+  const warnings = useMemo(
+    () => [...(results?.warnings ?? []), ...(histogramResults?.warnings ?? [])],
+    [results?.warnings, histogramResults?.warnings]
+  );
   const elapsedMs = results?.elapsedMs;
   // Keyed to the active tab's query, not the results query: the Statistics and Visualization tabs show
   // a different query's counts, and annotating those with the results query's progress would describe
@@ -119,6 +124,7 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
       inspectionHanlder={openInspector}
       extraActions={compatibleSlotItems}
       rowsCountOverride={filteredRowsCount}
+      warnings={warnings}
     />
   );
 };

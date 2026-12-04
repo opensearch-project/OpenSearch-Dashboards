@@ -76,12 +76,14 @@ jest.mock('../../../application/utils/hooks/use_tab_results', () => ({
   }),
 }));
 
+let mockHistogramWarnings: Array<{ type: string; message: string }> | undefined;
 jest.mock('../../../application/utils/hooks/use_histogram_results', () => ({
   useHistogramResults: () => ({
     results: {
       hits: {
         total: { value: 10, relation: 'eq' },
       },
+      warnings: mockHistogramWarnings,
     },
   }),
 }));
@@ -124,6 +126,18 @@ describe('ActionBar', () => {
   test('should render without crashing when no results', () => {
     render(<ActionBar />);
     expect(screen.getByTestId('discoverResultsActionBar')).toBeInTheDocument();
+  });
+
+  test('passes the histogram query warnings, which the total next to the badge comes from', () => {
+    mockHistogramWarnings = [{ type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4.' }];
+    try {
+      render(<ActionBar />);
+      expect(mockDiscoverResultsActionBar).toHaveBeenCalledWith(
+        expect.objectContaining({ warnings: mockHistogramWarnings })
+      );
+    } finally {
+      mockHistogramWarnings = undefined;
+    }
   });
 
   test('should pass hits from histogram results for non-aggregation queries', () => {

@@ -36,6 +36,8 @@ import {
   defaultPrepareQueryString,
 } from '../../application/utils/state_management/actions/query_actions';
 import { ResultsSummary } from '../results_summary/results_summary';
+import { PartialResultIcon } from '../data_table/query_warnings_callout';
+import { QueryWarning } from '../../application/utils/state_management/slices';
 import { selectSummaryAgentIsAvailable } from '../../application/utils/state_management/selectors';
 import { usePersistedChartState } from './utils/use_persist_chart_state';
 import { getUsageCollector } from '../../services/usage_collector';
@@ -50,6 +52,7 @@ interface ExploreLogsChartProps {
   data: DataPublicPluginStart;
   services: ExploreServices;
   showHistogram: boolean;
+  warnings?: QueryWarning[];
 }
 
 export const ExploreLogsChart = ({
@@ -59,6 +62,7 @@ export const ExploreLogsChart = ({
   data,
   services,
   showHistogram,
+  warnings,
 }: ExploreLogsChartProps) => {
   const { from, to } = data.query.timefilter.timefilter.getTime();
   const timeRange = useMemo(() => {
@@ -143,6 +147,7 @@ export const ExploreLogsChart = ({
         title={i18n.translate('explore.discover.timechartHeader.logCount', {
           defaultMessage: 'Log count',
         })}
+        titleAppend={<PartialResultIcon warnings={warnings} />}
         bucketInterval={bucketInterval}
         dateFormat={config.get('dateFormat')}
         timeRange={timeRange}
