@@ -32,6 +32,9 @@ export const DEFAULT_LOGS_COLUMNS_SETTING = 'explore:defaultLogsColumns';
 export const ENABLE_EXPERIMENTAL_SETTING = 'explore:experimental';
 export const LOGS_BUILDER_MODE_ONLY_SETTING = 'explore:logsBuilderModeOnly';
 export const ASYNC_QUERY_POLL_INTERVAL_SETTING = 'explore:asyncQueryPollInterval';
+export const TRACE_SPAN_LIMIT_SETTING = 'explore:traceSpanLimit';
+/** Default for TRACE_SPAN_LIMIT_SETTING: most spans fetched for one trace. */
+export const DEFAULT_TRACE_SPAN_LIMIT = 100;
 export const EXPLORE_DEFAULT_LANGUAGE = 'PPL';
 export const EXPLORE_LOGS_TAB_ID = 'logs';
 export const EXPLORE_STATISTICS_TAB_ID = 'explore_statistics';

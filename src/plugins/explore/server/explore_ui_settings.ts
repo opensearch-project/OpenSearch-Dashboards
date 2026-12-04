@@ -15,6 +15,8 @@ import {
   LOGS_BUILDER_MODE_ONLY_SETTING,
   ASYNC_QUERY_POLL_INTERVAL_SETTING,
   STREAMING_RESULTS_SETTING,
+  TRACE_SPAN_LIMIT_SETTING,
+  DEFAULT_TRACE_SPAN_LIMIT,
 } from '../common';
 
 export const exploreUiSettings: Record<string, UiSettingsParams> = {
@@ -30,6 +32,20 @@ export const exploreUiSettings: Record<string, UiSettingsParams> = {
     }),
     category: ['explore'],
     schema: schema.number({ min: 250, max: 60000 }),
+  },
+  [TRACE_SPAN_LIMIT_SETTING]: {
+    name: i18n.translate('explore.advancedSettings.traceSpanLimitTitle', {
+      defaultMessage: 'Trace span limit',
+    }),
+    value: DEFAULT_TRACE_SPAN_LIMIT,
+    description: i18n.translate('explore.advancedSettings.traceSpanLimitText', {
+      defaultMessage:
+        'Most spans loaded for one trace on the trace details page. Spans beyond this number are ' +
+        'not shown. Higher values show long traces in full at the cost of larger queries; the ' +
+        'query engine caps results at plugins.query.size_limit (10000 by default).',
+    }),
+    category: ['explore'],
+    schema: schema.number({ min: 1, max: 10000 }),
   },
   [DEFAULT_TRACE_COLUMNS_SETTING]: {
     name: i18n.translate('explore.advancedSettings.defaultTraceColumnsTitle', {
