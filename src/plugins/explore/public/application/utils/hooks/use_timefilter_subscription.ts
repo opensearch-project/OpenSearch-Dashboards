@@ -12,25 +12,40 @@ import {
   executeQueries,
 } from '../state_management/actions/query_actions';
 import { clearQueryStatusMap, clearResults } from '../state_management/slices';
+import { QueryExecutionStatus } from '../state_management/types';
 import { datasetRequiresExplicitRun } from '../requires_explicit_run';
 import { isStreamingQueryAbortable } from '../streaming/streaming_abort_registry';
 
-// A refresh would supersede the run, and with an interval shorter than the query nothing would
-// ever render. So refreshes wait while the run is still polling: rows may still arrive, even when
-// the client has caught up with what the query has produced so far.
-const isTableStillFilling = (state: RootState): boolean => {
+// The streamed results table's key while its run is still polling.
+const getPollingStreamedTable = (state: RootState): string | undefined => {
   let cacheKey: string;
   try {
     cacheKey = defaultPrepareQueryString(state.query);
   } catch {
-    return false;
+    return undefined;
   }
-  if (!isStreamingQueryAbortable(cacheKey)) return false;
-  return Boolean(state.queryEditor?.queryStatusMap?.[cacheKey]?.streaming?.isPolling);
+  if (!isStreamingQueryAbortable(cacheKey)) return undefined;
+  return state.queryEditor?.queryStatusMap?.[cacheKey]?.streaming?.isPolling ? cacheKey : undefined;
+};
+
+// A refresh would supersede the queries still running, and with an interval shorter than the
+// query nothing would ever render, while every restart scans the source again. The streamed table
+// waits while its run is still polling: rows may still arrive, even when the client has caught up
+// with what the query has produced so far. The histogram and the tab queries report LOADING until
+// they settle.
+const isRunInFlight = (state: RootState): boolean => {
+  if (getPollingStreamedTable(state)) return true;
+  return Object.values(state.queryEditor?.queryStatusMap ?? {}).some(
+    (status) => status?.status === QueryExecutionStatus.LOADING
+  );
 };
 
 /**
  * Hook to handle auto-refresh subscription only.
+ *
+ * A tick does nothing while the page's queries are still running; the next tick after they
+ * settle refreshes. A Refresh or a change of the query, time range or dataset is not a tick and
+ * still replaces the running queries.
  *
  * For a dataset type that requires an explicit Run (meta.requiresExplicitRun), a tick refreshes
  * only a query the user has run: one whose results are shown and that wasn't edited since. A
@@ -56,7 +71,7 @@ export const useTimefilterSubscription = (services: ExploreServices) => {
     const subscription = services.data.query.timefilter.timefilter
       .getAutoRefreshFetch$()
       .subscribe(() => {
-        if (!query.dataset || isTableStillFilling(store.getState())) return;
+        if (!query.dataset || isRunInFlight(store.getState())) return;
         if (
           !hasRunCurrentQueryRef.current &&
           datasetRequiresExplicitRun(services.data.query.queryString, query.dataset)
