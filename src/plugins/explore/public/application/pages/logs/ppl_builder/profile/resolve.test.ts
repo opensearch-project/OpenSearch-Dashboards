@@ -372,6 +372,26 @@ describe('pinned filters', () => {
     expect(findPinned([empty], field)).toBeUndefined();
   });
 
+  it('takes the filter under another name for the same field, as a link from the Services page writes it', () => {
+    const linked = { id: 'l', field: 'serviceName', operator: 'is' as const, values: ['flagd'] };
+    expect(findPinned([linked], field)).toBe(linked);
+    // Changing the value keeps the name the filter already has, rather than adding a second one.
+    const next = setPinned([linked], field, ['flagd', 'cart']);
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({
+      field: 'serviceName',
+      operator: 'is_one_of',
+      values: ['flagd', 'cart'],
+    });
+    expect(setPinned([linked], field, [])).toEqual([]);
+  });
+
+  it('does not take a filter on a different field for it', () => {
+    expect(
+      findPinned([{ id: 'x', field: 'name', operator: 'is' as const, values: ['flagd'] }], field)
+    ).toBeUndefined();
+  });
+
   it('does not take a filter that other conditions can satisfy instead', () => {
     const either = {
       id: 'o',

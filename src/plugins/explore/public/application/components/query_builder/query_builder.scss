@@ -322,6 +322,16 @@ $plqControlHeight: 36px;
   min-width: 0;
 }
 
+// A curated measure ("Average latency") is one chip with no function or field to pick, so its
+// label is plain text in the chip: set it like the text of the other chips.
+.plqAggChip > .plqAggTrigger__label {
+  @extend %plq-mono;
+
+  line-height: 18px;
+  color: $plqInk;
+  white-space: nowrap;
+}
+
 .plqX.euiButtonIcon {
   width: 16px;
   height: 16px;

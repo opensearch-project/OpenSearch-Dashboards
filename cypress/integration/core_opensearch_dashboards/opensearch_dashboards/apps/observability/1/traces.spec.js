@@ -267,6 +267,43 @@ const traceTestSuite = () => {
         );
       });
 
+      it('puts Where below the buttons, so they stay put as filters are added', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').then(($button) => {
+          const before = $button[0].getBoundingClientRect().top;
+          cy.getElementByTestId('pplBuilderQuickFilters').click();
+          cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+          cy.getElementByTestId('pplBuilderQuickFilterOption-throttled').click();
+          cy.get('body').type('{esc}');
+          cy.getElementByTestId('pplBuilderWhere').should('be.visible');
+          cy.getElementByTestId('pplBuilderQuickFilters').then(($after) => {
+            expect($after[0].getBoundingClientRect().top).to.equal(before);
+          });
+          // Where is the row under the buttons.
+          cy.getElementByTestId('pplBuilderWhere').then(($where) => {
+            expect($where[0].getBoundingClientRect().top).to.be.greaterThan(before);
+          });
+        });
+      });
+
+      it('has Failed requests count an error status as well as an HTTP 5xx, and Errors and faults a 4xx too', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2 OR');
+        verifyMonacoEditorContent('>= 500');
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-httpErrors').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2 OR');
+        verifyMonacoEditorContent('>= 400');
+      });
+
       it('takes a quick filter out when it is picked again', () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();

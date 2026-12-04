@@ -7,7 +7,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { WhereRow } from './where_row';
 import { WhereFilter } from './types';
 import { VisualBuilderContext, pplVisualBuilder } from './visual_builder_language';
-import { DurationFieldsContext } from './field_labels';
+import { DurationFieldsContext, FieldLabelContext } from './field_labels';
 
 const fieldNames = ['response', 'service', 'bytes'];
 
@@ -507,5 +507,43 @@ describe('a value picker whose values could not be loaded', () => {
     fireEvent.click(screen.getByTestId('pplBuilderMenuRetry'));
     expect(await screen.findByTestId('pplBuilderFilterValueOption-0-200')).toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderMenuError')).not.toBeInTheDocument();
+  });
+});
+
+describe('an "or" filter whose conditions are on two names for the same thing', () => {
+  it('shows them as one entry, not the same text twice', () => {
+    render(
+      <WhereRow
+        filters={[
+          {
+            id: 'f',
+            field: 'status.code',
+            operator: 'is',
+            values: ['2'],
+            orWith: [
+              { field: 'http.new', operator: 'is_between', values: ['500', '600'] },
+              { field: 'http.old', operator: 'is_between', values: ['500', '600'] },
+            ],
+          },
+        ]}
+        fieldNames={['status.code', 'http.new', 'http.old']}
+        getFieldType={() => 'number'}
+        getValues={async () => []}
+        dispatch={jest.fn()}
+      />,
+      {
+        wrapper: ({ children }) => (
+          <FieldLabelContext.Provider
+            value={(field: string) => (field.startsWith('http.') ? 'HTTP status code' : field)}
+          >
+            {children}
+          </FieldLabelContext.Provider>
+        ),
+      }
+    );
+    const chip = screen.getByTestId('pplBuilderFilterOr-0');
+    expect(chip.textContent?.match(/HTTP status code/g)).toHaveLength(1);
+    expect(chip).toHaveTextContent('HTTP status code (any of 2 names)');
+    expect(chip).toHaveTextContent('500 – 600');
   });
 });

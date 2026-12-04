@@ -175,16 +175,27 @@ export const TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Errors and faults',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.httpErrorsDescription', {
-        defaultMessage: 'HTTP status ≥ 400 and < 600',
+        defaultMessage: 'Error status, or HTTP status ≥ 400 and < 600',
       }),
+      // Anything marked as an error, or with a 4xx or 5xx: a gRPC or internal span has the first
+      // and no HTTP code at all.
       conditions: [
-        { field: HTTP_STATUS, operator: 'is_between', values: ['400', '600'], anyName: true },
+        {
+          field: 'status.code',
+          operator: 'is',
+          values: ['2'],
+          orWith: HTTP_STATUS.map((name) => ({
+            field: name,
+            operator: 'is_between' as const,
+            values: ['400', '600'],
+          })),
+        },
       ],
     },
     {
       id: 'clientErrors',
       label: i18n.translate('explore.tracesBuilder.filter.clientErrors', {
-        defaultMessage: 'Errors',
+        defaultMessage: 'HTTP errors',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.clientErrorsDescription', {
         defaultMessage:
@@ -197,7 +208,7 @@ export const TRACES_PROFILE: BuilderProfile = {
     {
       id: 'serverErrors',
       label: i18n.translate('explore.tracesBuilder.filter.serverErrors', {
-        defaultMessage: 'Faults',
+        defaultMessage: 'HTTP faults',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.serverErrorsDescription', {
         defaultMessage: 'HTTP status ≥ 500 and < 600',

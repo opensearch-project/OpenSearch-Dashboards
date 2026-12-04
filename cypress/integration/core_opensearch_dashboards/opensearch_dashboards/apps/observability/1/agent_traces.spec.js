@@ -250,6 +250,36 @@ const agentTracesTestSuite = () => {
         expectEditorToContain("`parentSpanId` = ''");
       });
 
+      it('has Failed tool calls set the Tool operation and add an error status', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedToolCalls').click();
+        cy.get('body').type('{esc}');
+        // The operation is the Tool button of the row, and the status is the one filter left.
+        cy.getElementByTestId('pplBuilderScope-tool').should(
+          'have.class',
+          'euiButtonGroupButton-isSelected'
+        );
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        expectEditorToContain('execute_tool');
+        expectEditorToContain('`status.code` = 2');
+      });
+
+      it('has Rate limited set the Client span kind rather than add a kind filter of its own', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderScopeSecond-client').should(
+          'have.class',
+          'euiButtonGroupButton-isSelected'
+        );
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        expectEditorToContain('= 429');
+      });
+
       it('scopes to agent spans and offers token metrics', () => {
         selectDatasetAndWaitForData();
         switchToBuilder();

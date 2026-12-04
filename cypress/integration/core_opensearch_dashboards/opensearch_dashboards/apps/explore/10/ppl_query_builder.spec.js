@@ -117,11 +117,33 @@ const pplQueryBuilderTestSuite = () => {
       cy.getElementByTestId('pplBuilderAddFilter').should('be.visible');
     });
 
+    it('has Service and Severity dropdowns, with Where on a row of its own below the buttons', () => {
+      ['service', 'severity'].forEach((id) =>
+        cy.getElementByTestId(`pplBuilderPinned-${id}`).should('be.visible')
+      );
+      cy.getElementByTestId('pplBuilderQuickFilters').then(($buttons) => {
+        cy.getElementByTestId('pplBuilderAddFilter').then(($where) => {
+          expect($where[0].getBoundingClientRect().top).to.be.greaterThan(
+            $buttons[0].getBoundingClientRect().top
+          );
+        });
+      });
+    });
+
     it('offers the log quick filters, off for a field the data lacks', () => {
       cy.getElementByTestId('pplBuilderQuickFilters').click();
-      ['errors', 'warnings', 'warningsAndAbove', 'hasTrace', 'hasException'].forEach((id) =>
-        cy.getElementByTestId(`pplBuilderQuickFilterOption-${id}`).should('exist')
-      );
+      [
+        'errors',
+        'warnings',
+        'warningsAndAbove',
+        'fatal',
+        'hideDebug',
+        'hasTrace',
+        'hasException',
+        'hasStackTrace',
+        'httpClientErrors',
+        'httpServerErrors',
+      ].forEach((id) => cy.getElementByTestId(`pplBuilderQuickFilterOption-${id}`).should('exist'));
       // This data has no exception type and no severity, so those are shown off, not hidden, and
       // picking one adds nothing.
       ['hasException', 'errors'].forEach((id) =>

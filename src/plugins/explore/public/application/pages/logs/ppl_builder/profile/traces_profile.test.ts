@@ -116,17 +116,35 @@ describe('TRACES_PROFILE', () => {
     expect(TRACES_PROFILE.scopes.some((scope) => scope.id === external?.scopeId)).toBe(true);
   });
 
-  it('offers HTTP errors, 4xx and 5xx on either OpenTelemetry name of the status', () => {
-    const resolved = resolveFilterPresets(TRACES_PROFILE.filterPresets, [
-      'attributes.http.status_code',
-      'attributes.http.response.status_code',
-    ]).filter((r) => /Errors$|errors$/i.test(r.preset.id) && r.preset.id.startsWith('http'));
-    expect(resolved).toHaveLength(1);
-    expect(resolved[0].filters[0]).toMatchObject({
+  it('offers HTTP errors (4xx) and faults (5xx) on either OpenTelemetry name of the status', () => {
+    const names = ['attributes.http.status_code', 'attributes.http.response.status_code'];
+    const resolved = resolveFilterPresets(TRACES_PROFILE.filterPresets, names);
+    const byId = (id: string) => resolved.find((r) => r.preset.id === id);
+    expect(byId('clientErrors')?.preset.label).toBe('HTTP errors');
+    expect(byId('serverErrors')?.preset.label).toBe('HTTP faults');
+    expect(byId('clientErrors')?.filters[0]).toMatchObject({
       field: 'attributes.http.response.status_code',
       alternates: ['attributes.http.status_code'],
-      values: ['400', '600'],
+      values: ['400', '500'],
     });
+    expect(byId('serverErrors')?.filters[0].values).toEqual(['500', '600']);
+  });
+
+  it('has Errors and faults catch anything marked as an error as well as any 4xx or 5xx', () => {
+    const fields = [
+      'status.code',
+      'attributes.http.response.status_code',
+      'attributes.http.status_code',
+    ];
+    const combined = resolveFilterPresets(TRACES_PROFILE.filterPresets, fields).find(
+      (r) => r.preset.id === 'httpErrors'
+    )?.filters[0];
+    // A gRPC or internal span is an error by its status and has no HTTP code at all.
+    expect(combined).toMatchObject({ field: 'status.code', operator: 'is', values: ['2'] });
+    expect(combined?.orWith?.map((other) => [other.field, other.values])).toEqual([
+      ['attributes.http.response.status_code', ['400', '600']],
+      ['attributes.http.status_code', ['400', '600']],
+    ]);
   });
 
   it('matches external calls on every name for a peer, and excludes every name for a database', () => {

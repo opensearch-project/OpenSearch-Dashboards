@@ -4,7 +4,7 @@
  */
 
 import { WhereFilter, nextFilterId } from '../types';
-import { resolveFieldName, resolveFieldNamesIn } from './field_aliases';
+import { FIELD_ALIAS_SETS, resolveFieldName, resolveFieldNamesIn } from './field_aliases';
 import {
   BuilderProfile,
   FilterShape,
@@ -385,10 +385,13 @@ export const setStructural = (
  * The filter a pinned row stands for: the first plain "is" / "is one of" on its field that has a
  * value. One still being filled in from "Add filter" keeps its chip until it has one.
  */
-export const findPinned = (filters: WhereFilter[], field: string): WhereFilter | undefined =>
-  filters.find(
+export const findPinned = (filters: WhereFilter[], field: string): WhereFilter | undefined => {
+  // The name the same signal goes by elsewhere: a link from the Services page filters on
+  // `serviceName`, where the dropdown is for `resource.attributes.service.name`.
+  const names = new Set([field, ...(FIELD_ALIAS_SETS.find((set) => set.includes(field)) ?? [])]);
+  return filters.find(
     (filter) =>
-      filter.field === field &&
+      names.has(filter.field) &&
       (filter.operator === 'is' || filter.operator === 'is_one_of') &&
       !filter.alternates &&
       // One that other conditions can satisfy instead (a level by its text or its number) is
@@ -396,8 +399,12 @@ export const findPinned = (filters: WhereFilter[], field: string): WhereFilter |
       !filter.orWith?.length &&
       filter.values.some((value) => value !== '')
   );
+};
 
-/** The filters with a pinned row's values set, in the filter's place; none takes it out. */
+/**
+ * The filters with a pinned row's values set, in the filter's place (under the field name it
+ * already has); none takes it out.
+ */
 export const setPinned = (
   filters: WhereFilter[],
   field: string,

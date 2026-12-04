@@ -589,19 +589,39 @@ const OrChip: React.FC<{
   dispatch: React.Dispatch<BuilderAction>;
 }> = ({ filter, index, tooltip, dispatch }) => {
   const fieldLabel = useFieldLabel();
-  const conditions = [filter, ...(filter.orWith ?? [])];
+  // Two names for one signal (the HTTP status under its old and new name) read the same, so they
+  // are one entry saying so, as in a filter on alternate names, not the same text twice.
+  const conditions = [filter, ...(filter.orWith ?? [])].reduce<
+    Array<{ key: string; label: string; count: number; operator: WhereOperator; values: string[] }>
+  >((groups, condition) => {
+    const label = fieldLabel(condition.field);
+    const key = `${label}|${condition.operator}|${condition.values.join('\u0001')}`;
+    const found = groups.find((group) => group.key === key);
+    if (found) found.count += 1;
+    else {
+      groups.push({ key, label, count: 1, operator: condition.operator, values: condition.values });
+    }
+    return groups;
+  }, []);
   return (
     <span className="plqWhereChip" data-test-subj={`pplBuilderFilterChip-${index}`}>
       <EuiToolTip content={tooltip} position="top">
         <span className="plqWhereChip__or" data-test-subj={`pplBuilderFilterOr-${index}`}>
           {conditions.map((condition, i) => (
-            <React.Fragment key={condition.field}>
+            <React.Fragment key={condition.key}>
               {i > 0 && (
                 <span className="plqWhereChip__nat">
                   {i18n.translate('explore.pplBuilder.filterOr', { defaultMessage: 'or' })}
                 </span>
               )}
-              <span className="plqWhereChip__field">{fieldLabel(condition.field)}</span>
+              <span className="plqWhereChip__field">
+                {condition.count > 1
+                  ? i18n.translate('explore.pplBuilder.eitherName', {
+                      defaultMessage: '{label} (any of {count} names)',
+                      values: { label: condition.label, count: condition.count },
+                    })
+                  : condition.label}
+              </span>
               <span className="plqWhereChip__valText">
                 {conditionText(condition.operator, condition.values)}
               </span>

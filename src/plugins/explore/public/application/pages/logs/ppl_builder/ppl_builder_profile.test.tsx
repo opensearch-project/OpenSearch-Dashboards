@@ -503,3 +503,22 @@ describe('PPLBuilder pinned dropdown accessibility and clearing', () => {
     expect(screen.queryByTestId('pplBuilderPinnedClear-status')).not.toBeInTheDocument();
   });
 });
+
+describe('PPLBuilder with a filter from a link on another name for the service', () => {
+  it('shows the service in its dropdown, not as a Where chip', () => {
+    mockExtraFields = ['serviceName'];
+    render(
+      <PPLBuilder
+        initialState={{
+          ...emptyState(),
+          filters: [{ id: 'f', field: 'serviceName', operator: 'is', values: ['flagd'] }],
+        }}
+        onQueryChange={jest.fn()}
+        profile={TRACES_PROFILE}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('flagd');
+    expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+    mockExtraFields = [];
+  });
+});

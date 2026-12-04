@@ -428,15 +428,6 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       {!localized?.pinnedFilters?.length && <div className="plqRow">{searchField}</div>}
 
       <div className="plqRow plqRow--builder">
-        <WhereRow
-          filters={state.filters}
-          fieldNames={pickerFieldNames}
-          getFieldType={getFieldType}
-          isUntypedSourceField={isUntypedSourceField}
-          getValues={getValues}
-          dispatch={dispatch}
-          isHidden={localized ? isControlledFilter : undefined}
-        />
         {localized && (
           <QuickFilterMenu
             presets={quickFilters}
@@ -498,9 +489,20 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
           />
         )}
 
-        <span className="plqSpacer" />
-        <span className="plqDivider" />
         <SortRow sort={state.sort} columns={sortColumns} dispatch={dispatch} />
+      </div>
+
+      {/* Below the buttons, so the buttons stay put as filters are added and the box grows. */}
+      <div className="plqRow plqRow--where">
+        <WhereRow
+          filters={state.filters}
+          fieldNames={pickerFieldNames}
+          getFieldType={getFieldType}
+          isUntypedSourceField={isUntypedSourceField}
+          getValues={getValues}
+          dispatch={dispatch}
+          isHidden={localized ? isControlledFilter : undefined}
+        />
       </div>
     </div>
   );
