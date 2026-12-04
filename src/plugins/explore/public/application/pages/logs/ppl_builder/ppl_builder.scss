@@ -137,9 +137,15 @@
     margin-top: 6px;
   }
 
+  // The groups here (Where, Aggregations, Group by) carry a small caption that rises into the row
+  // above them, so that row needs more room than the others.
+  .plqRow + .plqRow--builder {
+    margin-top: 12px;
+  }
+
   // One compact line: 24px for the labels and pinned dropdowns, 28px for the groups and add buttons.
   .plqRow__label,
-  .plqScope,
+  .plqScope:not(.plqScope--search),
   .plqPinned__button,
   .plqPinned__control {
     height: 24px;
@@ -194,6 +200,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
+
+  // The search box in this row is 28px, taller than the 24px labels and dropdowns beside it, so
+  // the row keeps its height instead of the box spilling into the one below.
+  min-height: 28px;
 }
 
 .plqScope {
