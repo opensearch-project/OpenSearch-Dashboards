@@ -5,8 +5,8 @@
 
 import { Dataset } from '../../../../../../data/common';
 import {
-  AI_ROOT_FIELD_PPL,
   GENAI_ROOT_CONDITION,
+  aiRootMarkedCondition,
   PPLRunner,
   hasAiRootField,
   hasAncestorIn,
@@ -158,7 +158,7 @@ export const shadowedAiRootsExclusion = async (
         const belowRoot = traceIdsOf(
           await ppl.executeQuery(
             dataset,
-            `${scopeQuery} | where ${AI_ROOT_FIELD_PPL} = true and parentSpanId != "" | stats count() by traceId | head ${
+            `${scopeQuery} | where ${aiRootMarkedCondition(dataset.id)} and parentSpanId != "" | stats count() by traceId | head ${
               COUNTS_EXCLUSION_LIMIT + 1
             }`
           )
@@ -177,7 +177,7 @@ export const shadowedAiRootsExclusion = async (
       ppl
         .executeQuery(
           dataset,
-          `${scopeQuery} | where ${AI_ROOT_FIELD_PPL} = true | stats count() as runs by traceId | where runs > 1 | head ${
+          `${scopeQuery} | where ${aiRootMarkedCondition(dataset.id)} | stats count() as runs by traceId | where runs > 1 | head ${
             LOOKUP_TRACES_LIMIT + 1
           }`
         )
@@ -196,7 +196,7 @@ export const shadowedAiRootsExclusion = async (
         // hide an inner run that is counted.
         ppl.executeQuery(
           dataset,
-          `${scopeQuery} | where ${AI_ROOT_FIELD_PPL} = true and traceId in (${inList(
+          `${scopeQuery} | where ${aiRootMarkedCondition(dataset.id)} and traceId in (${inList(
             lookup
           )}) | fields traceId, spanId, parentSpanId | head ${CHAIN_SPANS_LIMIT + 1}`
         ),
