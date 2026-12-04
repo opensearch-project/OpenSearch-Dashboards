@@ -1,0 +1,2 @@
+feat:
+- Show partial-result warnings as one line in Explore Logs and Statistics, with details on demand and a Partial badge on the hit count ([#13277](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13277))

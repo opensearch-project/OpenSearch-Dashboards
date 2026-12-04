@@ -1,0 +1,89 @@
+// Light-theme values are tuned from OUI colors to the UX mock; dark theme keeps OUI's shades.
+$exploreQueryWarningsBg: lightOrDarkTheme(
+  mix($euiColorWarning, $euiColorEmptyShade, 13%),
+  shade($euiColorWarning, 70%)
+);
+$exploreQueryWarningsBorder: lightOrDarkTheme(shade($euiColorWarning, 7%), $euiColorWarning);
+$exploreQueryWarningsInk: lightOrDarkTheme(shade($euiColorWarning, 50%), $euiColorWarningText);
+$exploreQueryWarningsIcon: lightOrDarkTheme(shade($euiColorWarning, 40%), $euiColorWarningText);
+$exploreQueryWarningsBadgeBorder: lightOrDarkTheme(
+  mix($euiColorWarning, $euiColorEmptyShade, 50%),
+  shade($euiColorWarning, 40%)
+);
+$exploreQueryWarningsCodeBg: lightOrDarkTheme(
+  mix($euiColorLightestShade, $euiColorEmptyShade, 45%),
+  $euiColorLightestShade
+);
+$exploreQueryWarningsRule: lightOrDarkTheme(
+  mix($euiColorLightShade, $euiColorEmptyShade, 70%),
+  $euiColorLightShade
+);
+
+// One 32px line, so the results stay near the top.
+.exploreQueryWarnings__line {
+  min-height: $euiSizeXL;
+  padding: $euiSizeXS $euiSizeS $euiSizeXS $euiSizeM;
+  display: flex;
+  align-items: center;
+  background-color: $exploreQueryWarningsBg;
+  border-left: $euiBorderWidthThick * 2 solid $exploreQueryWarningsBorder;
+}
+
+.exploreQueryWarnings__row {
+  flex-grow: 1;
+}
+
+.exploreQueryWarnings__icon {
+  color: $exploreQueryWarningsIcon;
+  fill: $exploreQueryWarningsIcon;
+}
+
+.exploreQueryWarnings__text {
+  min-width: 0;
+  color: $euiTextColor;
+}
+
+.exploreQueryWarnings__title {
+  color: $exploreQueryWarningsInk;
+  font-weight: $euiFontWeightSemiBold;
+  margin-right: $euiSizeS;
+}
+
+.exploreQueryWarnings__summary {
+  margin-right: $euiSizeS;
+}
+
+.exploreQueryWarnings__detailsLink {
+  font-weight: $euiFontWeightSemiBold;
+}
+
+.exploreQueryWarnings__details {
+  width: $euiSizeXXL * 8.5;
+  color: $euiTextColor;
+}
+
+.exploreQueryWarnings__shardsLabel {
+  width: $euiSizeXXL * 2;
+}
+
+// The class is repeated to outrank the OUI component's own background, which it replaces.
+.exploreQueryWarnings__errors.exploreQueryWarnings__errors {
+  background-color: $exploreQueryWarningsCodeBg;
+  border-radius: $euiBorderRadius * 1.5;
+  overflow: hidden;
+}
+
+.exploreQueryWarnings__rule.exploreQueryWarnings__rule {
+  background-color: $exploreQueryWarningsRule;
+}
+
+.exploreQueryWarnings__badge.exploreQueryWarnings__badge {
+  background-color: $exploreQueryWarningsBg;
+  border-color: $exploreQueryWarningsBadgeBorder;
+  color: $exploreQueryWarningsInk;
+  font-weight: $euiFontWeightSemiBold;
+
+  svg {
+    fill: $exploreQueryWarningsInk;
+  }
+}
