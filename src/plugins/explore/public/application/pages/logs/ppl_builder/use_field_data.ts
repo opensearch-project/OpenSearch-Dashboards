@@ -10,6 +10,8 @@ import { fetchColumnValues } from '../../../../../../data/public';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../../../types';
 import { useDatasetContext } from '../../../context';
+import { WhereFilter } from './types';
+import { buildValuesQuery } from './values_query';
 
 interface FieldInfo {
   name: string;
@@ -165,27 +167,63 @@ export const useFieldData = (
     async (fieldName: string, searchTerm?: string): Promise<string[]> => {
       const indexPattern = dataset as any;
       if (!indexPattern?.title) return [];
-      try {
-        // The DataView's `.type` is undefined for index patterns; the query
-        // service dataset carries the SET_TYPE ('INDEX_PATTERN') fetchColumnValues
-        // gates its live query on. Fall back to the DataView type.
-        const datasetType =
-          services.data?.query?.queryString?.getQuery?.()?.dataset?.type ?? indexPattern.type;
-        const values = await fetchColumnValues(
-          indexPattern.title,
-          fieldName,
-          services as any,
-          indexPattern,
-          datasetType,
-          undefined,
-          searchTerm
-        );
-        return (values || [])
-          .filter((v: unknown) => v !== null && v !== undefined)
-          .map((v: unknown) => String(v));
-      } catch {
-        return [];
-      }
+      // The DataView's `.type` is undefined for index patterns; the query
+      // service dataset carries the SET_TYPE ('INDEX_PATTERN') fetchColumnValues
+      // gates its live query on. Fall back to the DataView type.
+      const datasetType =
+        services.data?.query?.queryString?.getQuery?.()?.dataset?.type ?? indexPattern.type;
+      // A failure is not caught here: a picker says it couldn't load the values, and offers a
+      // retry, rather than showing the same "no values" as an empty field.
+      const values = await fetchColumnValues(
+        indexPattern.title,
+        fieldName,
+        services as any,
+        indexPattern,
+        datasetType,
+        undefined,
+        searchTerm
+      );
+      return (values || [])
+        .filter((v: unknown) => v !== null && v !== undefined)
+        .map((v: unknown) => String(v));
+    },
+    [services, dataset]
+  );
+
+  // Values for a pinned dropdown: the same most-common-first list, but a failure is reported rather
+  // than read as an empty field, a superseded request can be cancelled, and the other filters
+  // already chosen narrow it (one service's span names, not the index's).
+  const fetchValues = useCallback(
+    async (
+      fieldName: string,
+      {
+        searchTerm,
+        scope,
+        signal,
+      }: { searchTerm?: string; scope?: WhereFilter[]; signal?: AbortSignal } = {}
+    ): Promise<string[]> => {
+      const indexPattern = dataset as any;
+      if (!indexPattern?.title) return [];
+      const data = services.data;
+      const queryDataset = await data.dataViews.convertToDataset(indexPattern);
+      const searchSource = await data.search.searchSource.create();
+      searchSource.setFields({
+        index: indexPattern,
+        query: {
+          query: buildValuesQuery(indexPattern.title, fieldName, { searchTerm, scope }),
+          language: 'PPL',
+          dataset: queryDataset,
+        },
+      });
+      const response = await searchSource.fetch({ abortSignal: signal });
+      return (
+        (response?.hits?.hits ?? [])
+          .map((hit: { _source?: Record<string, unknown> }) => hit._source?.v)
+          .filter((value: unknown) => value !== null && value !== undefined)
+          .map((value: unknown) => String(value))
+          // A log with the field set to "" is not a value to pick; it showed as a row with no label.
+          .filter((value: string) => value !== '')
+      );
     },
     [services, dataset]
   );
@@ -200,5 +238,6 @@ export const useFieldData = (
     getFieldType,
     isUntypedSourceField,
     getValues,
+    fetchValues,
   };
 };

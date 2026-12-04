@@ -45,9 +45,12 @@ interface SearchBoxProps {
    * languages, whose search box is plain text.
    */
   autocomplete?: boolean;
+  /** Replaces the default hint, e.g. with one that fits the page's data. */
+  placeholder?: string;
 }
 
 export const SearchBox: React.FC<SearchBoxProps> = ({
+  placeholder: placeholderOverride,
   value,
   fieldNames,
   onRequestValues,
@@ -226,13 +229,16 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
     []
   );
 
-  const placeholder = autocomplete
-    ? i18n.translate('explore.pplBuilder.searchBox.placeholder', {
-        defaultMessage: 'Search or filter your data — fields and values autosuggest as you type...',
-      })
-    : i18n.translate('explore.pplBuilder.searchBox.plainPlaceholder', {
-        defaultMessage: 'Search your data...',
-      });
+  const placeholder = placeholderOverride
+    ? placeholderOverride
+    : autocomplete
+      ? i18n.translate('explore.pplBuilder.searchBox.placeholder', {
+          defaultMessage:
+            'Search or filter your data — fields and values autosuggest as you type...',
+        })
+      : i18n.translate('explore.pplBuilder.searchBox.plainPlaceholder', {
+          defaultMessage: 'Search your data...',
+        });
 
   return (
     <div className="plqSearchBoxEditor" data-test-subj="pplBuilderSearchBox">

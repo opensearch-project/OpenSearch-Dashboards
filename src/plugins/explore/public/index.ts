@@ -97,3 +97,27 @@ export {
   transformLogsResponseToHits,
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
+
+// The visual query builder (Code / Builder toggle), and the profile pieces a plugin curates it with
+export {
+  PPLBuilder,
+  ModeButtonGroup,
+  useBuilderMode,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
+  TRACES_PROFILE,
+  errorRateMeasure,
+  latencyMeasure,
+  spanKindScopes,
+  spanKindValues,
+} from './application/pages/logs/ppl_builder';
+export type {
+  BuilderModeEditor,
+  BuilderProfile,
+  PPLBuilderState,
+  ProfileFilterPreset,
+  ProfileMeasure,
+  ProfileScope,
+  UseBuilderModeOptions,
+} from './application/pages/logs/ppl_builder';
+export { pplVisualBuilder } from './application/pages/logs/ppl_builder/visual_builder_language';

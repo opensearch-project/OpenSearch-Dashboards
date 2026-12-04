@@ -34,6 +34,7 @@ export class ExplorePlugin implements Plugin<ExplorePluginSetup, ExplorePluginSt
         discoverTracesEnabled: false,
         discoverMetricsEnabled: false,
         logsQueryBuilderEnabled: false,
+        tracesQueryBuilderEnabled: false,
       },
     }));
 
@@ -57,6 +58,7 @@ export class ExplorePlugin implements Plugin<ExplorePluginSetup, ExplorePluginSt
             discoverTracesEnabled: config.discoverTraces?.enabled ?? false,
             discoverMetricsEnabled: config.discoverMetrics?.enabled ?? false,
             logsQueryBuilderEnabled: config.logsQueryBuilder?.enabled ?? false,
+            tracesQueryBuilderEnabled: config.tracesQueryBuilder?.enabled ?? false,
           },
         };
       } catch (error) {

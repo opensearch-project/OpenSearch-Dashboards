@@ -234,7 +234,8 @@ export const registerBuiltInTabs = (
     label: i18n.translate('explore.statistics.label', {
       defaultMessage: 'Statistics',
     }),
-    flavor: [ExploreFlavor.Logs],
+    // Traces too: a stats query (e.g. from the query builder) routes here, not to the Spans tab.
+    flavor: [ExploreFlavor.Logs, ExploreFlavor.Traces],
     order: 17,
     supportedLanguages: registryFlavor === ExploreFlavor.Logs ? ['PPL', 'SQL'] : ['PPL'],
 

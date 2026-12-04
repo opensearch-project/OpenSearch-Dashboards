@@ -13,6 +13,7 @@ import { useVisualBuilder } from './visual_builder_language';
 import { FunctionMenu } from './function_menu';
 import { AggregationMenu } from './aggregation_menu';
 import { FieldMenu } from './field_menu';
+import { useMeasureLabels } from './field_labels';
 import { inputWidth, RemoveButton } from '../../../components/query_builder';
 
 interface AggregationRowProps {
@@ -79,12 +80,33 @@ export const AggregationRow: React.FC<AggregationRowProps> = ({
   dispatch,
 }) => {
   const { functions } = useVisualBuilder();
+  const measureLabels = useMeasureLabels();
   const functionDefs = useMemo(
     () => new Map((functions ?? []).flatMap((cat) => cat.items).map((item) => [item.id, item])),
     [functions]
   );
   const def = AGG_FN_MAP[agg.fn];
   const fieldOptions = def?.numericOnly ? numericFieldOptions : anyFieldOptions;
+
+  // A measure a profile curates computes its own field (e.g. latency in milliseconds): it is one
+  // named chip, not a function and a field to pick.
+  if (agg.derive) {
+    return (
+      <span className="plqAggChip" data-test-subj={`pplBuilderAgg-${idx}`}>
+        <span className="plqAggTrigger__label" title={agg.alias}>
+          {(agg.alias && measureLabels[agg.alias]) || agg.alias || agg.derive.name}
+        </span>
+        <RemoveButton
+          variant="chip"
+          ariaLabel={i18n.translate('explore.pplBuilder.removeAggregation', {
+            defaultMessage: 'Remove aggregation',
+          })}
+          onClick={() => dispatch({ type: 'REMOVE_AGGREGATION', index: idx })}
+          dataTestSubj={`pplBuilderRemoveAgg-${idx}`}
+        />
+      </span>
+    );
+  }
   return (
     <span className="plqAggChip" data-test-subj={`pplBuilderAgg-${idx}`}>
       <AggregationMenu

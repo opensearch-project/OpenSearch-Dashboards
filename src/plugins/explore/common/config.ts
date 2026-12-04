@@ -20,7 +20,15 @@ export const configSchema = schema.object({
   logsQueryBuilder: schema.object({
     enabled: schema.boolean({ defaultValue: false }),
   }),
+  // The visual query builder on the Explore Traces page.
+  tracesQueryBuilder: schema.object({
+    enabled: schema.boolean({ defaultValue: false }),
+  }),
   agentTraces: schema.object({
+    enabled: schema.boolean({ defaultValue: false }),
+  }),
+  // The visual query builder on the Agent Traces page.
+  agentTracesQueryBuilder: schema.object({
     enabled: schema.boolean({ defaultValue: false }),
   }),
   pplAnalyze: schema.object({

@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   EuiFieldSearch,
   EuiIcon,
+  EuiLink,
   EuiLoadingSpinner,
   EuiPopover,
   EuiPopoverTitle,
@@ -28,6 +29,10 @@ export interface SearchMenuOption {
   leadingIcon?: string;
   hint?: React.ReactNode;
   tooltip?: string;
+  /** Shown but not choosable, its `tooltip` saying why. */
+  disabled?: boolean;
+  /** Show the label in the body font, not the code font, for text rather than an identifier. */
+  plainLabel?: boolean;
   onSelect: () => void;
   dataTestSubj?: string;
 }
@@ -40,7 +45,8 @@ export interface TriggerParts {
 
 interface SearchPopoverMenuProps {
   options: SearchMenuOption[];
-  trigger: (toggle: () => void) => TriggerParts;
+  /** `isOpen` is for the anchor's `aria-expanded`. */
+  trigger: (toggle: () => void, isOpen: boolean) => TriggerParts;
   checkable?: boolean;
   allowCreate?: {
     onCreate: (value: string) => void;
@@ -54,6 +60,8 @@ interface SearchPopoverMenuProps {
   onSearchChange?: (search: string) => void;
   // Server-side fetch in flight: drives the search-box spinner and "Loading…" row.
   loading?: boolean;
+  /** The options could not be loaded: says so, with a retry, and still takes a typed value. */
+  error?: { message: string; retryLabel: string; onRetry: () => void };
   // Reorder filtered options by how well they match the typed text (prefix first,
   // then shortest). Off by default so semantic lists (operators, fields) keep their order.
   rankByQuery?: boolean;
@@ -72,6 +80,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   onOpen,
   onSearchChange,
   loading,
+  error,
   rankByQuery,
   searchPlaceholder,
   emptyMessage,
@@ -120,6 +129,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     });
 
   const selectOption = (option: SearchMenuOption) => {
+    if (option.disabled) return;
     option.onSelect();
     // On multi-select, clear via changeSearch (not setSearch) so a server-side
     // source restores its unfiltered list.
@@ -151,15 +161,24 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     else if (allowCreate && q) create(q);
   };
 
-  const { anchor, leading, wrapperClassName } = trigger(toggleOpen);
+  const { anchor, leading, wrapperClassName } = trigger(toggleOpen, isOpen);
 
   const renderRow = (option: SearchMenuOption) => {
+    // An option that is off says why to a screen reader too, not only in a tooltip on hover.
+    const reasonId = option.disabled && option.tooltip ? `plqReason-${option.key}` : null;
     const asFieldOption = checkable || !!option.leadingIcon;
     const button = (
       <button
         key={option.key}
         type="button"
-        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}`}
+        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}${
+          option.disabled ? ' plqFnPopover__item--disabled' : ''
+        }`}
+        // Not natively disabled, which would take it out of the tab order and its reason with it.
+        role="option"
+        aria-selected={checkable ? !!option.selected : undefined}
+        aria-disabled={option.disabled}
+        aria-describedby={reasonId ?? undefined}
         onClick={() => selectOption(option)}
         data-test-subj={option.dataTestSubj}
       >
@@ -177,7 +196,11 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
           )
         )}
         {option.description != null ? (
-          <span className="plqFnPopover__labeled">
+          <span
+            className={`plqFnPopover__labeled${
+              option.plainLabel ? ' plqFnPopover__labeled--plain' : ''
+            }`}
+          >
             <strong>{option.label}</strong>
             <span className="plqFnPopover__desc">{option.description}</span>
           </span>
@@ -190,7 +213,17 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     if (!option.tooltip) return button;
     return (
       <EuiToolTip key={option.key} content={option.tooltip} position="right">
-        {button}
+        {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
+        {option.disabled ? (
+          <span className="plqFnPopover__disabledWrap">
+            {button}
+            <span id={reasonId ?? undefined} className="euiScreenReaderOnly">
+              {option.tooltip}
+            </span>
+          </span>
+        ) : (
+          button
+        )}
       </EuiToolTip>
     );
   };
@@ -206,11 +239,20 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
         </div>
       );
     }
+    const errorRow = error ? (
+      <div className="plqFnPopover__empty" role="alert" data-test-subj="pplBuilderMenuError">
+        {error.message}{' '}
+        <EuiLink onClick={error.onRetry} data-test-subj="pplBuilderMenuRetry">
+          {error.retryLabel}
+        </EuiLink>
+      </div>
+    ) : null;
     if (filtered.length === 0 && !allowCreateNow) {
-      return <div className="plqFnPopover__empty">{emptyMessage}</div>;
+      return errorRow ?? <div className="plqFnPopover__empty">{emptyMessage}</div>;
     }
     return (
       <>
+        {errorRow}
         {filtered.map((option, i) => {
           const header =
             option.group && option.group !== filtered[i - 1]?.group ? (
@@ -264,7 +306,13 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
           data-test-subj={searchDataTestSubj}
         />
       </EuiPopoverTitle>
-      <div className="plqFnPopover__list">{renderListBody()}</div>
+      <div
+        className="plqFnPopover__list"
+        role="listbox"
+        aria-multiselectable={checkable || undefined}
+      >
+        {renderListBody()}
+      </div>
     </EuiPopover>
   );
 

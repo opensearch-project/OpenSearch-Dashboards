@@ -14,7 +14,12 @@ import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_re
 import './query_panel_widgets.scss';
 import { AskAIButton } from './ask_ai_button';
 
-export const QueryPanelWidgets = () => {
+interface QueryPanelWidgetsProps {
+  /** The Code / Builder switch, kept in this row so it doesn't take a column of the panel. */
+  modeToggle?: React.ReactNode;
+}
+
+export const QueryPanelWidgets = ({ modeToggle }: QueryPanelWidgetsProps) => {
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const { queryPanelActionsRegistry } = services;
 
@@ -39,6 +44,7 @@ export const QueryPanelWidgets = () => {
       {/* Right Section */}
       <div className="agentTracesQueryPanelWidgets__right">
         <AskAIButton />
+        {modeToggle}
       </div>
     </div>
   );
