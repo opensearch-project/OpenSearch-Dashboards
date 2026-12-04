@@ -158,7 +158,8 @@
     "**/@cypress/request/form-data": "^2.5.6",
     "**/tmp": "^0.2.7",
     "**/js-cookie": "^3.0.8",
-    "**/extract-zip": "file:./scripts/extract_zip_shim"
+    "**/extract-zip": "file:./scripts/extract_zip_shim",
+    "**/decode-uri-component": "file:./scripts/decode_uri_component_shim"
   },
   "workspaces": {
     "packages": [
