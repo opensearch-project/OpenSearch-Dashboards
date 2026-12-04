@@ -38,6 +38,7 @@ import { coreMock } from '../../../../../core/public/mocks';
 const startMock = coreMock.createStart();
 
 import { mount } from 'enzyme';
+import { act } from 'react-dom/test-utils';
 import { IIndexPattern } from '../..';
 
 const mockTimeHistory = {
@@ -56,6 +57,15 @@ jest.mock('../filter_bar/filter_bar', () => {
 jest.mock('../query_string_input/query_bar_top_row', () => {
   return () => <div className="queryBar" />;
 });
+
+// With query enhancements, the query editor's top row (lazy loaded) hands the filter bar to the
+// language's editor, which may render it (the DQL editor does). Render it here directly.
+jest.mock('../query_editor/query_editor_top_row', () => ({
+  __esModule: true,
+  default: ({ filterBar }: { filterBar?: React.ReactNode }) => (
+    <div className="queryEditorTopRow">{filterBar}</div>
+  ),
+}));
 
 const mockQueryService = {
   queryString: {
@@ -114,7 +124,16 @@ const dqlQuery = {
   language: 'kuery',
 };
 
-function wrapSearchBarInContext(testProps: any) {
+function wrapSearchBarInContext(
+  testProps: any,
+  languageConfig: Record<string, unknown> = {
+    fields: { filterable: true },
+    editorSupportedAppNames: ['test'],
+  },
+  // The app the services belong to. The query language's editor and its settings apply only in
+  // the apps it lists in editorSupportedAppNames.
+  appName?: string
+) {
   const defaultOptions = {
     appName: 'test',
     timeHistory: mockTimeHistory,
@@ -122,6 +141,7 @@ function wrapSearchBarInContext(testProps: any) {
   };
 
   const services = {
+    appName,
     uiSettings: {
       ...startMock.uiSettings,
       get: jest.fn((key) => {
@@ -141,10 +161,7 @@ function wrapSearchBarInContext(testProps: any) {
         savedQueries: {},
         queryString: {
           getLanguageService: () => ({
-            getLanguage: () => ({
-              fields: { filterable: true },
-              editorSupportedAppNames: ['test'],
-            }),
+            getLanguage: () => languageConfig,
           }),
           getDatasetService: () => ({
             getType: jest.fn().mockReturnValue({
@@ -212,6 +229,63 @@ describe('SearchBar', () => {
     expect(component.find(SEARCH_BAR_ROOT).length).toBe(1);
     expect(component.find(FILTER_BAR).length).toBe(1);
     expect(component.find(QUERY_BAR).length).toBe(0);
+  });
+
+  describe("the query language's filterable setting", () => {
+    // Lets the lazily loaded query editor top row render.
+    const renderLazyTopRow = async (component: ReturnType<typeof mount>) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      component.update();
+    };
+
+    const filterBarProps = {
+      indexPatterns: [mockIndexPattern],
+      // The query editor's top row, which holds the filter bar, renders with the date picker.
+      showDatePicker: true,
+      onFiltersUpdated: noop,
+      filters: [],
+    };
+
+    it('hides the filter bar for a language that is not filterable in this app', async () => {
+      const component = mount(
+        wrapSearchBarInContext(
+          filterBarProps,
+          { fields: { filterable: false }, editorSupportedAppNames: ['test'] },
+          'test'
+        )
+      );
+      await renderLazyTopRow(component);
+
+      expect(component.find(FILTER_BAR).length).toBe(0);
+    });
+
+    it('renders the filter bar when the language leaves filterable unset', async () => {
+      const component = mount(
+        wrapSearchBarInContext(
+          filterBarProps,
+          { fields: {}, editorSupportedAppNames: ['test'] },
+          'test'
+        )
+      );
+      await renderLazyTopRow(component);
+
+      expect(component.find(FILTER_BAR).length).toBe(1);
+    });
+
+    it("ignores the setting when the language's editor isn't used in this app", async () => {
+      const component = mount(
+        wrapSearchBarInContext(
+          filterBarProps,
+          { fields: { filterable: false }, editorSupportedAppNames: ['another-app'] },
+          'test'
+        )
+      );
+      await renderLazyTopRow(component);
+
+      expect(component.find(FILTER_BAR).length).toBe(1);
+    });
   });
 
   it('Should NOT render filter bar, if disabled', () => {
