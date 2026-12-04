@@ -4,6 +4,7 @@
  */
 
 import { DataPublicPluginStart, Query } from '../../../data/public';
+import { isPPLMultisearchQuery, stripLeadingPipeBeforeFirstCommand } from '../../../data/common';
 import {
   NormalizedVariableOption,
   QueryResultBaseParams,
@@ -35,8 +36,13 @@ function parseVariableRegex(regex?: string): RegExp | undefined {
  * Handles backtick escaping for INDEXES and INDEX_PATTERN dataset types.
  */
 function addPPLSourceClause(query: Query): Query {
-  const queryString = typeof query.query === 'string' ? query.query : '';
+  const queryString = stripLeadingPipeBeforeFirstCommand(
+    typeof query.query === 'string' ? query.query : ''
+  );
   const lowerCaseQuery = queryString.toLowerCase();
+  if (isPPLMultisearchQuery(queryString)) {
+    return { ...query, query: queryString };
+  }
   const hasSource = /^[^|]*\bsource\s*=/.test(lowerCaseQuery);
   const hasDescribe = /^\s*describe\s+/.test(lowerCaseQuery);
   const hasShow = /^\s*show\s+/.test(lowerCaseQuery);
