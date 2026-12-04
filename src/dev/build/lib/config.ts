@@ -55,6 +55,7 @@ interface Package {
   workspaces: {
     packages: string[];
   };
+  resolutions?: Record<string, string>;
   [key: string]: unknown;
 }
 

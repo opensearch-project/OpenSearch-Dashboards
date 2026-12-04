@@ -28,6 +28,8 @@
  * under the License.
  */
 
+import { isAbsolute, join, relative } from 'path';
+import { standardize } from '@osd/cross-platform';
 import { copyWorkspacePackages } from '@osd/pm';
 
 import { read, write, Task } from '../lib';
@@ -36,10 +38,38 @@ import { read, write, Task } from '../lib';
 // installed in the build, and scripts/extract_zip_shim is not copied into it, so
 // yarn would fail on the missing directory.
 const EXTRACT_ZIP_SHIM_RESOLUTION = 'file:./scripts/extract_zip_shim';
+const FILE_LINK_PREFIX = 'file:';
 
-export const getBuildResolutions = (resolutions: Record<string, string> = {}) =>
+// Other `file:` resolutions, such as the decode-uri-component shim, redirect
+// production dependencies, so they must stay in the build. Their relative paths
+// are resolved from the build directory, where the target does not exist, so
+// rewrite them to point back to the repo. This matches how copyYarnLock rewrites
+// the same links in the build yarn.lock, which keeps `--frozen-lockfile` happy.
+// yarn copies `file:` packages into node_modules, so the distributable does not
+// depend on the repo afterwards.
+export const getBuildResolutions = (
+  resolutions: Record<string, string> = {},
+  repoRoot?: string,
+  buildRoot?: string
+) =>
   Object.fromEntries(
-    Object.entries(resolutions).filter(([, value]) => value !== EXTRACT_ZIP_SHIM_RESOLUTION)
+    Object.entries(resolutions)
+      .filter(([, value]) => value !== EXTRACT_ZIP_SHIM_RESOLUTION)
+      .map(([name, value]) => {
+        if (!repoRoot || !buildRoot || !value.startsWith(FILE_LINK_PREFIX)) {
+          return [name, value];
+        }
+
+        const target = value.slice(FILE_LINK_PREFIX.length);
+        if (isAbsolute(target)) {
+          return [name, value];
+        }
+
+        return [
+          name,
+          `${FILE_LINK_PREFIX}${standardize(relative(buildRoot, join(repoRoot, target)))}`,
+        ];
+      })
   );
 
 export const CreatePackageJson: Task = {
@@ -65,7 +95,11 @@ export const CreatePackageJson: Task = {
       engines: {
         node: pkg.engines.node,
       },
-      resolutions: getBuildResolutions(pkg.resolutions),
+      resolutions: getBuildResolutions(
+        pkg.resolutions,
+        config.resolveFromRepo(),
+        build.resolvePath()
+      ),
       workspaces: pkg.workspaces,
       dependencies: pkg.dependencies,
     };
