@@ -302,7 +302,7 @@
     "@elastic/filesaver": "1.1.2",
     "@elastic/makelogs": "^6.1.0",
     "@electron-internal/extract-zip": "^1.0.5",
-    "@faker-js/faker": "^7.6.0",
+    "@faker-js/faker": "10.5.0",
     "@microsoft/api-documenter": "^7.13.78",
     "@microsoft/api-extractor": "^7.19.3",
     "@osd/babel-preset": "1.0.0",

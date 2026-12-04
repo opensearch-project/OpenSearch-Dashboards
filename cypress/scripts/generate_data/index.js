@@ -43,7 +43,9 @@ program
       });
 
       // Create generator
-      const generator = new TestDataGenerator(startTime, endTime, docCount, timestamp);
+      // @faker-js/faker 10.x is ESM-only; require() cannot load it on Node 18.
+      const { faker } = await import('@faker-js/faker');
+      const generator = new TestDataGenerator(startTime, endTime, docCount, timestamp, faker);
 
       // Create files for both data and mapping
       const filePath = path || DEFAULT_PATH;

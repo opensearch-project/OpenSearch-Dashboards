@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-const { faker } = require('@faker-js/faker');
+// @faker-js/faker 10.x is ESM-only and cannot be require()d on Node 18, so index.js loads it
+// with a dynamic import() and passes it in.
+let faker;
 const { DateTime } = require('luxon');
 
 class TestDataGenerator {
-  constructor(startTime, endTime, docCount, includeTimestamp = true) {
+  constructor(startTime, endTime, docCount, includeTimestamp = true, fakerInstance) {
+    faker = fakerInstance;
     faker.seed(Date.now() + Math.random());
     this.includeTimestamp = includeTimestamp;
 
@@ -110,22 +113,22 @@ class TestDataGenerator {
     const doc = {
       category: this.categories[Math.floor((index * this.categoryCount) / this.docCount)],
       status_code: faker.helpers.arrayElement(this.statusCodes),
-      response_time: faker.datatype.float({ min: 0.1, max: 5.0, precision: 0.01 }),
-      bytes_transferred: faker.datatype.number({ min: 100, max: 10000 }),
+      response_time: faker.number.float({ min: 0.1, max: 5.0, multipleOf: 0.01 }),
+      bytes_transferred: faker.number.int({ min: 100, max: 10000 }),
       event_sequence_number: this.getNextSequenceNumber(), // New field for large numbers
       request_url: faker.internet.url(),
-      service_endpoint: `/api/v${faker.datatype.number({
+      service_endpoint: `/api/v${faker.number.int({
         min: 1,
         max: 3,
       })}/${faker.helpers.arrayElement(['users', 'orders', 'products', 'auth'])}`,
 
       personal: {
-        user_id: faker.datatype.uuid(),
-        name: faker.name.fullName(),
-        age: faker.datatype.number({ min: 18, max: 80 }),
+        user_id: faker.string.uuid(),
+        name: faker.person.fullName(),
+        age: faker.number.int({ min: 18, max: 80 }),
         email: faker.internet.email(),
         address: {
-          street: faker.address.streetAddress(),
+          street: faker.location.streetAddress(),
           city: location.city,
           country: location.country,
           coordinates: location.coordinates,
@@ -137,9 +140,7 @@ class TestDataGenerator {
     if (this.includeTimestamp) {
       const eventTime = this.start.plus({ milliseconds: index * this.delta });
       doc.timestamp = eventTime.toISO();
-      doc.event_time = eventTime
-        .minus({ hours: faker.datatype.number({ min: 1, max: 24 }) })
-        .toISO();
+      doc.event_time = eventTime.minus({ hours: faker.number.int({ min: 1, max: 24 }) }).toISO();
       doc.personal.birthdate = faker.date
         .birthdate({ min: 18, max: 80, mode: 'age' })
         .toISOString();
