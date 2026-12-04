@@ -266,18 +266,24 @@ const agentTracesTestSuite = () => {
         expectEditorToContain('`status.code` = 2');
       });
 
-      it('has Rate limited set the Client span kind rather than add a kind filter of its own', () => {
+      it('shows Rate limited off, naming the field it needs, when the data has no HTTP status', () => {
+        // This data has no HTTP status field, so the filter cannot be written: it is offered off,
+        // with the reason, and picking it adds nothing and leaves the Span kind row alone.
         selectDatasetAndWaitForData();
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();
-        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').should(
+          'have.attr',
+          'aria-disabled',
+          'true'
+        );
+        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').click({ force: true });
         cy.get('body').type('{esc}');
-        cy.getElementByTestId('pplBuilderScopeSecond-client').should(
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderScopeSecond-all').should(
           'have.class',
           'euiButtonGroupButton-isSelected'
         );
-        cy.getElementByTestId('pplBuilderModeToggle-code').click();
-        expectEditorToContain('= 429');
       });
 
       it('scopes to agent spans and offers token metrics', () => {
