@@ -47,6 +47,7 @@ import {
   unregisterStreamingAbort,
 } from '../../streaming/streaming_abort_registry';
 import { findDateHistogramAggId, isStreamingEligible } from '../../streaming/streaming_config';
+import { bucketStartFor } from '../../streaming/rows_to_histogram';
 import { enrichStreamingQuery } from '../../streaming/enrich_streaming_query';
 import { RootState } from '../store';
 import { getResponseInspectorStats } from '../../../../application/legacy/discover/opensearch_dashboards_services';
@@ -181,6 +182,13 @@ export const prepareHistogramCacheKey = (query: Query, hasBreakdown?: boolean): 
     ? `histogram:breakdown:${defaultPrepareQueryString(query)}`
     : `histogram:${defaultPrepareQueryString(query)}`;
 };
+
+/**
+ * Cache key for a histogram counted from a streamed table's rows. Keyed by the interval setting so a
+ * run still counting at the previous interval cannot write into the chart after it changes.
+ */
+export const prepareRowHistogramCacheKey = (query: Query, interval = 'auto'): string =>
+  `rowHistogram:${interval}:${defaultPrepareQueryString(query)}`;
 
 /**
  * Prepare cache key for bucket count queries (used for aggregation queries)
@@ -359,7 +367,12 @@ const getStreamingConfig = async (
 ): Promise<
   | {
       tableQuery: string;
-      histogram?: { cacheKey: string; aggId: string; queryString: string };
+      histogram?: {
+        cacheKey: string;
+        aggId: string;
+        timeFieldName: string;
+        bucketStart: (ms: number) => number;
+      };
     }
   | undefined
 > => {
@@ -409,31 +422,22 @@ const getStreamingConfig = async (
       getState
     );
     const aggId = findDateHistogramAggId(histogramConfig?.aggs as Record<string, unknown>);
-    if (!aggId || !histogramConfig?.finalInterval) return { tableQuery };
+    const bucketStart = histogramConfig?.finalInterval
+      ? bucketStartFor(histogramConfig.finalInterval)
+      : undefined;
+    if (!aggId || !bucketStart) return { tableQuery };
 
-    // A breakdown histogram is a multi-series `timechart ... by <field>`, which the single-series
-    // snapshot mapping (one bucket + one count column) cannot read: it would collapse every series
-    // into one wrong count. Leave the histogram to the synchronous path until streamed breakdown
-    // series are supported; the table still streams.
+    // A breakdown histogram is one series per value of a field the table rows may not carry, so the
+    // chart reads the breakdown query's own buckets.
     if (state.queryEditor.breakdownField) return { tableQuery };
 
     return {
       tableQuery,
       histogram: {
-        // No breakdown on this path (handled above), so the plain histogram cache key.
-        cacheKey: prepareHistogramCacheKey(query),
+        cacheKey: prepareRowHistogramCacheKey(query, state.legacy?.interval),
         aggId,
-        // The aggregation itself, so it runs as its own streaming job.
-        queryString: buildPPLHistogramQuery(
-          enrichStreamingQuery({
-            queryString: baseQuery,
-            timeFieldName,
-            timeRange,
-            engineType,
-            skipDefaultSort: true,
-          }),
-          histogramConfig
-        ),
+        timeFieldName,
+        bucketStart,
       },
     };
   } catch (error) {
@@ -588,8 +592,6 @@ export const executeQueries = createAsyncThunk<
   let tablePromises: Promise<unknown> = Promise.resolve();
   try {
     const promises = [];
-    // Set when the histogram is streamed as its own job, so the synchronous one is not also run.
-    let streamedHistogram = false;
     let streamingTable = false;
     let reportFirstRows: () => void = () => undefined;
     const firstRows = new Promise<void>((resolve) => (reportFirstRows = resolve));
@@ -600,6 +602,7 @@ export const executeQueries = createAsyncThunk<
         dataTableCacheKey,
         histogramCacheKey,
         prepareHistogramCacheKey(query),
+        prepareRowHistogramCacheKey(query, state.legacy?.interval),
       ])) {
         dispatch(clearQueryStatusMapByKey(supersededKey));
       }
@@ -618,6 +621,14 @@ export const executeQueries = createAsyncThunk<
         let abortTable: () => void = () => undefined;
         registerStreamingAbort(dataTableCacheKey, () => abortTable(), tableToken);
         streamingTable = true;
+        // While streaming, the chart counts the table's rows so it grows with them. The histogram
+        // query below still runs: its total is the hit count, which the rows cannot give once the
+        // sample size or the backend's size limit cuts them off.
+        const countHistogram = streamingConfig.histogram;
+        // Registered with the table's run, so a newer query supersedes it and clears its status.
+        if (countHistogram) {
+          registerStreamingAbort(countHistogram.cacheKey, () => abortTable(), tableToken);
+        }
         const run = dispatch(
           executeStreamingQuery({
             services,
@@ -627,11 +638,15 @@ export const executeQueries = createAsyncThunk<
             dataSourceId: query.dataset?.dataSource?.id,
             isCurrent: () => isCurrentStreamingRun(dataTableCacheKey, tableToken),
             onFirstRows: () => reportFirstRows(),
+            ...(countHistogram && { histogram: countHistogram }),
           })
         );
         abortTable = () => run.abort();
         run
-          .finally(() => unregisterStreamingAbort(dataTableCacheKey, tableToken))
+          .finally(() => {
+            unregisterStreamingAbort(dataTableCacheKey, tableToken);
+            if (countHistogram) unregisterStreamingAbort(countHistogram.cacheKey, tableToken);
+          })
           .catch(() => undefined);
         // An engine without the async PPL API only fails at submit, with nothing rendered, so the
         // query is re-run on the standard path.
@@ -648,49 +663,6 @@ export const executeQueries = createAsyncThunk<
               : outcome
           )
         );
-
-        // Stream the histogram as its own job, so its counts come from the engine and no raw rows are
-        // transferred to compute them. In practice the chart arrives whole and later than the table:
-        // the engine publishes on an output-row threshold, which for an aggregation means buckets, and
-        // a histogram sized for a bar target never has enough of them to cross it.
-        if (streamingConfig.histogram && needsHistogramQuery) {
-          const histogramKey = streamingConfig.histogram.cacheKey;
-          const histogramToken = {};
-          // Register before dispatch, as with the table run above, so the LOADING claim's
-          // isCurrentStreamingRun() sees this token rather than a prior run's.
-          let abortHistogram: () => void = () => undefined;
-          registerStreamingAbort(histogramKey, () => abortHistogram(), histogramToken);
-          const histogramRun = dispatch(
-            executeStreamingQuery({
-              services,
-              cacheKey: histogramKey,
-              queryString: streamingConfig.histogram.queryString,
-              indexName: query.dataset?.title,
-              dataSourceId: query.dataset?.dataSource?.id,
-              asHistogram: { aggId: streamingConfig.histogram.aggId },
-              isCurrent: () => isCurrentStreamingRun(histogramKey, histogramToken),
-            })
-          );
-          abortHistogram = () => histogramRun.abort();
-          // If submit fails the chart has nothing, so run the standard histogram query instead.
-          // Not awaited, so the chain is terminated here rather than left floating.
-          histogramRun
-            .then((outcome) => {
-              if (isStreamUnavailable(outcome)) {
-                dispatch(
-                  executeHistogramQuery({
-                    services,
-                    cacheKey: histogramCacheKey,
-                    queryString,
-                    interval: state.legacy?.interval,
-                  })
-                );
-              }
-            })
-            .catch(() => undefined)
-            .finally(() => unregisterStreamingAbort(histogramKey, histogramToken));
-          streamedHistogram = true;
-        }
       } else {
         promises.push(
           dispatch(
@@ -705,7 +677,7 @@ export const executeQueries = createAsyncThunk<
     }
 
     // Execute histogram query in background (non-blocking)
-    if (needsHistogramQuery && !streamedHistogram) {
+    if (needsHistogramQuery) {
       const interval = state.legacy?.interval;
       dispatch(
         executeHistogramQuery({

@@ -28,7 +28,6 @@ import {
   setDateRange,
 } from '../../application/utils/state_management/slices';
 import { RootState } from '../../application/utils/state_management/store';
-import { supersedeStreamingQuery } from '../../application/utils/streaming/streaming_abort_registry';
 import {
   executeQueries,
   executeHistogramQuery,
@@ -77,11 +76,6 @@ export const ExploreLogsChart = ({
   const dispatch = useDispatch();
   const histogramCacheKey = prepareHistogramCacheKey(query, !!breakdownField);
   const onChangeInterval = (newInterval: string) => {
-    // Otherwise a streamed histogram for the old setting keeps writing into the chart.
-    const streamedHistogramKey = prepareHistogramCacheKey(query);
-    if (supersedeStreamingQuery(streamedHistogramKey)) {
-      dispatch(clearQueryStatusMapByKey(streamedHistogramKey));
-    }
     dispatch(setInterval(newInterval));
     dispatch(clearResultsByKey(histogramCacheKey));
     dispatch(clearQueryStatusMapByKey(histogramCacheKey));

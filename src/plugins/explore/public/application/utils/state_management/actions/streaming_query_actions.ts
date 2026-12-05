@@ -21,9 +21,12 @@ import { ExploreServices } from '../../../../types';
 const LONG_NUMERALS_SETTING = 'data:withLongNumerals';
 import { QueryExecutionStatus, QueryResultStatus, StreamingQueryStatus } from '../types';
 import { RootState } from '../store';
-import { setIndividualQueryStatus } from '../slices/query_editor/query_editor_slice';
+import {
+  clearQueryStatusMapByKey,
+  setIndividualQueryStatus,
+} from '../slices/query_editor/query_editor_slice';
 import { clearResultsByKey, setResults } from '../slices';
-import { snapshotToHistogramBuckets } from '../../streaming/snapshot_to_histogram';
+import { RowHistogram } from '../../streaming/rows_to_histogram';
 import { StreamRowAccumulator } from '../../streaming/stream_row_accumulator';
 import { FieldValueFormatter, snapshotToSearchResult } from '../../streaming/snapshot_to_result';
 import { streamJobError } from '../../streaming/stream_error_status';
@@ -42,11 +45,13 @@ export interface ExecuteStreamingQueryArgs {
   queryString: string;
   /** Index title, used as `_index` on synthesised hits. */
   indexName?: string;
-  /**
-   * Publishes this job's rows as histogram buckets rather than table rows, for the second job whose
-   * query is the aggregation (`… | stats count() by span(field, interval)`).
-   */
-  asHistogram?: { aggId: string };
+  /** Also counts the rows into histogram buckets under this cache key, so the chart follows them. */
+  histogram?: {
+    cacheKey: string;
+    aggId: string;
+    timeFieldName: string;
+    bucketStart: (ms: number) => number;
+  };
   /**
    * The rows are an aggregation's running values, which the final result replaces rather than
    * extends, so they are never kept as an answer: they are cleared when the run is stopped or fails,
@@ -108,7 +113,7 @@ export const executeStreamingQuery = createAsyncThunk<
       cacheKey,
       queryString,
       indexName,
-      asHistogram,
+      histogram,
       runningResult,
       dataSourceId,
       isCurrent,
@@ -126,51 +131,68 @@ export const executeStreamingQuery = createAsyncThunk<
     let jobId: string | undefined;
     let firstRowsReported = false;
     let bucketsShown = false;
+    let rowHistogram =
+      histogram && new RowHistogram(histogram.timeFieldName, histogram.bucketStart);
+
+    const setHistogramStatus = (status: QueryResultStatus) => {
+      if (rowHistogram && histogram) {
+        dispatch(setIndividualQueryStatus({ cacheKey: histogram.cacheKey, status }));
+      }
+    };
+
+    const publishHistogram = (snapshot: PPLStreamSnapshot, elapsedMs: number) => {
+      if (!rowHistogram || !histogram) return;
+      const hasTimeField = rowHistogram.hasTimeField(snapshot);
+      if (hasTimeField === false) {
+        // Projected away, e.g. by `fields`: clearing the key lets the chart read the histogram query.
+        rowHistogram = undefined;
+        dispatch(clearResultsByKey(histogram.cacheKey));
+        dispatch(clearQueryStatusMapByKey(histogram.cacheKey));
+        return;
+      }
+      rowHistogram.absorb(snapshot, rows.rowGeneration);
+      const buckets = rowHistogram.buckets;
+      // An empty set is published only to clear buckets this run showed (the backend drops its rows
+      // when a query falls back to the legacy engine); before then it would blank the last chart.
+      if (buckets.length === 0 && !bucketsShown) return;
+      bucketsShown = buckets.length > 0;
+      dispatch(
+        setResults({
+          cacheKey: histogram.cacheKey,
+          results: snapshotToSearchResult({
+            snapshot,
+            rows: [],
+            indexName,
+            elapsedMs,
+            histogram: { aggId: histogram.aggId, buckets },
+            // The chart renders nothing when hits.total is falsy.
+            totalOverride: rowHistogram.total,
+          }),
+        })
+      );
+    };
 
     const publish = (snapshot: PPLStreamSnapshot, isPolling: boolean) => {
       if (isCurrent && !isCurrent()) return;
       const elapsedMs = Date.now() - startedAt;
 
-      if (asHistogram) {
-        const buckets = snapshotToHistogramBuckets(snapshot);
-        // An empty bucket set is published only to clear buckets this run showed, which the backend
-        // drops when a query falls back to the legacy engine. Before then it would blank the
-        // previous run's chart.
-        if (buckets.length > 0 || bucketsShown) {
-          bucketsShown = buckets.length > 0;
-          dispatch(
-            setResults({
-              cacheKey,
-              results: snapshotToSearchResult({
-                snapshot,
-                rows: [],
-                indexName,
-                elapsedMs,
-                histogram: { aggId: asHistogram.aggId, buckets },
-                // The chart renders nothing when hits.total is falsy.
-                totalOverride: buckets.reduce((sum, b) => sum + b.doc_count, 0),
-              }),
-            })
-          );
-        }
-      } else {
-        dispatch(
-          setResults({
-            cacheKey,
-            results: snapshotToSearchResult({
-              snapshot,
-              rows: rows.heldRows,
-              indexName,
-              elapsedMs,
-              rowGeneration: rows.rowGeneration,
-              highlights: rows.heldHighlights,
-            }),
-          })
-        );
-        if (onFirstRows && !firstRowsReported && rows.heldRows.length > 0) {
-          firstRowsReported = true;
-          onFirstRows();
-        }
+      dispatch(
+        setResults({
+          cacheKey,
+          results: snapshotToSearchResult({
+            snapshot,
+            rows: rows.heldRows,
+            indexName,
+            elapsedMs,
+            rowGeneration: rows.rowGeneration,
+            highlights: rows.heldHighlights,
+          }),
+        })
+      );
+      publishHistogram(snapshot, elapsedMs);
+      if (onFirstRows && !firstRowsReported && rows.heldRows.length > 0) {
+        firstRowsReported = true;
+        onFirstRows();
       }
 
       if (typeof snapshot.progress?.fraction_done === 'number') {
@@ -204,6 +226,11 @@ export const executeStreamingQuery = createAsyncThunk<
           },
         })
       );
+      setHistogramStatus({
+        status: isPolling ? QueryExecutionStatus.LOADING : QueryExecutionStatus.READY,
+        elapsedMs,
+        startTime: startedAt,
+      });
     };
 
     const dropRunningResult = () => {
@@ -230,6 +257,11 @@ export const executeStreamingQuery = createAsyncThunk<
           },
         })
       );
+      setHistogramStatus({
+        status: QueryExecutionStatus.READY,
+        elapsedMs: Date.now() - startedAt,
+        startTime: startedAt,
+      });
     };
 
     const release = () => {
@@ -266,6 +298,12 @@ export const executeStreamingQuery = createAsyncThunk<
           },
         })
       );
+      setHistogramStatus({
+        status: QueryExecutionStatus.ERROR,
+        elapsedMs: Date.now() - startedAt,
+        startTime: startedAt,
+        error,
+      });
     };
 
     try {
@@ -280,6 +318,7 @@ export const executeStreamingQuery = createAsyncThunk<
             status: { status: QueryExecutionStatus.LOADING, startTime: startedAt },
           })
         );
+        setHistogramStatus({ status: QueryExecutionStatus.LOADING, startTime: startedAt });
       }
 
       // The same formatter the non-streaming path hands to `convertResult`, so dates render
@@ -296,8 +335,7 @@ export const executeStreamingQuery = createAsyncThunk<
         dataSourceId,
         signal,
         withLongNumeralsSupport,
-        // An aggregation job returns buckets, so profiling the plan says nothing useful about it.
-        ...(asHistogram ? {} : { profile: services.queryProfilingEnabled }),
+        profile: services.queryProfilingEnabled,
       });
 
       // Fast path: the query finished inside the submit timeout, so there is no job to poll.
@@ -311,13 +349,13 @@ export const executeStreamingQuery = createAsyncThunk<
           finalise(true);
           return;
         }
-        if (!asHistogram) rows.absorb(submitted);
+        rows.absorb(submitted);
         publish(submitted, false);
         return;
       }
 
       jobId = submitted.id;
-      if (!asHistogram) rows.absorb(submitted);
+      rows.absorb(submitted);
       publish(submitted, true);
 
       let nextPollAt = Date.now() + STREAMING_POLL_INTERVAL_MS;
@@ -346,7 +384,7 @@ export const executeStreamingQuery = createAsyncThunk<
         }
 
         // Absorbed only after the FAILED and CANCELLED checks, since those bodies carry no rows.
-        if (!asHistogram) rows.absorb(snapshot);
+        rows.absorb(snapshot);
         const terminal = isTerminalPPLStreamStatus(snapshot.status);
         publish(snapshot, !terminal);
         if (terminal) {
@@ -369,7 +407,7 @@ export const executeStreamingQuery = createAsyncThunk<
       // a failure. A job can publish snapshots without rows for a while, e.g. a sort that returns
       // rows only at the end, or a user allowed to submit but not to fetch (403 on every poll).
       // Running values are not results, so a run that cannot finish re-runs on the standard path.
-      const onScreen = asHistogram ? bucketsShown : !runningResult && rows.heldRows.length > 0;
+      const onScreen = !runningResult && rows.heldRows.length > 0;
       const canFallBack = !onScreen && (!isCurrent || isCurrent());
       if (canFallBack) dropRunningResult();
       if (error instanceof PPLStreamJobNotFoundError) {
