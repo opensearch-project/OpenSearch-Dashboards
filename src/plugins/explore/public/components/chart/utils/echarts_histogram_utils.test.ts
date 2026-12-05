@@ -633,6 +633,24 @@ describe('echarts_histogram_utils', () => {
       expect((spec.series as any[])[1].itemStyle.color).toBe('#00FF00');
     });
 
+    it("prefers a series' own color over the palette", () => {
+      const chartDataWithSeries = {
+        ...mockChartData,
+        series: [
+          { id: 's1', name: 'Series 1', data: [{ x: 1609459200000, y: 5 }] },
+          { id: 's2', name: 'Series 2', data: [{ x: 1609459200000, y: 10 }], color: '#0000FF' },
+        ],
+      };
+
+      const spec = createHistogramSpec(chartDataWithSeries as any, {
+        ...defaultOptions,
+        colorPalette: ['#FF0000', '#00FF00'],
+      });
+
+      expect((spec.series as any[])[0].itemStyle.color).toBe('#FF0000');
+      expect((spec.series as any[])[1].itemStyle.color).toBe('#0000FF');
+    });
+
     it('applies legend textStyle color for theme support', () => {
       const chartDataWithSeries = {
         ...mockChartData,
