@@ -1,0 +1,42 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Kibana-style document flyout. Uses EUI/OUI theme variables for dark/light compatibility.
+ */
+
+.dscDocumentFlyout {
+  &__header {
+    padding-bottom: $euiSizeS;
+  }
+
+  &__title {
+    margin-bottom: 0;
+  }
+
+  &__navText {
+    min-width: 4ch;
+    text-align: center;
+  }
+
+  &__actions {
+    padding-top: $euiSizeXS;
+    border-top: $euiBorderThin;
+  }
+
+  &__actionsLabel {
+    text-transform: uppercase;
+    font-weight: 600;
+    margin-bottom: $euiSizeXS;
+  }
+
+  &__body .osdDocViewer {
+    padding: 0;
+  }
+
+  &__footer {
+    padding: $euiSizeM $euiSizeL;
+    border-top: $euiBorderThin;
+    background-color: $euiColorLightestShade;
+  }
+}
