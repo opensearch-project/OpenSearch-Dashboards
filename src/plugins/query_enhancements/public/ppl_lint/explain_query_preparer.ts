@@ -5,6 +5,7 @@
 
 import type { PrepareExplainQuery } from '@osd/monaco';
 import { DataPublicPluginStart, IIndexPattern, Query, UI_SETTINGS } from '../../../data/public';
+import { isPPLMultisearchQuery, stripLeadingPipeBeforeFirstCommand } from '../../../data/common';
 import { IUiSettingsClient } from '../../../../core/public';
 import { isPPLSearchQuery } from '../../common';
 import { PPLFilterUtils } from '../search/filters';
@@ -53,13 +54,17 @@ function backtickWrapSource(queryString: string): string {
 /**
  * Prepend `source = <dataset>` to a query that does not already have a source,
  * mirroring the editor-seed / `getInitialQueryString` behavior so a leading-pipe
- * query (`| where ...`) explains against a real source. `describe`/`show` are
- * returned unchanged. INDEXES / INDEX_PATTERN dataset titles are backtick-wrapped
- * (sql#4444/#4445), matching the host source clause — including an existing
- * unquoted source clause, which the host also rewrites before executing.
+ * query (`| where ...`) explains against a real source. `describe`/`show`/`multisearch`
+ * are returned unchanged, minus an optional leading `|`. INDEXES / INDEX_PATTERN dataset
+ * titles are backtick-wrapped (sql#4444/#4445), matching the host source clause — including
+ * an existing unquoted source clause, which the host also rewrites before executing.
  */
-function prependSource(raw: string, dataset: Query['dataset']): string {
+function prependSource(rawQuery: string, dataset: Query['dataset']): string {
+  const raw = stripLeadingPipeBeforeFirstCommand(rawQuery);
   const lower = raw.toLowerCase();
+  if (isPPLMultisearchQuery(raw)) {
+    return raw;
+  }
   const hasSource = /^[^|]*\bsource\s*=/.test(lower);
   const hasDescribe = /^\s*describe\s+/.test(lower);
   const hasShow = /^\s*show\s+/.test(lower);

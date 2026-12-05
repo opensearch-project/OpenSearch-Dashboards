@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Query } from '../../../../../../../data/common';
+import {
+  isPPLMultisearchQuery,
+  Query,
+  stripLeadingPipeBeforeFirstCommand,
+} from '../../../../../../../data/common';
 import { QueryWithQueryAsString } from '../../types';
 
 /**
@@ -11,8 +15,13 @@ import { QueryWithQueryAsString } from '../../types';
  * Also handles backtick escaping for INDEXES and INDEX_PATTERN dataset types
  */
 export const addPPLSourceClause = (query: Query): QueryWithQueryAsString => {
-  const queryString = typeof query.query === 'string' ? query.query : '';
+  const queryString = stripLeadingPipeBeforeFirstCommand(
+    typeof query.query === 'string' ? query.query : ''
+  );
   const lowerCaseQuery = queryString.toLowerCase();
+  if (isPPLMultisearchQuery(queryString)) {
+    return { ...query, query: queryString };
+  }
   const hasSource = /^[^|]*\bsource\s*=/.test(lowerCaseQuery);
   const hasDescribe = /^\s*describe\s+/.test(lowerCaseQuery);
   const hasShow = /^\s*show\s+/.test(lowerCaseQuery);
