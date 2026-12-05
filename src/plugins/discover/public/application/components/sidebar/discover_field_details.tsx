@@ -28,7 +28,7 @@
  * under the License.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { EuiLink, EuiIconTip, EuiText, EuiPopoverFooter, EuiButton, EuiSpacer } from '@elastic/eui';
 import { FormattedMessage } from '@osd/i18n/react';
 import { DiscoverFieldBucket } from './discover_field_bucket';
@@ -37,6 +37,7 @@ import {
   triggerVisualizeActions,
   isFieldVisualizable,
   getVisualizeHref,
+  getVisualizeField,
 } from './lib/visualize_trigger_utils';
 import { Bucket, FieldDetails } from './types';
 import { IndexPatternField, IndexPattern } from '../../../../../data/public';
@@ -59,26 +60,34 @@ export function DiscoverFieldDetails({
   const warnings = getWarnings(field);
   const [showVisualizeLink, setShowVisualizeLink] = useState<boolean>(false);
   const [visualizeLink, setVisualizeLink] = useState<string>('');
+  const visualizeField = useMemo(
+    () => getVisualizeField(field, indexPattern),
+    [field, indexPattern]
+  );
 
   useEffect(() => {
     const checkIfVisualizable = async () => {
-      const visualizable = await isFieldVisualizable(field, indexPattern.id, columns).catch(
-        () => false
-      );
+      const visualizable = await isFieldVisualizable(
+        visualizeField,
+        indexPattern.id,
+        columns
+      ).catch(() => false);
 
       setShowVisualizeLink(visualizable);
       if (visualizable) {
-        const href = await getVisualizeHref(field, indexPattern.id, columns).catch(() => '');
+        const href = await getVisualizeHref(visualizeField, indexPattern.id, columns).catch(
+          () => ''
+        );
         setVisualizeLink(href || '');
       }
     };
     checkIfVisualizable();
-  }, [field, indexPattern.id, columns]);
+  }, [visualizeField, indexPattern.id, columns]);
 
   const handleVisualizeLinkClick = (event: React.MouseEvent<HTMLAnchorElement, MouseEvent>) => {
     // regular link click. let the uiActions code handle the navigation and show popup if needed
     event.preventDefault();
-    triggerVisualizeActions(field, indexPattern.id, columns);
+    triggerVisualizeActions(visualizeField, indexPattern.id, columns);
   };
 
   return (
