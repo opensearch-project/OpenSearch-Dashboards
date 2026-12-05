@@ -8,6 +8,7 @@ import moment from 'moment';
 import { merge, Subscription } from 'rxjs';
 import { createRoot, Root } from 'react-dom/client';
 import { i18n } from '@osd/i18n';
+import { getExplorePanelUnsupportedFeatures } from './unsupported_features';
 import { RequestAdapter, DataAdapter, Adapters } from '../../../inspector/public';
 import {
   opensearchFilters,
@@ -261,6 +262,7 @@ export class ExploreEmbeddable
     // service is available for the initial query setup.
     this.initializeVariableSubscription(parent);
     this.initializeSearchProps();
+    this.publishUnsupportedFeatures();
 
     this.subscription = merge(this.getOutput$(), this.getInput$()).subscribe(() => {
       this.panelTitle = this.output.title || '';
@@ -399,6 +401,20 @@ export class ExploreEmbeddable
     if (linkVariablesChanged && this.node && this.searchProps) {
       this.renderComponent(this.node, this.searchProps);
     }
+  }
+
+  /** Tells the dashboard which of its inputs this panel doesn't apply. */
+  private publishUnsupportedFeatures() {
+    const queryString = this.services.data?.query?.queryString;
+    this.updateOutput({
+      unsupportedFeatures: getExplorePanelUnsupportedFeatures(
+        this.savedExplore.searchSource.getField('query'),
+        {
+          datasetService: queryString?.getDatasetService?.(),
+          languageService: queryString?.getLanguageService?.(),
+        }
+      ),
+    });
   }
 
   private initializeSearchProps() {

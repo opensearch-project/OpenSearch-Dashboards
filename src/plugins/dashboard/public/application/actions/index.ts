@@ -59,6 +59,11 @@ export {
   ACTION_LIBRARY_NOTIFICATION,
 } from './library_notification_action';
 export {
+  NotAppliedNotificationActionContext,
+  NotAppliedNotificationAction,
+  ACTION_NOT_APPLIED_NOTIFICATION,
+} from './not_applied_notification_action';
+export {
   MovePanelToSectionAction,
   MovePanelToSectionActionContext,
   ACTION_MOVE_PANEL_TO_SECTION,

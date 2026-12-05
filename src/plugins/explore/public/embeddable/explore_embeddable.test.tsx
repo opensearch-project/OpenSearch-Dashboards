@@ -297,6 +297,16 @@ describe('ExploreEmbeddable', () => {
     expect(embeddable.type).toBe(EXPLORE_EMBEDDABLE_TYPE);
   });
 
+  test("reports that it doesn't apply the dashboard query, which it never does", () => {
+    expect(embeddable.getOutput().unsupportedFeatures).toEqual(
+      expect.objectContaining({
+        'dashboard.queryBar': {
+          reason: "This panel runs its own query, so the dashboard query doesn't apply to it.",
+        },
+      })
+    );
+  });
+
   test('uses visualization metadata for the default panel title and description', () => {
     const services = createMockServices();
     const metadataContainer = createTestContainer('metadata-embeddable');
