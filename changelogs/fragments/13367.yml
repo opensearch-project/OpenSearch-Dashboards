@@ -1,0 +1,2 @@
+fix:
+- Add a browser history entry for each Discover query and filter change, and restore it on Back and Forward ([#13367](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13367))
