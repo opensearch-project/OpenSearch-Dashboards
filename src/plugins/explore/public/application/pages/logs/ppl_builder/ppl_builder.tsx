@@ -58,7 +58,6 @@ import { useFieldData } from './use_field_data';
 import { usePopulatedFields } from './use_populated_fields';
 import { useDatasetContext } from '../../../context';
 import { ControlGroup, GhostAddButton } from '../../../components/query_builder';
-import { isImeComposing } from '../../../../../../../core/public/utils';
 
 interface PPLBuilderProps {
   initialState?: PPLBuilderState;
@@ -255,7 +254,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isImeComposing(e)) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
         onRun?.();
       }
