@@ -57,7 +57,12 @@ import {
 } from '../../opensearch_dashboards_utils/public';
 import { getGlobalQueryUrlState, opensearchFilters } from '../../data/public';
 import { createRawDataVisFn } from './visualizations/vega/utils/expression_helper';
-import { VISBUILDER_ENABLE_VEGA_SETTING } from '../common/constants';
+import {
+  VISBUILDER_ENABLE_VEGA_SETTING,
+  VISBUILDER_VISUALIZE_FROM_DISCOVER_SETTING,
+} from '../common/constants';
+import { ACTION_VISUALIZE_FIELD, VISUALIZE_FIELD_TRIGGER } from '../../ui_actions/public';
+import { createVisualizeFieldAction } from './actions/visualize_field_action';
 
 export class VisBuilderPlugin implements Plugin<
   VisBuilderSetup,
@@ -249,6 +254,23 @@ export class VisBuilderPlugin implements Plugin<
     setUISettings(core.uiSettings);
     setUIActions(uiActions);
     setQueryService(data.query);
+
+    if (
+      core.uiSettings.get(VISBUILDER_VISUALIZE_FROM_DISCOVER_SETTING) &&
+      core.application.capabilities['visualization-visbuilder']?.show
+    ) {
+      // Discover offers Visualize only when exactly one action is compatible
+      uiActions.detachAction(VISUALIZE_FIELD_TRIGGER, ACTION_VISUALIZE_FIELD);
+      uiActions.addTriggerAction(
+        VISUALIZE_FIELD_TRIGGER,
+        createVisualizeFieldAction({
+          application: core.application,
+          uiSettings: core.uiSettings,
+          data,
+          types: typeService,
+        })
+      );
+    }
 
     return {
       ...typeService,
