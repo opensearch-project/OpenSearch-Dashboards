@@ -151,6 +151,34 @@ describe('fetchSessions', () => {
     expect(executeQuery).toHaveBeenCalledTimes(1);
   });
 
+  it('selects marked AI roots with query_string on OpenSearch Serverless', async () => {
+    const executeQuery = jest.fn(async (_dataset: unknown, query: string) => {
+      if (query.includes('as total_sessions')) return ppl(['total_sessions'], [[1]]);
+      if (query.includes('as last_seen')) return ppl([SESSION, 'last_seen'], [['s1', 'x']]);
+      if (query.includes('as total_traces'))
+        return ppl(
+          [SESSION, 'total_traces', 'start_time', 'end_time'],
+          [['s1', 1, '2026-09-29 10:00:00', '2026-09-29 10:01:00']]
+        );
+      if (query.includes('as spans by traceId')) return ppl(['traceId', SESSION], [['t1', 's1']]);
+      return ppl([], []);
+    });
+    const dataset = {
+      id: 'aoss',
+      title: 'spans',
+      type: 'INDEX_PATTERN',
+      dataSource: { id: 'dsrc', title: 'collection', type: 'OpenSearch Serverless', version: '' },
+    };
+    await fetchSessions({ executeQuery }, dataset as never, 'source = spans', (t) => t);
+    const rootsQuery = executeQuery.mock.calls
+      .map(([, q]) => q)
+      .find((q) => q.includes('parentSpanId = "" or'));
+    expect(rootsQuery).toContain(
+      `(parentSpanId = "" or query_string(['attributes.derived.gen_ai.is_root'], 'true'))`
+    );
+    expect(rootsQuery).not.toContain('is_root` = true');
+  });
+
   it('runs the root spans and error queries together', async () => {
     let inFlight = 0;
     let maxInFlight = 0;

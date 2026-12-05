@@ -6,6 +6,7 @@
 import { act, renderHook } from '@testing-library/react';
 import {
   aiRootCondition,
+  aiRootMarkedCondition,
   aiRootsOf,
   isAiRootRow,
   dropShadowedAiRoots,
@@ -14,6 +15,7 @@ import {
   hasAncestorIn,
   hasAiRootField,
   isMarkedAiRoot,
+  isServerlessDataset,
   resetAiRootFieldChecks,
   setAiRootFieldPresent,
   useAiRootFieldVersion,
@@ -40,6 +42,74 @@ describe('ai_root', () => {
     expect(prepareRootSpansQuery(query)).toContain(`where ${GENAI_ROOT_CONDITION}`);
     setAiRootFieldPresent('ds-1', true);
     expect(prepareRootSpansQuery(query)).toContain('`attributes.derived.gen_ai.is_root` = true');
+  });
+
+  describe('OpenSearch Serverless', () => {
+    const MARKED = '`attributes.derived.gen_ai.is_root` = true';
+    const QUERY_STRING = "query_string(['attributes.derived.gen_ai.is_root'], 'true')";
+    const serverless = {
+      id: 'ds-aoss',
+      title: 'otel-v1-apm-span*',
+      type: 'INDEX_PATTERN',
+      dataSource: { id: 'dsrc', title: 'collection', type: 'OpenSearch Serverless', version: '' },
+    };
+    const ok = { executeQuery: jest.fn().mockResolvedValue({}) };
+
+    it('reads the engine type from the dataset', () => {
+      expect(isServerlessDataset(serverless as any)).toBe(true);
+      expect(
+        isServerlessDataset({
+          ...serverless,
+          dataSource: {
+            ...serverless.dataSource,
+            type: 'data-source',
+            engineType: 'OpenSearch Serverless',
+          },
+        } as any)
+      ).toBe(true);
+      expect(
+        isServerlessDataset({
+          ...serverless,
+          dataSource: { ...serverless.dataSource, type: 'OpenSearch' },
+        } as any)
+      ).toBe(false);
+      // The Optimized engine rejects query_string on boolean fields, so it keeps `= true`.
+      expect(
+        isServerlessDataset({
+          ...serverless,
+          dataSource: { ...serverless.dataSource, type: 'AnalyticEngine' },
+        } as any)
+      ).toBe(false);
+      expect(isServerlessDataset(dataset as any)).toBe(false);
+      expect(isServerlessDataset(undefined)).toBe(false);
+    });
+
+    it('selects marked spans with query_string, and keeps `= true` elsewhere', async () => {
+      await ensureAiRootFieldChecked(ok, serverless as any, 'source = otel-v1-apm-span*');
+      await ensureAiRootFieldChecked(ok, dataset as any, 'source = otel-v1-apm-span*');
+
+      expect(aiRootMarkedCondition('ds-aoss')).toBe(QUERY_STRING);
+      expect(aiRootCondition('ds-aoss')).toBe(`(${GENAI_ROOT_CONDITION}) OR ${QUERY_STRING}`);
+      expect(
+        prepareRootSpansQuery({ query: '', language: 'PPL', dataset: serverless } as any)
+      ).toContain(QUERY_STRING);
+      expect(aiRootMarkedCondition('ds-1')).toBe(MARKED);
+      expect(aiRootCondition('ds-1')).toBe(`(${GENAI_ROOT_CONDITION}) OR ${MARKED}`);
+      expect(aiRootMarkedCondition(undefined)).toBe(MARKED);
+    });
+
+    it('keeps the engine when a later call has no data source details', async () => {
+      await ensureAiRootFieldChecked(ok, serverless as any, 'source = otel-v1-apm-span*');
+      await ensureAiRootFieldChecked(
+        ok,
+        { id: 'ds-aoss', title: 'x', type: 'INDEX_PATTERN' } as any,
+        'source = x'
+      );
+      expect(aiRootMarkedCondition('ds-aoss')).toBe(QUERY_STRING);
+
+      resetAiRootFieldChecks();
+      expect(aiRootMarkedCondition('ds-aoss')).toBe(MARKED);
+    });
   });
 
   it('probes the mapping once per dataset', async () => {
