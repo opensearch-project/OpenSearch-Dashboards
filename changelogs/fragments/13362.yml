@@ -1,0 +1,2 @@
+fix:
+- [Data Source Management] Keep an explicit Local cluster default when associating data sources ([#13362](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13362))
