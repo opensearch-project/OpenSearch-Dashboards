@@ -36,6 +36,18 @@ export {
   DatasetTypeConfig,
   DatasetIndexedViewsService,
   datasetTypeRequiresExplicitRun,
+  getDatasetFeatureSupport,
+  datasetFeatureCovers,
+} from './dataset_service';
+export type {
+  BuiltInDatasetFeature,
+  DatasetFeatureConfig,
+  DatasetFeatureDeclaration,
+  DatasetFeatureDisplay,
+  DatasetFeatureId,
+  DatasetFeatureSupport,
+  DatasetUnsupportedFeature,
+  ResolvedDatasetFeatureSupport,
 } from './dataset_service';
 export {
   LanguageServiceContract,

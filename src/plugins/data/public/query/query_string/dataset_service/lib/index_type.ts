@@ -36,6 +36,7 @@ export const indexTypeConfig: DatasetTypeConfig = {
     tooltip: 'OpenSearch Indexes',
     searchOnLoad: true,
     cacheOptions: false,
+    features: { supported: 'all' },
   },
 
   toDataset: (path) => {
