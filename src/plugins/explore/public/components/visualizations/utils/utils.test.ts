@@ -3,8 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { applyAxisStyling, getAxisConfig, getSchemaByAxis, mergeStyles } from './utils';
-import { AxisRole, Positions, VisFieldType, StandardAxes } from '../types';
+import {
+  applyAxisStyling,
+  getAxisConfig,
+  getSchemaByAxis,
+  getValueColorByThreshold,
+  mergeStyles,
+} from './utils';
+import { AxisRole, Positions, ThresholdMode, VisFieldType, StandardAxes } from '../types';
 import { ChartStyles, StyleOptions } from './use_visualization_types';
 
 describe('applyAxisStyling', () => {
@@ -121,6 +127,18 @@ describe('getAxisConfig', () => {
     const { xAxis, yAxis } = getAxisConfig({}, {});
     expect(xAxis).toBeUndefined();
     expect(yAxis).toBeUndefined();
+  });
+});
+
+describe('getValueColorByThreshold', () => {
+  it('uses the threshold color when the value equals the threshold', () => {
+    expect(
+      getValueColorByThreshold(50, {
+        baseColor: '#00BD6B',
+        thresholds: [{ value: 50, color: '#FF0000' }],
+        thresholdStyle: ThresholdMode.Solid,
+      })
+    ).toBe('#FF0000');
   });
 });
 

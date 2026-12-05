@@ -306,7 +306,7 @@ export const getValueColorByThreshold = (value: number, thresholdOptions: Thresh
   let curr = -Infinity;
 
   for (const threshold of thresholds) {
-    if (value > curr && value > threshold.value) {
+    if (value >= curr && value >= threshold.value) {
       color = threshold.color;
       curr = threshold.value;
     }
