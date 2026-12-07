@@ -11,7 +11,7 @@
 
 import { EuiFlexGroup, EuiFlexItem, EuiIcon, EuiSmallButtonIcon } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
-import dompurify from 'dompurify';
+import { sanitizeHtml } from 'src/plugins/opensearch_dashboards_utils/public';
 import React, { useCallback, useState } from 'react';
 import { IndexPattern } from '../../../opensearch_dashboards_services';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
@@ -105,7 +105,7 @@ const TableRowUI = ({
           );
         }
 
-        const sanitizedCellValue = dompurify.sanitize(formattedValue);
+        const sanitizedCellValue = sanitizeHtml(formattedValue);
 
         const isTimeOrDateField =
           indexPattern.timeFieldName === colName || fieldInfo?.type === 'date';
