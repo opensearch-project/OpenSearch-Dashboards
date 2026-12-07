@@ -1,0 +1,2 @@
+feat:
+- [Explore] Collapsible, labeled query builder layout for Logs, Traces and Agent Traces ([#13382](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13382))
