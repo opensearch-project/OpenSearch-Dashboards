@@ -3,24 +3,43 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import dompurify from 'dompurify';
+import dompurify, { DOMPurify } from 'dompurify';
 
-let hooksRegistered = false;
+let scopedPurifier: DOMPurify | null = null;
 
-const ensureHooksRegistered = () => {
-  if (hooksRegistered || typeof dompurify.addHook !== 'function') {
-    return;
+const getPurifier = (): DOMPurify => {
+  if (scopedPurifier) {
+    return scopedPurifier;
   }
-  hooksRegistered = true;
 
-  dompurify.addHook('afterSanitizeElements', (node) => {
-    if (node instanceof Element && node.tagName?.toUpperCase() === 'A') {
-      const target = node.getAttribute('target');
-      if (target && target !== '_self') {
-        node.setAttribute('rel', 'noopener noreferrer');
+  // Create an isolated DOMPurify instance when available so hooks do not
+  // mutate the shared global dompurify singleton. Fall back to the default
+  // export when dompurify is mocked in unit tests.
+  const instance =
+    typeof dompurify === 'function' && typeof window !== 'undefined'
+      ? (dompurify as unknown as (root: Window) => DOMPurify)(window)
+      : dompurify;
+
+  if (typeof instance.addHook === 'function') {
+    instance.addHook('uponSanitizeAttribute', (_node, event) => {
+      if (event.attrName === 'target') {
+        event.forceKeepAttr = true;
       }
-    }
-  });
+    });
+
+    instance.addHook('afterSanitizeElements', (node) => {
+      if (node instanceof Element && node.tagName?.toUpperCase() === 'A') {
+        const target = node.getAttribute('target');
+        if (target && target !== '_self') {
+          node.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+    });
+
+    scopedPurifier = instance;
+  }
+
+  return instance;
 };
 
 /**
@@ -29,6 +48,5 @@ const ensureHooksRegistered = () => {
  * enforcing `rel="noopener noreferrer"` when `target` is not `_self`.
  */
 export const sanitizeHtml = (html: string): string => {
-  ensureHooksRegistered();
-  return dompurify.sanitize(html, { ADD_ATTR: ['target'] });
+  return getPurifier().sanitize(html, { ADD_ATTR: ['target'] });
 };

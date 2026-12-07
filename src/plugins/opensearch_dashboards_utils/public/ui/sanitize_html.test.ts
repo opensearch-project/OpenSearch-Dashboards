@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import dompurify from 'dompurify';
 import { sanitizeHtml } from './sanitize_html';
 
 describe('sanitizeHtml', () => {
@@ -27,5 +28,14 @@ describe('sanitizeHtml', () => {
     expect(result).not.toContain('onclick');
     expect(result).toContain('target="_blank"');
     expect(result).toContain('rel="noopener noreferrer"');
+  });
+
+  it('does not mutate the global dompurify singleton', () => {
+    sanitizeHtml('<a href="https://example.com" target="_blank">Link</a>');
+    const globalResult = dompurify.sanitize(
+      '<a href="https://example.com" target="_blank">Link</a>'
+    );
+    expect(globalResult).not.toContain('target="_blank"');
+    expect(globalResult).not.toContain('rel="noopener noreferrer"');
   });
 });
