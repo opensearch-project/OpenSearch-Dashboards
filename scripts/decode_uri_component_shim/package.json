@@ -1,0 +1,8 @@
+{
+  "name": "decode-uri-component",
+  "version": "0.5.1-shim",
+  "description": "CommonJS port of decode-uri-component 0.5.1",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT"
+}
