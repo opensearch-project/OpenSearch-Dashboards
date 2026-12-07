@@ -30,6 +30,14 @@ describe('sanitizeHtml', () => {
     expect(result).toContain('rel="noopener noreferrer"');
   });
 
+  it('preserves existing rel tokens while adding noopener and noreferrer', () => {
+    const result = sanitizeHtml(
+      '<a href="https://example.com" target="_blank" rel="nofollow">Link</a>'
+    );
+    expect(result).toContain('target="_blank"');
+    expect(result).toContain('rel="nofollow noopener noreferrer"');
+  });
+
   it('does not mutate the global dompurify singleton', () => {
     sanitizeHtml('<a href="https://example.com" target="_blank">Link</a>');
     const globalResult = dompurify.sanitize(

@@ -31,7 +31,11 @@ const getPurifier = (): DOMPurify => {
       if (node instanceof Element && node.tagName?.toUpperCase() === 'A') {
         const target = node.getAttribute('target');
         if (target && target !== '_self') {
-          node.setAttribute('rel', 'noopener noreferrer');
+          const existingRel = node.getAttribute('rel') || '';
+          const relTokens = new Set(existingRel.split(/\s+/).filter(Boolean));
+          relTokens.add('noopener');
+          relTokens.add('noreferrer');
+          node.setAttribute('rel', Array.from(relTokens).join(' '));
         }
       }
     });
