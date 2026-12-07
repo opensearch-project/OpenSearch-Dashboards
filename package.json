@@ -159,7 +159,9 @@
     "**/tmp": "^0.2.7",
     "**/js-cookie": "^3.0.8",
     "**/extract-zip": "file:./scripts/extract_zip_shim",
-    "**/decode-uri-component": "file:./scripts/decode_uri_component_shim"
+    "**/decode-uri-component": "file:./scripts/decode_uri_component_shim",
+    "**/follow-redirects": "^1.16.2",
+    "**/extract-zip": "file:./scripts/extract_zip_shim"
   },
   "workspaces": {
     "packages": [
@@ -197,7 +199,7 @@
     "@hapi/podium": "^5.0.2",
     "@hapi/vision": "^7.0.3",
     "@hapi/wreck": "^18.1.2",
-    "@modelcontextprotocol/sdk": "1.31.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@opensearch-dashboards-test/opensearch-dashboards-test-library": "https://github.com/opensearch-project/opensearch-dashboards-test-library/archive/refs/tags/1.0.6.tar.gz",
     "@opensearch-project/opensearch": "^1.1.0",
     "@opensearch-project/opensearch-next": "npm:@opensearch-project/opensearch@^2.13.0",
