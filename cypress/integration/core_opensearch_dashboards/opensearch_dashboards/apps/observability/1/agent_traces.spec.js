@@ -346,7 +346,9 @@ const agentTracesTestSuite = () => {
         // The metrics bar still describes the spans the aggregation is over.
         cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
 
-        // Dropping the aggregation brings the traces list back.
+        // The run folded the builder to its summary: open it, then drop the aggregation, which
+        // brings the traces list back.
+        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.updateTopNav({ log: false });
         cy.osd.waitForLoader(true);

@@ -396,7 +396,9 @@ const traceTestSuite = () => {
         // The charts still describe the spans the aggregation is over.
         cy.getElementByTestId('dscChartWrapper').should('exist');
 
-        // Dropping the aggregation brings the Spans tab and its charts back.
+        // The run folded the builder to its summary: open it, then drop the aggregation, which
+        // brings the Spans tab and its charts back.
+        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.getElementByTestId('exploreQueryExecutionButton').click();
         cy.getElementByTestId('exploreTabs')
