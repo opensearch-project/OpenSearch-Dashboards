@@ -29,7 +29,7 @@ export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   dataTestSubj,
 }) => {
   const addMetricLabel = i18n.translate('explore.pplBuilder.addMetric', {
-    defaultMessage: 'Aggregation',
+    defaultMessage: 'Add aggregation',
   });
 
   const language = useVisualBuilder();

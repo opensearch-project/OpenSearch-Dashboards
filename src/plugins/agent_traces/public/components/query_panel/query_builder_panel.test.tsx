@@ -26,6 +26,7 @@ jest.mock('../../application/utils/state_management/selectors', () => ({
 
 jest.mock('../../../../explore/public', () => ({
   pplVisualBuilder: {},
+  useBuilderCollapse: () => ({ collapsed: false, expand: jest.fn() }),
   useBuilderMode: jest.fn((options: unknown) => {
     mockUseBuilderModeOptions = options;
     return mockBuilderMode;

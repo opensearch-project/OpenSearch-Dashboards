@@ -147,6 +147,18 @@ const traceTestSuite = () => {
     });
 
     describe('query builder', () => {
+      // The scope and root controls are dropdowns: open one, then pick its option.
+      const pickScope = (id, suffix = '') => {
+        cy.getElementByTestId(`pplBuilderScopeButton${suffix}`).click();
+        cy.getElementByTestId(`pplBuilderScope${suffix}-${id}`).should('be.visible').click();
+      };
+      const pickRoots = (only) => {
+        cy.getElementByTestId('pplBuilderStructuralButton').click();
+        cy.getElementByTestId(
+          only ? 'pplBuilderStructuralToggle' : 'pplBuilderStructuralToggleOff'
+        ).click();
+      };
+
       const switchToBuilder = () => {
         cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
         cy.getElementByTestId('pplBuilder').should('be.visible');
@@ -178,16 +190,16 @@ const traceTestSuite = () => {
 
       it('turns root spans only on and off, apart from the span kind', () => {
         switchToBuilder();
-        cy.getElementByTestId('pplBuilderScope-server').click();
-        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        pickScope('server');
+        pickRoots(true);
         // The controls stand for the filters, so they are not shown again as chips.
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         verifyMonacoEditorContent("`parentSpanId` = ''");
         verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
         cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
-        cy.getElementByTestId('pplBuilderStructuralToggle').click();
-        cy.getElementByTestId('pplBuilderScope-all').click();
+        pickRoots(false);
+        pickScope('all');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         cy.getElementByTestId('exploreQueryPanelEditor')
           .find('.view-line')
@@ -196,6 +208,7 @@ const traceTestSuite = () => {
 
       it('offers a scope for each span kind', () => {
         switchToBuilder();
+        cy.getElementByTestId('pplBuilderScopeButton').click();
         ['server', 'client', 'producer', 'consumer', 'internal'].forEach((kind) =>
           cy.getElementByTestId(`pplBuilderScope-${kind}`).should('exist')
         );
@@ -214,6 +227,30 @@ const traceTestSuite = () => {
         cy.osd.verifyResultsCount(2);
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         verifyMonacoEditorContent('`status.code` = 2');
+      });
+
+      it('collapses to a summary after a run, and opens again when the summary is clicked', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible');
+        cy.getElementByTestId('pplBuilderSummaryWhere').should('contain.text', 'Error');
+        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('not.exist');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Error');
+      });
+
+      it('clears every row with Clear all', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderClearAll').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Any');
+        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
       });
 
       // Picks the first value a pinned dropdown offers, and returns its text.

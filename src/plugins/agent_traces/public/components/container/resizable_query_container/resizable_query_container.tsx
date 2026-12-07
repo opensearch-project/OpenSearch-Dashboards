@@ -17,8 +17,8 @@ const QUERY_PANEL_EDITOR_LINE_PX = 42;
 // Pixel height needed for the query panel to show one line:
 // One-row widgets bar (estimated ~30px) + editor line, used until the bar is measured.
 const QUERY_PANEL_SINGLE_LINE_PX = 30 + QUERY_PANEL_EDITOR_LINE_PX;
-const QUERY_PANEL_MIN_SIZE = '3%';
-const QUERY_PANEL_MIN_PCT = 3;
+// The panel never shrinks below one line of the query, so its drag handle stays easy to grab.
+const QUERY_PANEL_MIN_SIZE = `${QUERY_PANEL_SINGLE_LINE_PX}px`;
 const QUERY_PANEL_MAX_PCT = 72;
 const GENERATED_QUERY_SELECTOR = '.agentTracesQueryPanelGeneratedQuery';
 const WIDGETS_ROW_SELECTOR = '.agentTracesQueryPanelWidgets';
@@ -67,6 +67,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
   const userBasePxRef = useRef<number>(QUERY_PANEL_SINGLE_LINE_PX);
   const barPxRef = useRef<number>(0);
   const userResizedRef = useRef<boolean>(false);
+  const wasCollapsedRef = useRef<boolean>(false);
   const containerStyle = useMemo(
     () =>
       ({
@@ -93,7 +94,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       const nextPx =
         containerHeight > 0
           ? Math.min(
-              Math.max(targetPx, (QUERY_PANEL_MIN_PCT / 100) * containerHeight),
+              Math.max(targetPx, QUERY_PANEL_SINGLE_LINE_PX),
               (QUERY_PANEL_MAX_PCT / 100) * containerHeight
             )
           : targetPx;
@@ -121,6 +122,13 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
     },
     [applyPanelHeight]
   );
+
+  // Switching between the builder and the code editor starts again from that mode's default
+  // height, instead of carrying over a drag made in the other one.
+  useLayoutEffect(() => {
+    userResizedRef.current = false;
+    wasCollapsedRef.current = false;
+  }, [builderActive]);
 
   // Nudge Monaco to lay out once the container has its real height.
   useEffect(() => {
@@ -191,8 +199,22 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       const scrollerBox = scrollerEl.getBoundingClientRect();
       const chrome = scrollerBox.top - innerBox.top + (innerBox.bottom - scrollerBox.bottom);
       const builderPx = Math.max(builderEl.scrollHeight, builderEl.getBoundingClientRect().height);
-      const naturalPx = Math.ceil(chrome + builderPx);
-      if (naturalPx < 1 || userResizedRef.current || naturalPx <= userBasePxRef.current) return;
+      // Never below the panel's default height, which holds a line of the Code editor.
+      const naturalPx = Math.max(Math.ceil(chrome + builderPx), QUERY_PANEL_SINGLE_LINE_PX);
+      // Collapsing to the summary, or opening it again, changes what the panel is for: it follows the
+      // builder again even after a drag, and shrinks as well as grows.
+      const collapsedNow = !!inner.querySelector('.plqSummary');
+      if (collapsedNow !== wasCollapsedRef.current) {
+        wasCollapsedRef.current = collapsedNow;
+        userResizedRef.current = false;
+      }
+      if (
+        naturalPx < 1 ||
+        userResizedRef.current ||
+        Math.abs(naturalPx - userBasePxRef.current) < 1
+      ) {
+        return;
+      }
       userBasePxRef.current = naturalPx;
       applyPanelHeight(userBasePxRef.current + barPxRef.current);
     };

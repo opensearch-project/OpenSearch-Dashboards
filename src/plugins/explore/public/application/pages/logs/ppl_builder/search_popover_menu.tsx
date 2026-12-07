@@ -68,6 +68,8 @@ interface SearchPopoverMenuProps {
   searchPlaceholder: string;
   emptyMessage: string;
   searchDataTestSubj?: string;
+  /** A short, fixed list needs no search box. On by default. */
+  searchable?: boolean;
 }
 
 export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
@@ -85,6 +87,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   searchPlaceholder,
   emptyMessage,
   searchDataTestSubj,
+  searchable = true,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -291,21 +294,23 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
       anchorPosition="downLeft"
       panelClassName="plqFnPopover"
     >
-      <EuiPopoverTitle paddingSize="s">
-        <EuiFieldSearch
-          compressed
-          autoFocus
-          isLoading={loading}
-          value={search}
-          onChange={(e) => changeSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !isImeComposing(e)) applyFirst();
-            if (e.key === 'Escape') close();
-          }}
-          placeholder={searchPlaceholder}
-          data-test-subj={searchDataTestSubj}
-        />
-      </EuiPopoverTitle>
+      {searchable && (
+        <EuiPopoverTitle paddingSize="s">
+          <EuiFieldSearch
+            compressed
+            autoFocus
+            isLoading={loading}
+            value={search}
+            onChange={(e) => changeSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !isImeComposing(e)) applyFirst();
+              if (e.key === 'Escape') close();
+            }}
+            placeholder={searchPlaceholder}
+            data-test-subj={searchDataTestSubj}
+          />
+        </EuiPopoverTitle>
+      )}
       <div
         className="plqFnPopover__list"
         role="listbox"

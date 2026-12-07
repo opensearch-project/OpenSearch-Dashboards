@@ -103,6 +103,7 @@ export {
   PPLBuilder,
   ModeButtonGroup,
   useBuilderMode,
+  useBuilderCollapse,
   HTTP_STATUS,
   ROOT_SPANS_TOGGLE,
   TRACES_PROFILE,

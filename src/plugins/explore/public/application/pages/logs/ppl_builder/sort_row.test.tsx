@@ -62,7 +62,7 @@ describe('SortRow', () => {
   it('toggles the sort direction to ascending', () => {
     const { dispatch } = renderRow({ column: 'service', desc: true });
     fireEvent.click(screen.getByTestId('pplBuilderSortDirection'));
-    fireEvent.click(screen.getByText('Asc'));
+    fireEvent.click(screen.getByTestId('pplBuilderSortDirection-asc'));
     expect(dispatch).toHaveBeenCalledWith({
       type: 'SET_SORT',
       sort: { column: 'service', desc: false },

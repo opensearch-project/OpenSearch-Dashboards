@@ -37,8 +37,14 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   searchPlaceholder: i18n.translate('agentTraces.queryBuilder.searchPlaceholder', {
     defaultMessage: 'Search agent spans: an agent, model, tool or any text',
   }),
+  summary: {
+    everything: i18n.translate('agentTraces.queryBuilder.summary.everything', {
+      defaultMessage: 'All spans',
+    }),
+    items: i18n.translate('agentTraces.queryBuilder.summary.items', { defaultMessage: 'Spans' }),
+  },
   scopeLabel: i18n.translate('agentTraces.queryBuilder.scopeLabel', {
-    defaultMessage: 'Operation',
+    defaultMessage: 'AI operation',
   }),
   scopeHint: i18n.translate('agentTraces.queryBuilder.scopeHint', {
     defaultMessage:
@@ -53,6 +59,18 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   },
   // The root span of a trace: one row per agent run, so "root + error" lists the runs that failed.
   structuralToggle: ROOT_SPANS_TOGGLE,
+  pinnedFilters: [
+    {
+      id: 'agent',
+      label: i18n.translate('agentTraces.queryBuilder.pinned.agent', { defaultMessage: 'Agent' }),
+      field: 'attributes.gen_ai.agent.name',
+    },
+    {
+      id: 'model',
+      label: i18n.translate('agentTraces.queryBuilder.pinned.model', { defaultMessage: 'Model' }),
+      field: 'attributes.gen_ai.request.model',
+    },
+  ],
   matchHint: i18n.translate('agentTraces.queryBuilder.matchHint', {
     defaultMessage:
       'Each filter matches individual spans, so the Traces tab lists the traces that contain a matching span.',
@@ -350,7 +368,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   durationFields: ['durationInNanos'],
   fieldLabels: {
     [OPERATION]: i18n.translate('agentTraces.queryBuilder.field.operation', {
-      defaultMessage: 'Operation',
+      defaultMessage: 'AI operation',
     }),
     'attributes.gen_ai.agent.name': i18n.translate('agentTraces.queryBuilder.field.agent', {
       defaultMessage: 'Agent',

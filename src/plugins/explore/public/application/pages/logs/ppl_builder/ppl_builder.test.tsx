@@ -95,8 +95,8 @@ describe('PPLBuilder', () => {
   it('renders the search box and group rows', () => {
     renderBuilder();
     expect(screen.getByText('Search for')).toBeInTheDocument();
-    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Aggregation');
-    expect(screen.getByTestId('pplBuilderAddGroupBy')).toHaveTextContent('Group by');
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Add aggregation');
+    expect(screen.getByTestId('pplBuilderAddGroupBy')).toHaveTextContent('Add group by');
     expect(screen.getByTestId('pplBuilderSearchBox')).toBeInTheDocument();
   });
 
@@ -391,5 +391,19 @@ describe('PPLBuilder', () => {
     } finally {
       mockTimeField.aggregatable = true;
     }
+  });
+});
+
+describe('PPLBuilder clear all', () => {
+  it('is off when nothing is set, and resets every row once something is', () => {
+    const { onQueryChange } = renderBuilder();
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('pplBuilderAddAggregation'));
+    fireEvent.click(screen.getByText('Count'));
+    expect(onQueryChange).toHaveBeenLastCalledWith('| stats count()', expect.anything());
+    fireEvent.click(screen.getByTestId('pplBuilderClearAll'));
+    expect(onQueryChange).toHaveBeenLastCalledWith('', expect.anything());
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Add aggregation');
   });
 });

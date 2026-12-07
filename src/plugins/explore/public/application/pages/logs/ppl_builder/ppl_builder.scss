@@ -14,7 +14,7 @@
   position: relative;
   width: 100%;
   border: 1px solid $plqBorder;
-  border-radius: $plqRadius;
+  border-radius: 6px;
   padding: 7px 10px;
   background: $plqCtlBg;
 
@@ -236,5 +236,200 @@
     align-self: stretch;
     border-left: $euiBorderThin;
     margin: 4px 0;
+  }
+}
+
+// The builder after a run: two lines, WHERE and SHOW, which open it again when clicked.
+.plqSummary {
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: $plqRadius;
+
+  &:hover {
+    background: $plqPrimarySoft;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $plqPrimary;
+    outline-offset: -2px;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 32px;
+    padding: 4px 10px;
+
+    & + & {
+      border-top: 1px solid $plqBorderSoft;
+    }
+  }
+
+  &__label {
+    flex: 0 0 56px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: $plqSub;
+  }
+
+  &__text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13px;
+    color: $plqInk;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__edit {
+    flex-shrink: 0;
+    color: $plqSub;
+  }
+
+  &:hover &__edit {
+    color: $plqPrimary;
+  }
+}
+
+// The builder as labeled rows: a small label on the left of each, a line between them.
+.plqBuilder.plqBuilder--labeled {
+  padding: 0;
+  background: $plqCtlBg;
+}
+
+// The Where row with nothing in it: a quiet hint, not a value.
+.plqWhere--empty {
+  font-size: 12px;
+  line-height: 20px;
+  color: $euiColorDarkShade;
+  opacity: 0.75;
+}
+
+.plqLRow {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 12px;
+
+  & + & {
+    border-top: 1px solid $plqBorderSoft;
+  }
+
+  &__label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: $plqSub;
+  }
+
+  &__body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  // The lines of a row; a row with one line is that line.
+  &__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.plqBuilder--labeled {
+  // Where the chips go, and nothing around them: the row is the box.
+  .plqGroup--flat {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    row-gap: 6px;
+  }
+
+  // "+ Add filter", "+ Add group by" and "+ Sort" are links; Quick filters is a button.
+  .plqGhostAdd.euiButtonEmpty {
+    height: 24px;
+    min-height: 24px;
+    border: none;
+    border-radius: $plqRadius;
+  }
+
+  .plqGhostAdd .euiButtonEmpty__text {
+    color: $plqPrimary;
+  }
+
+  .plqQuickFilters.euiButtonEmpty {
+    border-radius: 6px;
+    border: 1px solid $plqBorder;
+    background: $plqCtlBg;
+  }
+
+  .plqQuickFilters .euiButtonEmpty__text {
+    color: $plqInk;
+  }
+
+  // A small label inside a row ("Group by", "Span kind"), not the row's own.
+  .plqRow__label--inline {
+    background: transparent;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: $plqSub;
+  }
+
+  // A dropdown with its name in front of it: one control, "Service | Any".
+  [data-test-subj^="pplBuilderPinned-"],
+  .plqScope--dropdown {
+    // The label and the value share one box with a rounded outline. Both stretch to fill it, so
+    // the label's shade reaches the border on every side.
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    height: 26px;
+    border: 1px solid $plqBorder;
+    border-radius: 6px;
+    background: $plqCtlBg;
+    overflow: hidden;
+
+    .plqRow__label {
+      height: auto;
+      border-radius: 0;
+      border-right: 1px solid $plqBorder;
+    }
+
+    .euiPopover,
+    .euiPopover__anchor {
+      display: flex;
+      height: 100%;
+    }
+
+    .plqPinned__button {
+      height: 100%;
+      border: none;
+      border-radius: 0;
+    }
+  }
+
+  .plqSummary__row {
+    padding: 6px 12px;
+  }
+
+  .plqSummary__label {
+    flex: 0 0 116px;
   }
 }

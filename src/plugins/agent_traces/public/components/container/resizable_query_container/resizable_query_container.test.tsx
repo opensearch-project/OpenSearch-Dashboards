@@ -403,7 +403,7 @@ describe('ResizableQueryContainer', () => {
       expect(queryPanelSize()).toBe(96);
     });
 
-    it('keeps the dragged height after switching to the builder and back', () => {
+    it('starts again from the default height after switching modes, instead of keeping a drag', () => {
       const panelWithBuilder = (
         <div data-test-subj="query-panel">
           <div className="agentTracesQueryPanelWidgets">Widgets</div>
@@ -460,13 +460,8 @@ describe('ResizableQueryContainer', () => {
           </ResizableQueryContainer>
         );
       });
-      act(() => {
-        rerender(
-          <ResizableQueryContainer queryPanel={panelWithBuilder}>{content}</ResizableQueryContainer>
-        );
-      });
-
-      expect(queryPanelSize()).toBe(dragged);
+      // The drag was made in the other mode: the builder opens at its own height.
+      expect(queryPanelSize()).not.toBe(dragged);
     });
   });
 

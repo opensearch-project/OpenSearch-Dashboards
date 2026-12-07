@@ -25,7 +25,12 @@ export const kindScope = (id: string, label: string): ProfileScope => ({
 
 /** Root spans only: a span with no parent. Shared, with its label, by the profiles that offer it. */
 export const ROOT_SPANS_TOGGLE: NonNullable<BuilderProfile['structuralToggle']> = {
-  label: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
+  label: i18n.translate('explore.tracesBuilder.rootSpans', { defaultMessage: 'Root spans' }),
+  includedLabel: i18n.translate('explore.tracesBuilder.rootSpansIncluded', {
+    defaultMessage: 'Included',
+  }),
+  onlyLabel: i18n.translate('explore.tracesBuilder.rootSpansOnly', { defaultMessage: 'Only' }),
+  summary: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
   filter: { field: 'parentSpanId', operator: 'is', values: [''] },
   requiresFields: ['parentSpanId'],
 };
@@ -107,6 +112,12 @@ export const TRACES_PROFILE: BuilderProfile = {
   searchPlaceholder: i18n.translate('explore.tracesBuilder.searchPlaceholder', {
     defaultMessage: 'Search spans: a service, operation, trace ID or any text',
   }),
+  summary: {
+    everything: i18n.translate('explore.tracesBuilder.summary.everything', {
+      defaultMessage: 'All spans',
+    }),
+    items: i18n.translate('explore.tracesBuilder.summary.items', { defaultMessage: 'Spans' }),
+  },
   scopeLabel: i18n.translate('explore.tracesBuilder.scopeLabel', { defaultMessage: 'Span kind' }),
   pinnedFilters: [
     {

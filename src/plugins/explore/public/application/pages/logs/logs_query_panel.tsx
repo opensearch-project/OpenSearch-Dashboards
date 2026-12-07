@@ -42,6 +42,7 @@ import type { BuilderProfile } from './ppl_builder/profile';
 import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_builder_language';
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';
+import { useBuilderCollapse } from './ppl_builder/use_builder_collapse';
 import '../../../components/query_panel/query_panel.scss';
 
 // Counts a progressive source reports while it is still scanning, as a
@@ -167,6 +168,8 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
 
   // Analyze is only available on the code editor, not the visual builder. Report
   // the live editor mode up so the page can show/hide the analyze panel to match.
+  // The builder collapses to a summary when a run finishes, and opens when it is clicked.
+  const { collapsed, expand } = useBuilderCollapse(isLoading, showBuilder);
   const isCodeMode = !showBuilder;
   useEffect(() => {
     onModeChange?.(isCodeMode);
@@ -246,6 +249,8 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
               onQueryChange={onBuilderChange}
               onRun={handleRun}
               profile={builderProfile}
+              collapsed={collapsed}
+              onExpand={expand}
             />
           ) : (
             editors

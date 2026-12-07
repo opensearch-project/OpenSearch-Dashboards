@@ -10,6 +10,7 @@ import {
   ModeButtonGroup,
   PPLBuilder,
   pplVisualBuilder,
+  useBuilderCollapse,
   useBuilderMode,
 } from '../../../../explore/public';
 import { AGENT_TRACES_PROFILE } from '../../application/query_builder/agent_traces_profile';
@@ -89,6 +90,9 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({ onBuilderA
     onBuilderActiveChange?.(showBuilder);
   }, [showBuilder, onBuilderActiveChange]);
 
+  // The builder collapses to a summary when a run finishes, and opens when it is clicked.
+  const { collapsed, expand } = useBuilderCollapse(isLoading, showBuilder);
+
   // Cmd/Ctrl+Enter runs the current draft.
   const handleRun = useCallback(() => {
     // @ts-expect-error TS2345 TODO(ts-error): fixme
@@ -125,6 +129,8 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({ onBuilderA
               onQueryChange={onBuilderChange}
               onRun={handleRun}
               profile={AGENT_TRACES_PROFILE}
+              collapsed={collapsed}
+              onExpand={expand}
             />
           ) : (
             <div className="agentTracesQueryPanel__editorsWrapper">

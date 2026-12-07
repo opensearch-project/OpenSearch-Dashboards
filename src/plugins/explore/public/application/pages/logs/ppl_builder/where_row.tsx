@@ -35,6 +35,11 @@ interface WhereRowProps {
   dispatch: React.Dispatch<BuilderAction>;
   /** Filters another control already shows (a profile's scope); they get no chip. */
   isHidden?: (filter: WhereFilter) => boolean;
+  /**
+   * In a row that has its own label, with the add button elsewhere: no box, no caption and no add
+   * button here, and a line saying so when there is nothing yet.
+   */
+  labeled?: boolean;
 }
 
 const NOT_FROM_SOURCE = () => false;
@@ -761,6 +766,7 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   getValues,
   dispatch,
   isHidden,
+  labeled = false,
 }) => {
   const language = useVisualBuilder();
   const addFilter = (field: string) => {
@@ -773,6 +779,37 @@ export const WhereRow: React.FC<WhereRowProps> = ({
 
   // Filters a profile's scope control stands for aren't shown again as chips.
   const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
+
+  if (labeled) {
+    if (visibleCount === 0) {
+      return (
+        <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
+          {i18n.translate('explore.pplBuilder.whereEmpty', {
+            defaultMessage: 'No conditions yet. Pick a quick filter or a field above.',
+          })}
+        </span>
+      );
+    }
+    return (
+      <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
+        {filters.map((filter, index) =>
+          isHidden?.(filter) ? null : (
+            <WhereChip
+              key={filter.id}
+              filter={filter}
+              index={index}
+              fieldType={getFieldType(filter.field)}
+              fieldNames={fieldNames}
+              getFieldType={getFieldType}
+              isUntypedSourceField={isUntypedSourceField}
+              getValues={getValues}
+              dispatch={dispatch}
+            />
+          )
+        )}
+      </ControlGroup>
+    );
+  }
 
   if (visibleCount === 0) {
     return (
@@ -831,5 +868,35 @@ export const WhereRow: React.FC<WhereRowProps> = ({
         )}
       />
     </ControlGroup>
+  );
+};
+
+/** "+ Add filter": picks a field and adds a condition on it to the Where filters. */
+export const AddFilterButton: React.FC<{
+  fieldNames: string[];
+  getFieldType: (field: string) => string | undefined;
+  isUntypedSourceField?: (field: string) => boolean;
+  dispatch: React.Dispatch<BuilderAction>;
+}> = ({ fieldNames, getFieldType, isUntypedSourceField = NOT_FROM_SOURCE, dispatch }) => {
+  const language = useVisualBuilder();
+  const addFilter = (field: string) => {
+    const operator = defaultFilterOperatorFor(
+      language,
+      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
+    );
+    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
+  };
+  return (
+    <AddFilterMenu
+      fieldNames={fieldNames}
+      onPick={addFilter}
+      anchor={(toggle) => (
+        <GhostAddButton
+          label={i18n.translate('explore.pplBuilder.addFilter', { defaultMessage: 'Add filter' })}
+          onClick={toggle}
+          dataTestSubj="pplBuilderAddFilter"
+        />
+      )}
+    />
   );
 };

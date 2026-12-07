@@ -91,9 +91,20 @@ export interface BuilderProfile {
   /** A second, independent row of scopes under the first, e.g. the span kind under the operation. */
   secondaryScopes?: { label: string; scopes: ProfileScope[] };
   /** A structural condition kept apart from the kinds, e.g. root spans, so it combines with them. */
-  structuralToggle?: { label: string; filter: FilterShape; requiresFields?: string[] };
+  structuralToggle?: {
+    label: string;
+    /** The two choices, for a control that is on or off: "Included" and "Only". */
+    includedLabel: string;
+    onlyLabel: string;
+    /** What the collapsed builder says when it is on, e.g. "Root spans only". */
+    summary: string;
+    filter: FilterShape;
+    requiresFields?: string[];
+  };
   /** Fields worth a row of their own, with their values to pick from, e.g. the service. */
   pinnedFilters?: ProfilePinnedFilter[];
+  /** The words for a collapsed builder: what the query covers with nothing narrowing it, and what it shows. */
+  summary?: { everything: string; items: string };
   /** What a filter in this builder is matched against, for a tooltip. */
   matchHint?: string;
   filterPresets: ProfileFilterPreset[];

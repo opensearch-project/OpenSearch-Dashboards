@@ -31,26 +31,30 @@ describe('ScopeSwitch', () => {
     { id: 'server', label: 'Server', filters: [], missingFields: ['kind'] },
   ];
 
-  it('marks the active scope and reports a choice by its id', () => {
+  it('shows the active scope in its dropdown and reports a choice by its id', () => {
     const onChange = jest.fn();
     render(
       <ScopeSwitch
         label="Span kind"
-        scopes={scopes.slice(0, 1)}
+        scopes={[
+          { id: 'all', label: 'All', filters: [] },
+          { id: 'client', label: 'Client', filters: [] },
+        ]}
         activeId="all"
         onChange={onChange}
       />
     );
     expect(screen.getByTestId('pplBuilderScope')).toHaveTextContent('Span kind');
-    expect(screen.getByTestId('seg-pplBuilderScope-all')).toBeChecked();
+    expect(screen.getByTestId('pplBuilderScopeButton')).toHaveTextContent('All');
+    fireEvent.click(screen.getByTestId('pplBuilderScopeButton'));
+    fireEvent.click(screen.getByTestId('pplBuilderScope-client'));
+    expect(onChange).toHaveBeenCalledWith('client');
   });
 
   it('shows a scope the dataset cannot support as off', () => {
     render(<ScopeSwitch label="Span kind" scopes={scopes} activeId="all" onChange={jest.fn()} />);
-    expect(screen.getByTestId('pplBuilderScope-server')).toBeDisabled();
-    expect(
-      screen.getByLabelText('Not available for this dataset: Server (no kind)')
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pplBuilderScopeButton'));
+    expect(screen.getByTestId('pplBuilderScope-server')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('says nothing about what is off when everything is on', () => {
@@ -82,17 +86,26 @@ describe('ScopeSwitch', () => {
     expect(screen.getByLabelText('Matches spans')).toBeInTheDocument();
   });
 
-  it('reports the switch for a structural condition, and shows it off when its field is missing', () => {
+  it('reports the root spans choice, and shows it off when its field is missing', () => {
     const onChange = jest.fn();
+    const toggle = {
+      label: 'Root spans',
+      includedLabel: 'Included',
+      onlyLabel: 'Only',
+      active: false,
+      onChange,
+    };
     const { rerender } = render(
       <ScopeSwitch
         label="Span kind"
         scopes={scopes}
         activeId="all"
         onChange={jest.fn()}
-        structuralToggle={{ label: 'Root spans only', active: false, onChange }}
+        structuralToggle={toggle}
       />
     );
+    expect(screen.getByTestId('pplBuilderStructuralButton')).toHaveTextContent('Included');
+    fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
     fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
     expect(onChange).toHaveBeenCalledWith(true);
     rerender(
@@ -101,19 +114,14 @@ describe('ScopeSwitch', () => {
         scopes={scopes}
         activeId="all"
         onChange={jest.fn()}
-        structuralToggle={{
-          label: 'Root spans only',
-          active: false,
-          missingFields: ['parentSpanId'],
-          onChange,
-        }}
+        structuralToggle={{ ...toggle, missingFields: ['parentSpanId'] }}
       />
     );
-    expect(screen.getByTestId('pplBuilderStructuralToggle')).toBeDisabled();
-    // OUI's button group has no tooltip on an option, so a note beside it says what is off and why.
-    expect(
-      screen.getByLabelText(/Not available for this dataset: .*Root spans only \(no parentSpanId\)/)
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
+    expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
   });
 });
 

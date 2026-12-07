@@ -111,7 +111,18 @@ const renderProfiled = () => {
 };
 
 const openQuickFilters = () => fireEvent.click(screen.getByTestId('pplBuilderQuickFilters'));
-const pickScope = (id: string) => fireEvent.click(screen.getByTestId(`seg-pplBuilderScope-${id}`));
+const openScope = (suffix = '') =>
+  fireEvent.click(screen.getByTestId(`pplBuilderScopeButton${suffix}`));
+const pickScope = (id: string, suffix = '') => {
+  openScope(suffix);
+  fireEvent.click(screen.getByTestId(`pplBuilderScope${suffix}-${id}`));
+};
+const pickRoots = (only: boolean) => {
+  fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
+  fireEvent.click(
+    screen.getByTestId(only ? 'pplBuilderStructuralToggle' : 'pplBuilderStructuralToggleOff')
+  );
+};
 
 describe('PPLBuilder with a traces profile', () => {
   beforeEach(() => {
@@ -122,9 +133,10 @@ describe('PPLBuilder with a traces profile', () => {
   });
 
   describe('scope', () => {
-    it('has a button for each span kind, under a "Span kind" label', () => {
+    it('has an option for each span kind, in a "Span kind" dropdown', () => {
       renderProfiled();
       expect(screen.getByTestId('pplBuilderScope')).toHaveTextContent('Span kind');
+      openScope();
       ['all', 'server', 'client', 'producer', 'consumer', 'internal'].forEach((kind) =>
         expect(screen.getByTestId(`pplBuilderScope-${kind}`)).toBeInTheDocument()
       );
@@ -156,21 +168,18 @@ describe('PPLBuilder with a traces profile', () => {
     it('combines with a kind, so root server spans can be picked', () => {
       const { lastQuery } = renderProfiled();
       pickScope('server');
-      fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
+      pickRoots(true);
       expect(lastQuery()).toContain("`parentSpanId` = ''");
       expect(lastQuery()).toContain("`kind` = 'SPAN_KIND_SERVER'");
-      expect(screen.getByTestId('seg-pplBuilderScope-server')).toBeChecked();
+      expect(screen.getByTestId('pplBuilderScopeButton')).toHaveTextContent('Server');
     });
 
-    it('is a toggle button that turns off again, and leaves no chip of its own', () => {
+    it('is a dropdown that turns off again, and leaves no chip of its own', () => {
       const { lastQuery } = renderProfiled();
-      fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
-      expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
+      pickRoots(true);
+      expect(screen.getByTestId('pplBuilderStructuralButton')).toHaveTextContent('Only');
       expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByTestId('pplBuilderStructuralToggle'));
+      pickRoots(false);
       expect(lastQuery()).toBe('');
     });
   });
@@ -215,7 +224,7 @@ describe('PPLBuilder with a traces profile', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-externalCalls'));
-      expect(screen.getByTestId('seg-pplBuilderScope-client')).toBeChecked();
+      expect(screen.getByTestId('pplBuilderScopeButton')).toHaveTextContent('Client');
       expect(lastQuery()).toContain("`kind` = 'SPAN_KIND_CLIENT'");
       expect(lastQuery()).toContain('ISNOTNULL(`attributes.server.address`)');
     });
@@ -324,12 +333,17 @@ describe('PPLBuilder with a traces profile', () => {
     it('shows them off instead of leaving them out', () => {
       mockHiddenFields = ['kind', 'parentSpanId'];
       renderProfiled();
-      expect(screen.getByTestId('pplBuilderScope-server')).toBeDisabled();
-      expect(screen.getByTestId('pplBuilderScope-all')).not.toBeDisabled();
-      expect(screen.getByTestId('pplBuilderStructuralToggle')).toBeDisabled();
-      expect(
-        screen.getByLabelText(/Not available for this dataset: .*Server \(no kind\)/)
-      ).toBeInTheDocument();
+      openScope();
+      expect(screen.getByTestId('pplBuilderScope-server')).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('pplBuilderScope-all')).not.toHaveAttribute(
+        'aria-disabled',
+        'true'
+      );
+      fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
+      expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
+        'aria-disabled',
+        'true'
+      );
     });
   });
 
@@ -387,12 +401,12 @@ describe('PPLBuilder with a traces profile', () => {
     render(<PPLBuilder initialState={emptyState()} onQueryChange={jest.fn()} />);
     expect(screen.queryByTestId('pplBuilderScope')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderQuickFilters')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('pplBuilderStructuralToggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pplBuilderStructuralButton')).not.toBeInTheDocument();
   });
 });
 
 describe('PPLBuilder with a second row of scopes', () => {
-  it('combines an operation with a span kind, each in its own row', () => {
+  it('combines an operation with a span kind, each as its own dropdown', () => {
     const profile = {
       ...TRACES_PROFILE,
       scopeLabel: 'Operation',
@@ -410,14 +424,14 @@ describe('PPLBuilder with a second row of scopes', () => {
     render(
       <PPLBuilder initialState={emptyState()} onQueryChange={onQueryChange} profile={profile} />
     );
-    const rows = screen.getAllByTestId('pplBuilderScope');
-    expect(rows).toHaveLength(2);
+    const rows = [
+      screen.getByTestId('pplBuilderScope'),
+      screen.getByTestId('pplBuilderScopeSecond'),
+    ];
     expect(rows[0]).toHaveTextContent('Operation');
     expect(rows[1]).toHaveTextContent('Span kind');
-    // The root toggle ends the last row only.
-    expect(rows[1]).toContainElement(screen.getByTestId('pplBuilderStructuralToggle'));
     pickScope('llm');
-    fireEvent.click(screen.getByTestId('seg-pplBuilderScopeSecond-client'));
+    pickScope('client', 'Second');
     const query = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
     expect(query).toContain("`name` = 'chat'");
     expect(query).toContain("`kind` = 'SPAN_KIND_CLIENT'");
@@ -479,7 +493,8 @@ describe('PPLBuilder scope hints', () => {
       secondaryScopes: { label: 'Span kind', scopes: TRACES_PROFILE.scopes },
     };
     render(<PPLBuilder initialState={emptyState()} onQueryChange={jest.fn()} profile={profile} />);
-    const [aiType, kind] = screen.getAllByTestId('pplBuilderScope');
+    const aiType = screen.getByTestId('pplBuilderScope');
+    const kind = screen.getByTestId('pplBuilderScopeSecond');
     expect(aiType.querySelector('[aria-label="The kind of GenAI work"]')).not.toBeNull();
     expect(kind.querySelector('[aria-label*="individual spans"]')).not.toBeNull();
   });
