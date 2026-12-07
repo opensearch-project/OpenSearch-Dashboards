@@ -43,6 +43,9 @@ const findCursorIndex = (
   return undefined;
 };
 
+// a quote or a backslash inside a DQL phrase is escaped with a backslash
+const escapePhraseValue = (value: unknown) => String(value).replace(/[\\"]/g, '\\$&');
+
 const findValueSuggestions = async (
   index: IndexPattern,
   field: string,
@@ -254,12 +257,13 @@ export const getSuggestions = async ({
           : cursorColumn + 1;
         completions.push(
           ...values?.map((val: any) => {
+            const phraseValue = escapePhraseValue(val);
             return {
               text: val,
               type: monaco.languages.CompletionItemKind.Value,
               detail: SuggestionItemDetailsTags.Value,
               replacePosition: new monaco.Range(cursorLine, replaceStart, cursorLine, replaceEnd),
-              insertText: lastPhrase ? `${val}" ` : `"${val}" `,
+              insertText: lastPhrase ? `${phraseValue}" ` : `"${phraseValue}" `,
             };
           })
         );

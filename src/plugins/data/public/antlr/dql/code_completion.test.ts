@@ -330,6 +330,29 @@ describe('Test basic value suggestions', () => {
     );
   });
 
+  describe('escape a value with quotes or backslashes', () => {
+    const escapedValueSuggestions = [
+      { text: 'say "hi"', type: valueType, detail: 'Value', insertText: '"say \\"hi\\"" ' },
+      { text: 'C:\\temp', type: valueType, detail: 'Value', insertText: '"C:\\\\temp" ' },
+    ];
+
+    beforeEach(() => {
+      mockValueSuggestions.mockReturnValueOnce(['say "hi"', 'C:\\temp']);
+    });
+
+    it('outside a phrase', async () => {
+      expect(await getSuggestionsAtEnd('Carrier: ')).toStrictEqual(
+        addPositionToValue(escapedValueSuggestions, 10, 10)
+      );
+    });
+
+    it('inside a phrase', async () => {
+      expect(await getSuggestionsAtEnd('Carrier: "')).toStrictEqual(
+        addPhrasePositionToValue(escapedValueSuggestions, 11, 11)
+      );
+    });
+  });
+
   //   it('should suggest within multiple token search context'); <-- maybe it means suggest either bool OR next partial value
 });
 
