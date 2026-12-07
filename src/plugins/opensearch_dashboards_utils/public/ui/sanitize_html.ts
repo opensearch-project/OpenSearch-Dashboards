@@ -5,6 +5,8 @@
 
 import dompurify, { DOMPurify } from 'dompurify';
 
+const SAFE_LINK_TARGETS = new Set(['_self', '_blank', '_parent', '_top']);
+
 let scopedPurifier: DOMPurify | null = null;
 
 const getPurifier = (): DOMPurify => {
@@ -21,16 +23,17 @@ const getPurifier = (): DOMPurify => {
       : dompurify;
 
   if (typeof instance.addHook === 'function') {
-    instance.addHook('uponSanitizeAttribute', (_node, event) => {
-      if (event.attrName === 'target') {
-        event.forceKeepAttr = true;
-      }
-    });
-
     instance.addHook('afterSanitizeElements', (node) => {
       if (node instanceof Element && node.tagName?.toUpperCase() === 'A') {
         const target = node.getAttribute('target');
-        if (target && target !== '_self') {
+        if (!target) {
+          return;
+        }
+        if (!SAFE_LINK_TARGETS.has(target)) {
+          node.removeAttribute('target');
+          return;
+        }
+        if (target !== '_self') {
           const existingRel = node.getAttribute('rel') || '';
           const relTokens = new Set(existingRel.split(/\s+/).filter(Boolean));
           relTokens.add('noopener');

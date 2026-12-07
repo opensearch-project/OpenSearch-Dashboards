@@ -38,6 +38,13 @@ describe('sanitizeHtml', () => {
     expect(result).toContain('rel="nofollow noopener noreferrer"');
   });
 
+  it('strips unexpected link target values', () => {
+    const result = sanitizeHtml(
+      '<a href="https://example.com" target="javascript:alert(1)">Link</a>'
+    );
+    expect(result).not.toContain('target=');
+  });
+
   it('does not mutate the global dompurify singleton', () => {
     sanitizeHtml('<a href="https://example.com" target="_blank">Link</a>');
     const globalResult = dompurify.sanitize(
