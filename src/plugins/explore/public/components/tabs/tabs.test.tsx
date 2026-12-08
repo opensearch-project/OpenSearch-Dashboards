@@ -21,6 +21,7 @@ import { executeTabQuery } from '../../application/utils/state_management/action
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../common';
 import { useDatasetContext } from '../../application/context';
+import { runEditorQuery } from '../../application/utils/run_editor_query';
 
 jest.mock('../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -52,6 +53,8 @@ jest.mock('./error_guard/error_guard', () => ({
 }));
 
 jest.mock('../../application/context', () => ({
+  // The editor context stays real: the empty state's Update reads the editor through it.
+  ...jest.requireActual('../../application/context'),
   useDatasetContext: jest.fn(() => ({ dataset: undefined })),
 }));
 
@@ -63,9 +66,26 @@ jest.mock('../../helpers/use_displayed_columns', () => ({
 jest.mock(
   '../../application/legacy/discover/application/components/uninitialized/uninitialized',
   () => ({
-    DiscoverUninitialized: () => <div>Uninitialized</div>,
+    DiscoverUninitialized: ({
+      onRefresh,
+      requiresExplicitRun,
+    }: {
+      onRefresh: () => void;
+      requiresExplicitRun?: boolean;
+    }) => (
+      <div
+        data-test-subj="uninitialized"
+        data-requires-explicit-run={String(!!requiresExplicitRun)}
+      >
+        Uninitialized
+        <button onClick={onRefresh}>Refresh</button>
+      </div>
+    ),
   })
 );
+jest.mock('../../application/utils/run_editor_query', () => ({
+  runEditorQuery: jest.fn(),
+}));
 
 jest.mock('../../application/legacy/discover/application/components/no_results/no_results', () => ({
   DiscoverNoResults: () => <div>No Results</div>,
@@ -145,6 +165,70 @@ describe('ExploreTabsComponent', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockUseIsNonTimeSeries.mockReturnValue(false);
+  });
+
+  describe('the tab panel\'s "Start searching" state', () => {
+    afterEach(() => {
+      mockUseFlavorId.mockReturnValue(ExploreFlavor.Logs);
+    });
+    const renderUninitialized = (datasetType: string) => {
+      const store = createMockStore({
+        query: {
+          query: 'source = logs',
+          language: 'PPL',
+          dataset: { id: 'd1', title: 'd1', type: datasetType },
+        },
+      });
+      const services = {
+        tabRegistry: {
+          getAllTabs: jest.fn(() => [
+            {
+              id: 'explore_visualization_tab',
+              label: 'Visualization',
+              component: () => <div>Visualization Content</div>,
+              flavor: [ExploreFlavor.Logs, ExploreFlavor.Metrics],
+            },
+          ]),
+          getTab: mockServices.tabRegistry.getTab,
+        },
+        data: {
+          query: {
+            queryString: {
+              getDatasetService: () => ({
+                getType: (type: string) => ({
+                  meta: { requiresExplicitRun: type === 'EXPLICIT_RUN_TYPE' },
+                }),
+              }),
+            },
+          },
+        },
+      };
+      render(
+        <Provider store={store}>
+          <OpenSearchDashboardsContextProvider services={services}>
+            <ExploreTabs />
+          </OpenSearchDashboardsContextProvider>
+        </Provider>
+      );
+      return screen.getByTestId('uninitialized');
+    };
+
+    it("asks for Update and runs the editor's text for an explicit-run dataset, on any page", () => {
+      mockUseFlavorId.mockReturnValue(ExploreFlavor.Metrics);
+      const empty = renderUninitialized('EXPLICIT_RUN_TYPE');
+      expect(empty).toHaveAttribute('data-requires-explicit-run', 'true');
+      fireEvent.click(screen.getByText('Refresh'));
+      expect(runEditorQuery).toHaveBeenCalled();
+      expect(mockExecuteTabQuery).not.toHaveBeenCalled();
+    });
+
+    it('runs the committed query for the tab for any other dataset', () => {
+      const empty = renderUninitialized('INDEX_PATTERN');
+      expect(empty).toHaveAttribute('data-requires-explicit-run', 'false');
+      fireEvent.click(screen.getByText('Refresh'));
+      expect(mockExecuteTabQuery).toHaveBeenCalled();
+      expect(runEditorQuery).not.toHaveBeenCalled();
+    });
   });
 
   it('should render tabs correctly', () => {
@@ -335,6 +419,33 @@ describe('ExploreTabsComponent', () => {
       renderTabs(
         { queryStatusMap: { [TAB_KEY]: { status: 'loading' } } },
         { [TAB_KEY]: { hits: { hits: [] } } }
+      );
+
+      expect(screen.getByText('Visualization Content')).toBeInTheDocument();
+    });
+
+    it('keeps searching while a streamed tab query has published no row yet', () => {
+      renderTabs(
+        {
+          queryStatusMap: {
+            [TAB_KEY]: { status: 'loading', streaming: { isPolling: true, rowsFetched: 0 } },
+          },
+        },
+        { [TAB_KEY]: { hits: { hits: [] } } }
+      );
+
+      expect(screen.getByText('Searching')).toBeInTheDocument();
+      expect(screen.queryByText('Visualization Content')).not.toBeInTheDocument();
+    });
+
+    it("shows a streamed tab query's first row while it is still running", () => {
+      renderTabs(
+        {
+          queryStatusMap: {
+            [TAB_KEY]: { status: 'loading', streaming: { isPolling: true, rowsFetched: 1 } },
+          },
+        },
+        { [TAB_KEY]: { hits: { hits: [{}] } } }
       );
 
       expect(screen.getByText('Visualization Content')).toBeInTheDocument();

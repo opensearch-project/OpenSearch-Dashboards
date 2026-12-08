@@ -6,7 +6,7 @@
 import { createContext, useContext } from 'react';
 import type { SourceTypeVisualBuilder } from '../../../../services/source_type_registry';
 import { getSourceTypeRegistry } from '../../../../services/source_type_registry';
-import { buildPPL, compileAggregation, compileWhereFilter } from './build_ppl';
+import { aggregationColumnName, buildPPL, compileWhereFilter } from './build_ppl';
 import { parsePPL } from './parse_ppl';
 import { AGG_FUNCTIONS, AggDef, SCALAR_FN_CATEGORIES } from './operations';
 import { OPERATOR_DEFS, OperatorDef, operatorsForFieldType } from './where_operators';
@@ -16,7 +16,7 @@ import { AggFn, WhereOperator } from './types';
 export const pplVisualBuilder: SourceTypeVisualBuilder = {
   build: buildPPL,
   parse: parsePPL,
-  aggregationColumn: compileAggregation,
+  aggregationColumn: aggregationColumnName,
   filterText: (filter, getFieldType) => {
     const predicate = compileWhereFilter(filter, getFieldType);
     return predicate ? `where ${predicate}` : null;

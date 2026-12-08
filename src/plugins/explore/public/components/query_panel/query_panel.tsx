@@ -15,7 +15,7 @@ import { QueryPanelGeneratedQuery } from './query_panel_generated_query';
 import { usePPLExecuteQueryAction } from './actions/ppl_execute_query_action';
 import { usePPLLintFixAction } from './actions/ppl_lint_fix_action';
 import { useSetEditorTextWithQuery } from '../../application/hooks';
-import { useStreamingStatus } from '../streaming/use_streaming_status';
+import { usePageStreamingStatus } from '../streaming/use_streaming_status';
 import { StreamingAnnouncer, StreamingProgressBar } from '../streaming/streaming_progress';
 import './query_panel.scss';
 
@@ -29,7 +29,7 @@ const QueryPanel = ({ analyzeIsOpen, onToggleAnalyze, hasAnalyzeResult }: QueryP
   const queryIsLoading = useSelector(selectIsLoading);
   const promptToQueryIsLoading = useSelector(selectPromptToQueryIsLoading);
   const isLoading = queryIsLoading || promptToQueryIsLoading;
-  const { streaming, isPolling: isStreaming } = useStreamingStatus();
+  const { streaming, isPolling: isStreaming } = usePageStreamingStatus();
 
   // Hook for updating editor text with query
   const setEditorTextWithQuery = useSetEditorTextWithQuery();

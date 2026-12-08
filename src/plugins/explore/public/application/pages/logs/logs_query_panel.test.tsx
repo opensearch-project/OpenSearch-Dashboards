@@ -130,10 +130,17 @@ jest.mock('./ppl_builder', () => ({
 // Surface whether the analyze props were passed through (vs. gated to `undefined`
 // in visual builder mode).
 jest.mock('../../../components/query_panel/query_panel_widgets', () => ({
-  QueryPanelWidgets: ({ onToggleAnalyze }: { onToggleAnalyze?: () => void }) => (
+  QueryPanelWidgets: ({
+    onToggleAnalyze,
+    modeToggle,
+  }: {
+    onToggleAnalyze?: () => void;
+    modeToggle?: React.ReactNode;
+  }) => (
     <div data-test-subj="query-panel-widgets">
       Widgets
       {onToggleAnalyze !== undefined && <span data-test-subj="widgets-analyze-enabled" />}
+      {modeToggle}
     </div>
   ),
 }));

@@ -20,6 +20,9 @@ import {
 } from '../../../../types/doc_views_types';
 import { DocViewer } from '../../../doc_viewer/doc_viewer';
 
+// The test subject of the cell an expanded row holds. DataTable finds expanded rows by it.
+export const EXPANDED_ROW_DETAILS_CELL_TEST_SUBJ = 'osdDocTableDetailsParent';
+
 export interface ExpandedTableRowProps {
   row: OpenSearchSearchHit<Record<string, unknown>>;
   columns: string[];
@@ -51,7 +54,7 @@ export const ExpandedTableRow: React.FC<ExpandedTableRowProps> = ({
       <td
         className="exploreDocTable__detailsParent"
         colSpan={columns.length + 1}
-        data-test-subj="osdDocTableDetailsParent"
+        data-test-subj={EXPANDED_ROW_DETAILS_CELL_TEST_SUBJ}
       >
         <EuiFlexGroup gutterSize="m" alignItems="center">
           <EuiFlexItem

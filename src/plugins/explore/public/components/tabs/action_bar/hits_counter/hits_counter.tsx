@@ -45,6 +45,8 @@ import { OpenSearchSearchHit } from '../../../../types/doc_views_types';
 import { formatDuration } from './format_duration';
 import { formatStreamingAnnotation } from './format_streaming_annotation';
 import { StreamingQueryStatus } from '../../../../application/utils/state_management/types';
+import { QueryWarning } from '../../../../application/utils/state_management/slices';
+import { PartialResultBadge, hasPartialResult } from '../../../data_table/query_warnings_callout';
 
 export interface HitsCounterProps {
   /**
@@ -95,6 +97,11 @@ export interface HitsCounterProps {
    * features (histogram, time column, time filter) are quiet
    */
   isNonTimeSeries?: boolean;
+  /**
+   * warnings the backend attached to the result; a partial result renders a "Partial" badge, so the
+   * counts don't read as complete, which opens the warning details
+   */
+  warnings?: QueryWarning[];
 }
 
 export function HitsCounter({
@@ -109,6 +116,7 @@ export function HitsCounter({
   onShowHiddenColumns,
   streaming,
   isNonTimeSeries = false,
+  warnings,
 }: HitsCounterProps) {
   const rowsCount = rowsCountOverride !== undefined ? rowsCountOverride : rows?.length || 0;
   // elapsedMs is republished on every streaming snapshot, so the duration ticks while polling.
@@ -187,6 +195,11 @@ export function HitsCounter({
             )}
           </EuiText>
         </EuiFlexItem>
+        {hasPartialResult(warnings) && (
+          <EuiFlexItem grow={false}>
+            <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
+          </EuiFlexItem>
+        )}
         {isNonTimeSeries && (
           <EuiFlexItem grow={false}>
             <EuiToolTip

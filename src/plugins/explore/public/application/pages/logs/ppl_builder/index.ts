@@ -12,3 +12,17 @@ export { parsePPL } from './parse_ppl';
 export type { PPLParseResult } from './parse_ppl';
 export { PPLBuilder } from './ppl_builder';
 export { SearchBox, PPL_SEARCH_LANGUAGE_ID } from './search_box';
+export { useBuilderMode } from './use_builder_mode';
+export type { BuilderModeEditor, UseBuilderModeOptions } from './use_builder_mode';
+export { ModeButtonGroup } from './mode_button_group';
+export {
+  LOGS_PROFILE,
+  HTTP_STATUS,
+  ROOT_SPANS_TOGGLE,
+  TRACES_PROFILE,
+  errorRateMeasure,
+  latencyMeasure,
+  spanKindScopes,
+  spanKindValues,
+} from './profile';
+export type { BuilderProfile, ProfileFilterPreset, ProfileMeasure, ProfileScope } from './profile';

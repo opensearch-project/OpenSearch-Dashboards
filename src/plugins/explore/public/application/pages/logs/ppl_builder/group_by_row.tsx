@@ -10,6 +10,7 @@ import { BuilderAction } from './build_ppl';
 import { FieldMenu } from './field_menu';
 import { SpanIntervalMenu } from './span_interval_menu';
 import { GroupBy, TimeBucket } from './types';
+import { useFieldLabel } from './field_labels';
 import { useVisualBuilder } from './visual_builder_language';
 import type { SourceTypeVisualBuilder } from '../../../../services/source_type_registry';
 import { ControlGroup, FieldPill, RemoveButton } from '../../../components/query_builder';
@@ -86,6 +87,7 @@ export const GroupByRow: React.FC<GroupByRowProps> = ({
   dispatch,
 }) => {
   const language = useVisualBuilder();
+  const fieldLabel = useFieldLabel();
   const hasSelection = groupBy.fields.length > 0 || !!groupBy.span;
 
   return (
@@ -126,7 +128,7 @@ export const GroupByRow: React.FC<GroupByRowProps> = ({
                   {groupBy.fields.map((f) => (
                     <FieldPill
                       key={f}
-                      label={f}
+                      label={fieldLabel(f)}
                       removeAriaLabel={i18n.translate('explore.pplBuilder.removeGroupByField', {
                         defaultMessage: 'Remove {field}',
                         values: { field: f },

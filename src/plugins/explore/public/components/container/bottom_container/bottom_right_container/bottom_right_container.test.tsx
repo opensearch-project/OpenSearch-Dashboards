@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 
@@ -18,8 +18,17 @@ jest.mock(
 jest.mock(
   '../../../../application/legacy/discover/application/components/uninitialized/uninitialized',
   () => ({
-    DiscoverUninitialized: ({ onRefresh }: { onRefresh: () => void }) => (
-      <div data-test-subj="uninitialized">
+    DiscoverUninitialized: ({
+      onRefresh,
+      requiresExplicitRun,
+    }: {
+      onRefresh: () => void;
+      requiresExplicitRun?: boolean;
+    }) => (
+      <div
+        data-test-subj="uninitialized"
+        data-requires-explicit-run={String(!!requiresExplicitRun)}
+      >
         <button onClick={onRefresh}>Refresh</button>
       </div>
     ),
@@ -66,6 +75,22 @@ jest.mock('../../../../application/utils/state_management/actions/query_actions'
   defaultPrepareQueryString: jest.fn(() => 'mock-query-string'),
 }));
 
+const mockEditorRef = { current: null as null | { getValue: () => string } };
+jest.mock('../../../../application/hooks', () => ({
+  useEditorRef: () => mockEditorRef,
+}));
+
+jest.mock(
+  '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run',
+  () => ({
+    onEditorRunActionCreator: jest.fn(() => ({ type: 'mock/onEditorRun' })),
+  })
+);
+
+jest.mock('../../../../application/utils/languages', () => ({
+  ...jest.requireActual('../../../../application/utils/languages'),
+  runPPLAnalyzeWithSource: jest.fn(),
+}));
 // Mock useFlavorId hook
 jest.mock('../../../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -74,6 +99,8 @@ jest.mock('../../../../helpers/use_flavor_id', () => ({
 // Import components and hooks after mocks
 import { BottomRightContainer } from './bottom_right_container';
 import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import { onEditorRunActionCreator } from '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
+import { runPPLAnalyzeWithSource } from '../../../../application/utils/languages';
 import { QueryExecutionStatus } from '../../../../application/utils/state_management/types';
 import { useDatasetContext } from '../../../../application/context';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
@@ -183,6 +210,127 @@ describe('BottomRightContainer', () => {
 
     renderComponent(QueryExecutionStatus.UNINITIALIZED);
     expect(screen.getByTestId('uninitialized')).toBeInTheDocument();
+  });
+
+  const mockTimefilter = { getTime: jest.fn() };
+  const mockHttp = { post: jest.fn() };
+  describe('the empty state for a dataset type that requires an explicit Run', () => {
+    const renderUninitialized = (datasetType: string, explicitRunTypes: string[]) => {
+      mockUseOpenSearchDashboards.mockReturnValue({
+        services: {
+          ...mockServices,
+          data: {
+            query: {
+              ...mockServices.data.query,
+              queryString: {
+                ...mockServices.data.query.queryString,
+                getDatasetService: () => ({
+                  getType: (type: string) => ({
+                    meta: { requiresExplicitRun: explicitRunTypes.includes(type) },
+                  }),
+                }),
+              },
+              timefilter: { timefilter: mockTimefilter },
+            },
+          },
+          http: mockHttp,
+        },
+      } as unknown as ReturnType<typeof useOpenSearchDashboards>);
+      mockUseDatasetContext.mockReturnValue({
+        dataset: { timeFieldName: 'timestamp' } as unknown as ReturnType<
+          typeof useDatasetContext
+        >['dataset'],
+        isLoading: false,
+        error: null,
+      });
+      const store = createMockStore(QueryExecutionStatus.UNINITIALIZED, {}, undefined, undefined, {
+        dataset: { id: 'd1', title: 'd1', type: datasetType },
+      });
+      render(
+        <Provider store={store}>
+          <BottomRightContainer />
+        </Provider>
+      );
+      return screen.getByTestId('uninitialized').getAttribute('data-requires-explicit-run');
+    };
+
+    it('asks for the explicit-run copy on the Logs page', () => {
+      expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('true');
+    });
+
+    it('keeps the default copy for a dataset type that runs on its own', () => {
+      expect(renderUninitialized('INDEX_PATTERN', ['EXPLICIT_RUN_TYPE'])).toBe('false');
+    });
+
+    it('follows the dataset, not the page: the explicit-run copy on Traces too', () => {
+      mockUseFlavorId.mockReturnValue(ExploreFlavor.Traces);
+      expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('true');
+    });
+
+    describe('Update', () => {
+      afterEach(() => {
+        mockEditorRef.current = null;
+      });
+
+      it("runs the editor's text, not the committed query (as TopNav's Update)", () => {
+        mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+        renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+        fireEvent.click(screen.getByText('Refresh'));
+        expect(onEditorRunActionCreator).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.anything() }),
+          'source = logs | head 5'
+        );
+        expect(executeQueries).not.toHaveBeenCalled();
+      });
+
+      it("refreshes an open analyze panel with the editor's text, as TopNav's Update", () => {
+        mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+        renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+        fireEvent.click(screen.getByText('Refresh'));
+        expect(runPPLAnalyzeWithSource).toHaveBeenCalledWith({
+          query: { query: 'source = logs | head 5', language: 'PPL' },
+          http: mockHttp,
+          timefilter: mockTimefilter,
+          onlyIfOpen: true,
+        });
+      });
+      it("gives a source's replacement for the prompt the prompt's own Update", () => {
+        const registry = new SourceTypeRegistryService();
+        const SourcePrompt = ({ onRefresh, children }: SourceTypeEmptyStateProps) => (
+          <div>
+            <button onClick={onRefresh}>Source update</button>
+            {children}
+          </div>
+        );
+        registry.register({
+          id: 'explicit-run-source',
+          label: 'Explicit-run source',
+          datasetTypes: ['EXPLICIT_RUN_TYPE'],
+          resolveDefaultDataset: async () => undefined,
+          emptyState: SourcePrompt,
+        });
+        setSourceTypeRegistry(registry);
+        try {
+          mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+          renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+          fireEvent.click(screen.getByText('Source update'));
+          expect(onEditorRunActionCreator).toHaveBeenCalledWith(
+            expect.objectContaining({ data: expect.anything() }),
+            'source = logs | head 5'
+          );
+          expect(executeQueries).not.toHaveBeenCalled();
+        } finally {
+          setSourceTypeRegistry(new SourceTypeRegistryService());
+        }
+      });
+      it('runs the committed query for a dataset type that runs on its own', () => {
+        mockEditorRef.current = { getValue: () => 'source = logs | head 5' };
+        renderUninitialized('INDEX_PATTERN', ['EXPLICIT_RUN_TYPE']);
+        fireEvent.click(screen.getByText('Refresh'));
+        expect(executeQueries).toHaveBeenCalled();
+        expect(onEditorRunActionCreator).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('renders loading spinner when status is LOADING', () => {

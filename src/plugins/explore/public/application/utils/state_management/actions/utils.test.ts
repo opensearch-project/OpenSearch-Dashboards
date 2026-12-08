@@ -155,6 +155,33 @@ describe('Utils - Histogram Breakdown Support', () => {
     });
   });
 
+  describe('queryHasRunningAggregation', () => {
+    it.each([
+      'source=logs | stats avg(bytes), sum(bytes)',
+      'source=logs | where status = 500 | stats count() as errors, max(bytes)',
+      'source=logs | STATS max(bytes)',
+      // Only the last stage counts, so a `by` earlier in the query is not a grouping clause.
+      "source=logs | where message = 'sent by host' | stats max(bytes)",
+    ])('streams %s', (query) => {
+      expect(utils.queryHasRunningAggregation(query)).toBe(true);
+    });
+
+    it.each([
+      'source=logs | stats count() by status',
+      'source=logs | stats count() by span(@timestamp, 1h)',
+      // Answered as a hit count, with no aggregation to report while it runs.
+      'source=logs | stats count()',
+      'source=logs | where status = 500 | stats count() as errors',
+      // The last stage is not the aggregation, so the engine computes on top of it.
+      'source=logs | stats count() as c | eval d = c * 2',
+      'source=logs | eventstats count()',
+      'source=logs | fields host, bytes',
+      'source=logs',
+    ])('does not stream %s', (query) => {
+      expect(utils.queryHasRunningAggregation(query)).toBe(false);
+    });
+  });
+
   describe('queryIsAggregation', () => {
     it.each([
       'source=logs | stats count() by status',
@@ -168,12 +195,20 @@ describe('Utils - Histogram Breakdown Support', () => {
       // Unlike queryIsBucketCountable, timewrap is still an aggregation: its running values change as
       // an async scan proceeds, so its partial results must not stream.
       'source=logs | timechart span=1h count() | timewrap 1d',
-      // Languages whose query can start with a command.
-      'stats count(*) by host',
-      '\n  stats count(*) by host',
     ])('treats %s as an aggregation', (query) => {
       expect(utils.queryIsAggregation(query)).toBe(true);
     });
+
+    // Languages whose query can start with a command.
+    it.each(['stats count(*) by host', '\n  stats count(*) by host'])(
+      'treats a leading %s as an aggregation only with leadingCommand',
+      (query) => {
+        expect(utils.queryIsAggregation(query)).toBe(false);
+        expect(utils.queryIsAggregation(query, { leadingCommand: true })).toBe(true);
+        expect(utils.queryIsBucketCountable(query)).toBe(false);
+        expect(utils.queryIsBucketCountable(query, { leadingCommand: true })).toBe(true);
+      }
+    );
 
     it.each([
       'source=logs | where status = 200',

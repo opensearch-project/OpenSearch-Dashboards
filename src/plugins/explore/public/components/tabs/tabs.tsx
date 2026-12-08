@@ -30,6 +30,7 @@ import {
 } from '../../../common';
 import { DEFAULT_DATA } from '../../../../data/common';
 import { DiscoverUninitialized } from '../../application/legacy/discover/application/components/uninitialized/uninitialized';
+import { useExplicitRunEmptyState } from '../../application/utils/use_explicit_run_empty_state';
 import { DiscoverNoResults } from '../../application/legacy/discover/application/components/no_results/no_results';
 import { LoadingSpinner } from '../../application/legacy/discover/application/components/loading_spinner/loading_spinner';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
@@ -63,6 +64,21 @@ export const ExploreTabs = () => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
   });
   const queryStatusMap = useSelector((state: RootState) => state.queryEditor.queryStatusMap);
+  // The tab panel's "Start searching" state, the same as the results panel's: an explicit-run
+  // dataset gets the Update copy and runs the editor's text (Metrics renders the tabs in this
+  // state); any other dataset runs the committed query for the tab.
+  const explicitRunEmptyState = useExplicitRunEmptyState(() => {
+    if (services) {
+      dispatch(
+        // @ts-expect-error TS2345 TODO(ts-error): fixme
+        executeTabQuery({
+          services,
+          cacheKey: defaultPrepareQueryString(query),
+          queryString: defaultPrepareQueryString(query),
+        })
+      );
+    }
+  });
 
   const onTabClick = useCallback(
     (tabId: string) => {
@@ -166,10 +182,16 @@ export const ExploreTabs = () => {
     } catch {
       return false;
     }
+    const tabStatus = cacheKey ? queryStatusMap[cacheKey] : undefined;
+    if (tabStatus?.status !== QueryExecutionStatus.LOADING) return false;
+    if (!results[cacheKey]) return true;
+    // A streamed aggregation publishes snapshots before its first row; until one arrives the tab
+    // would render its empty state. The Logs tab draws its own state for a stream with no rows.
+    const { streaming } = tabStatus;
     return (
-      !!cacheKey &&
-      !results[cacheKey] &&
-      queryStatusMap[cacheKey]?.status === QueryExecutionStatus.LOADING
+      activeRegistryTab.id !== EXPLORE_LOGS_TAB_ID &&
+      Boolean(streaming?.isPolling) &&
+      !streaming?.rowsFetched
     );
   };
 
@@ -179,18 +201,8 @@ export const ExploreTabs = () => {
     if (status === QueryExecutionStatus.UNINITIALIZED && !isMetricsExploreTab) {
       return (
         <DiscoverUninitialized
-          onRefresh={() => {
-            if (services) {
-              dispatch(
-                // @ts-expect-error TS2345 TODO(ts-error): fixme
-                executeTabQuery({
-                  services,
-                  cacheKey: defaultPrepareQueryString(query),
-                  queryString: defaultPrepareQueryString(query),
-                })
-              );
-            }
-          }}
+          onRefresh={explicitRunEmptyState.onRefresh}
+          requiresExplicitRun={explicitRunEmptyState.requiresExplicitRun}
         />
       );
     }

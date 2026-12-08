@@ -6,6 +6,13 @@
 import React from 'react';
 import { renderHook } from '@testing-library/react';
 import { useEditorText } from './use_editor_text';
+
+let mockDraft: unknown;
+jest.mock('../../../../../../opensearch_dashboards_react/public', () => ({
+  useOpenSearchDashboards: () => ({
+    services: { data: { query: { queryString: { getQuery: () => ({ query: mockDraft }) } } } },
+  }),
+}));
 import { EditorContext, InternalEditorContextValue } from '../../../context';
 
 describe('useEditorText', () => {
@@ -25,6 +32,7 @@ describe('useEditorText', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDraft = undefined;
   });
 
   it('should return a callback function to get editor text', () => {
@@ -53,18 +61,32 @@ describe('useEditorText', () => {
     expect(mockGetValue).toHaveBeenCalledTimes(1);
   });
 
-  it('should return empty string when editor is not available', () => {
-    const mockEditorRefNull: InternalEditorContextValue = {
-      current: null,
-    };
-
+  it('falls back to the query builder draft when no editor is mounted', () => {
+    mockDraft = 'source = spans | where status.code = 2';
     const wrapperWithNullEditor = ({ children }: { children: React.ReactNode }) => (
-      <EditorContext.Provider value={mockEditorRefNull}>{children}</EditorContext.Provider>
+      <EditorContext.Provider value={{ current: null }}>{children}</EditorContext.Provider>
     );
 
     const { result } = renderHook(() => useEditorText(), { wrapper: wrapperWithNullEditor });
-    const getText = result.current;
 
-    expect(getText()).toBe('');
+    expect(result.current()).toBe('source = spans | where status.code = 2');
+  });
+
+  it('prefers a mounted editor over the draft', () => {
+    mockDraft = 'the draft';
+    mockGetValue.mockReturnValue('the editor text');
+    const { result } = renderHook(() => useEditorText(), { wrapper });
+
+    expect(result.current()).toBe('the editor text');
+  });
+
+  it('should return empty string when there is no editor and no draft', () => {
+    const wrapperWithNullEditor = ({ children }: { children: React.ReactNode }) => (
+      <EditorContext.Provider value={{ current: null }}>{children}</EditorContext.Provider>
+    );
+
+    const { result } = renderHook(() => useEditorText(), { wrapper: wrapperWithNullEditor });
+
+    expect(result.current()).toBe('');
   });
 });

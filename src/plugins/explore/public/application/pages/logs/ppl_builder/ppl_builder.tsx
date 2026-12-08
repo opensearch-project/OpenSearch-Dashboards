@@ -19,14 +19,43 @@ import {
   defaultAggregationFor,
   pplVisualBuilder,
 } from './visual_builder_language';
-import { PPLBuilderState, emptyState } from './types';
+import { Aggregation, PPLBuilderState, WhereFilter, emptyState } from './types';
 import { SearchBox } from './search_box';
 import { AggregationRow } from './aggregation_row';
 import { SortRow } from './sort_row';
 import { GroupByRow } from './group_by_row';
 import { WhereRow } from './where_row';
 import { AddMetricMenu } from './add_metric_menu';
+import {
+  BuilderProfile,
+  ProfileScope,
+  ResolvedFilterPreset,
+  activeScopeId,
+  findPinned,
+  alternateFieldNames,
+  applyScope,
+  isPresetActive,
+  isScopeFilter,
+  isStructuralActive,
+  localizeProfile,
+  measureLabelsOf,
+  matchesShape,
+  missingFrom,
+  prioritizeFields,
+  resolveFilterPresets,
+  setPinned,
+  setStructural,
+  togglePreset,
+} from './profile';
+import { PinnedFilter, QuickFilterMenu, ScopeSwitch } from './profile_controls';
+import {
+  DurationFieldsContext,
+  FieldLabelContext,
+  MeasureLabelContext,
+  createFieldLabeler,
+} from './field_labels';
 import { useFieldData } from './use_field_data';
+import { usePopulatedFields } from './use_populated_fields';
 import { useDatasetContext } from '../../../context';
 import { ControlGroup, GhostAddButton } from '../../../components/query_builder';
 import { isImeComposing } from '../../../../../../../core/public/utils';
@@ -40,6 +69,8 @@ interface PPLBuilderProps {
   fieldsRefreshKey?: string | null;
   onQueryChange: (query: string, state: PPLBuilderState) => void;
   onRun?: () => void;
+  /** Curates the builder for one kind of data: scope switch, quick filters, metrics, fields. */
+  profile?: BuilderProfile;
 }
 
 const CHART_BAR_TARGET = 15;
@@ -51,6 +82,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   fieldsRefreshKey,
   onQueryChange,
   onRun,
+  profile,
 }) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { dataset: contextDataset } = useDatasetContext();
@@ -61,6 +93,9 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     initialState ?? null,
     (seed) => seed ?? emptyState()
   );
+  // The latest state, for handlers that add to it without re-creating on every keystroke.
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const {
     fieldNames,
     numericAndAggregatableNames,
@@ -70,7 +105,75 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     getFieldType,
     isUntypedSourceField,
     getValues,
+    fetchValues,
   } = useFieldData(dataset, { getFields: language.getFields, refreshKey: fieldsRefreshKey });
+
+  // A profile spelled the way this dataset spells its fields (`serviceName` where the profile says
+  // `resource.attributes.service.name`), so a dataset that names a signal differently still gets
+  // the curated presets.
+  const localized = useMemo(
+    () => (profile ? localizeProfile(profile, fieldNames, getFieldType) : undefined),
+    [profile, fieldNames, getFieldType]
+  );
+  // A profile puts the fields that matter for its data first.
+  const pickerFieldNames = useMemo(
+    () => (localized ? prioritizeFields(fieldNames, localized.fieldPriority) : fieldNames),
+    [localized, fieldNames]
+  );
+  const pickerGroupByNames = useMemo(
+    () =>
+      localized
+        ? prioritizeFields(groupByFieldNames, localized.groupBySuggestions)
+        : groupByFieldNames,
+    [localized, groupByFieldNames]
+  );
+  // Scopes and measures the dataset can't support stay, switched off with the reason, instead of
+  // leaving a builder with parts missing and nothing saying why.
+  const scopeGroups = useMemo(() => {
+    if (!localized) return [];
+    const withMissing = (scopes: ProfileScope[]) =>
+      scopes.map((scope) => ({
+        ...scope,
+        missingFields: missingFrom(scope.requiresFields, fieldNames),
+      }));
+    return [
+      { label: localized.scopeLabel, scopes: withMissing(localized.scopes) },
+      ...(localized.secondaryScopes
+        ? [
+            {
+              label: localized.secondaryScopes.label,
+              scopes: withMissing(localized.secondaryScopes.scopes),
+            },
+          ]
+        : []),
+    ];
+  }, [localized, fieldNames]);
+  const profileMeasures = useMemo(
+    () =>
+      localized?.measures.length
+        ? localized.measures.map((measure) => ({
+            ...measure,
+            missingFields: missingFrom(measure.requiresFields, fieldNames),
+          }))
+        : undefined,
+    [localized, fieldNames]
+  );
+  const measureLabels = useMemo(() => (localized ? measureLabelsOf(localized) : {}), [localized]);
+  const durationFields = useMemo(() => new Set(localized?.durationFields ?? []), [localized]);
+  // Which of a quick filter's alternative field names hold data, found when the builder opens (a
+  // dataset can map both OpenTelemetry names for a signal and fill only one).
+  const { populated: populatedFields, failed: populatedCheckFailed } = usePopulatedFields(
+    localized ? dataset : undefined,
+    useMemo(
+      () => (localized ? alternateFieldNames(localized.filterPresets, fieldNames) : []),
+      [localized, fieldNames]
+    )
+  );
+  const resolvedPresets = useMemo(
+    () =>
+      localized ? resolveFilterPresets(localized.filterPresets, fieldNames, populatedFields) : [],
+    [localized, fieldNames, populatedFields]
+  );
 
   const deriveAutoInterval = useCallback((): string => {
     if (!dataset?.timeFieldName) return '1m';
@@ -160,34 +263,178 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     [onRun]
   );
 
+  const activeScopes = useMemo(
+    () => scopeGroups.map((group) => activeScopeId(group.scopes, state.filters)),
+    [scopeGroups, state.filters]
+  );
+  const structuralShape = localized?.structuralToggle?.filter;
+  const structuralActive = isStructuralActive(state.filters, structuralShape);
+  // Filters a control already shows, so they get no chip of their own.
+  const isControlledFilter = useCallback(
+    (filter: WhereFilter) =>
+      !!localized &&
+      (scopeGroups.some((group, i) => isScopeFilter(group.scopes, activeScopes[i], filter)) ||
+        (localized.pinnedFilters ?? []).some(
+          (pinned) => findPinned(state.filters, pinned.field) === filter
+        ) ||
+        (!!structuralShape && matchesShape(filter, structuralShape))),
+    [localized, scopeGroups, activeScopes, structuralShape, state.filters]
+  );
+  const fieldLabeler = useMemo(() => createFieldLabeler(localized?.fieldLabels), [localized]);
+  const onScopeChange = useCallback(
+    (groupIndex: number, scopeId: string) =>
+      dispatch({
+        type: 'INIT',
+        state: {
+          ...state,
+          filters: applyScope(scopeGroups[groupIndex].scopes, state.filters, scopeId),
+        },
+      }),
+    [scopeGroups, state]
+  );
+  const onStructuralChange = useCallback(
+    (on: boolean) => {
+      if (!structuralShape) return;
+      dispatch({
+        type: 'INIT',
+        state: { ...state, filters: setStructural(state.filters, structuralShape, on) },
+      });
+    },
+    [structuralShape, state]
+  );
+  // A quick filter is on when all of its conditions are in the query, and picking it again takes
+  // them out. One that also narrows to a scope (external calls are client spans) sets that too.
+  const quickFilters = useMemo(
+    () =>
+      resolvedPresets.map((resolved) => ({
+        ...resolved,
+        active:
+          isPresetActive(state.filters, resolved) &&
+          (!resolved.preset.scopeId || activeScopes.includes(resolved.preset.scopeId)),
+      })),
+    [resolvedPresets, state.filters, activeScopes]
+  );
+  const onToggleQuickFilter = useCallback(
+    (resolved: ResolvedFilterPreset) => {
+      const current = stateRef.current;
+      const active = isPresetActive(current.filters, resolved);
+      let filters = current.filters;
+      const scopeId = resolved.preset.scopeId;
+      const group =
+        scopeId && scopeGroups.find((g) => g.scopes.some((scope) => scope.id === scopeId));
+      if (!active && scopeId && group) {
+        filters = applyScope(group.scopes, filters, scopeId);
+      }
+      dispatch({ type: 'INIT', state: { ...current, filters: togglePreset(filters, resolved) } });
+    },
+    [scopeGroups]
+  );
+  const onAddMeasure = useCallback(
+    (agg: Partial<Aggregation>) => dispatch({ type: 'ADD_AGGREGATION', agg }),
+    []
+  );
+
+  const searchField = (
+    <>
+      <span className="plqRow__label">
+        {i18n.translate('explore.pplBuilder.searchFor', { defaultMessage: 'Search for' })}
+      </span>
+      <div className="plqSearchBoxWrap">
+        <SearchBox
+          value={state.searchExpression}
+          fieldNames={pickerFieldNames}
+          placeholder={localized?.searchPlaceholder}
+          onRequestValues={getValues}
+          onChange={onSearchChange}
+          onRun={onRun}
+          // The search box's autocomplete parses PPL's search syntax.
+          autocomplete={language === pplVisualBuilder}
+        />
+      </div>
+    </>
+  );
+
   const builder = (
     <div className="plqBuilder" data-test-subj="pplBuilder" onKeyDown={onKeyDown}>
-      <div className="plqRow">
-        <span className="plqRow__label">
-          {i18n.translate('explore.pplBuilder.searchFor', { defaultMessage: 'Search for' })}
-        </span>
-        <div className="plqSearchBoxWrap">
-          <SearchBox
-            value={state.searchExpression}
-            fieldNames={fieldNames}
-            onRequestValues={getValues}
-            onChange={onSearchChange}
-            onRun={onRun}
-            // The search box's autocomplete parses PPL's search syntax.
-            autocomplete={language === pplVisualBuilder}
-          />
+      {localized && scopeGroups.some((group) => group.scopes.length > 1) && (
+        <div className="plqRow plqRow--scopes">
+          {scopeGroups.map(
+            (group, index) =>
+              group.scopes.length > 1 && (
+                <ScopeSwitch
+                  key={group.label}
+                  label={group.label}
+                  idSuffix={index > 0 ? 'Second' : ''}
+                  hint={
+                    index === scopeGroups.length - 1 ? localized.matchHint : localized.scopeHint
+                  }
+                  scopes={group.scopes}
+                  activeId={activeScopes[index]}
+                  onChange={(scopeId) => onScopeChange(index, scopeId)}
+                  structuralToggle={
+                    localized.structuralToggle && index === scopeGroups.length - 1
+                      ? {
+                          label: localized.structuralToggle.label,
+                          active: structuralActive,
+                          missingFields: missingFrom(
+                            localized.structuralToggle.requiresFields,
+                            fieldNames
+                          ),
+                          onChange: onStructuralChange,
+                        }
+                      : undefined
+                  }
+                />
+              )
+          )}
         </div>
-      </div>
+      )}
+      {!!localized?.pinnedFilters?.length && (
+        <div className="plqRow plqRow--pinned">
+          {localized.pinnedFilters.map((pinned) => (
+            <PinnedFilter
+              key={pinned.id}
+              id={pinned.id}
+              label={pinned.label}
+              field={pinned.field}
+              fixedOptions={pinned.options}
+              values={findPinned(state.filters, pinned.field)?.values ?? []}
+              missingFields={missingFrom([pinned.field], fieldNames)}
+              // The other pinned filters narrow what is offered: the chosen service's span names.
+              getValues={(field, searchTerm, signal) =>
+                fetchValues(field, {
+                  searchTerm,
+                  signal,
+                  scope: (localized.pinnedFilters ?? [])
+                    .filter((other) => other.id !== pinned.id)
+                    .map((other) => findPinned(stateRef.current.filters, other.field))
+                    .filter((filter): filter is WhereFilter => !!filter),
+                })
+              }
+              onChange={(values) =>
+                dispatch({
+                  type: 'INIT',
+                  state: {
+                    ...stateRef.current,
+                    filters: setPinned(stateRef.current.filters, pinned.field, values),
+                  },
+                })
+              }
+            />
+          ))}
+          <div className="plqScope plqScope--search">{searchField}</div>
+        </div>
+      )}
+      {!localized?.pinnedFilters?.length && <div className="plqRow">{searchField}</div>}
 
       <div className="plqRow plqRow--builder">
-        <WhereRow
-          filters={state.filters}
-          fieldNames={fieldNames}
-          getFieldType={getFieldType}
-          isUntypedSourceField={isUntypedSourceField}
-          getValues={getValues}
-          dispatch={dispatch}
-        />
+        {localized && (
+          <QuickFilterMenu
+            presets={quickFilters}
+            onToggle={onToggleQuickFilter}
+            checkFailed={populatedCheckFailed}
+          />
+        )}
 
         {hasAggregation ? (
           <ControlGroup
@@ -209,12 +456,16 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             ))}
             <AddMetricMenu
               hasMetrics
+              measures={profileMeasures}
+              onAddMeasure={onAddMeasure}
               onAdd={(fn) => dispatch({ type: 'ADD_AGGREGATION', agg: { fn } })}
               dataTestSubj="pplBuilderAddAggregation"
             />
           </ControlGroup>
         ) : (
           <AddMetricMenu
+            measures={profileMeasures}
+            onAddMeasure={onAddMeasure}
             onAdd={(fn) => dispatch({ type: 'ADD_AGGREGATION', agg: { fn } })}
             dataTestSubj="pplBuilderAddAggregation"
           />
@@ -223,7 +474,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         {showGroupBy ? (
           <GroupByRow
             groupBy={state.groupBy}
-            options={groupByFieldNames}
+            options={pickerGroupByNames}
             timeFieldName={timeFieldName}
             autoInterval={autoInterval}
             onAddSpan={addSpan}
@@ -238,13 +489,34 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
           />
         )}
 
-        <span className="plqSpacer" />
-        <span className="plqDivider" />
         <SortRow sort={state.sort} columns={sortColumns} dispatch={dispatch} />
+      </div>
+
+      {/* Below the buttons, so the buttons stay put as filters are added and the box grows. */}
+      <div className="plqRow plqRow--where">
+        <WhereRow
+          filters={state.filters}
+          fieldNames={pickerFieldNames}
+          getFieldType={getFieldType}
+          isUntypedSourceField={isUntypedSourceField}
+          getValues={getValues}
+          dispatch={dispatch}
+          isHidden={localized ? isControlledFilter : undefined}
+        />
       </div>
     </div>
   );
 
   // The rows' menus read the language's options from this context.
-  return <VisualBuilderContext.Provider value={language}>{builder}</VisualBuilderContext.Provider>;
+  return (
+    <VisualBuilderContext.Provider value={language}>
+      <FieldLabelContext.Provider value={fieldLabeler}>
+        <MeasureLabelContext.Provider value={measureLabels}>
+          <DurationFieldsContext.Provider value={durationFields}>
+            {builder}
+          </DurationFieldsContext.Provider>
+        </MeasureLabelContext.Provider>
+      </FieldLabelContext.Provider>
+    </VisualBuilderContext.Provider>
+  );
 };

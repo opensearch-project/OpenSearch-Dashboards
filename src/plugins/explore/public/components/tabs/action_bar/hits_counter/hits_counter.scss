@@ -18,7 +18,8 @@
     }
   }
 
-  &__nonTimeSeries {
+  &__nonTimeSeries,
+  &__partial {
     margin-left: $euiSizeM;
   }
 }

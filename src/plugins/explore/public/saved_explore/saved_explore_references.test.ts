@@ -35,7 +35,7 @@ describe('saved explore references', () => {
 
   const indexPattern = { id: 'logs-pattern-id', title: 'logs-*', timeFieldName: 'timestamp' };
   const otherIndexPattern = { id: 'other-pattern-id', title: 'other-*', timeFieldName: 'ts' };
-  const logsSourceId = 'logs-source::us-west-2::/app/orders';
+  const logsSourceId = 'logs-source::r1::/app/orders';
   // What the dataset service caches for a dataset with no saved object behind it.
   const logsSourceView = { id: logsSourceId, title: '/app/orders', type: 'LOGS_SOURCE' };
   // A saved dataset of a type without the flag, with an id of the older `<dataSource>::<uuid>`

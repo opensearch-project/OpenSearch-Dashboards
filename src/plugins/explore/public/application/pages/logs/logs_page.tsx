@@ -47,6 +47,7 @@ import {
 import { setActiveTab } from '../../utils/state_management/slices';
 import { selectDataset } from '../../utils/state_management/selectors';
 import { LogsQueryPanel } from './logs_query_panel';
+import { LOGS_PROFILE } from './ppl_builder/profile';
 import { useBuilderOnlyMode } from './use_builder_only_mode';
 
 /**
@@ -174,6 +175,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                     hasAnalyzeResult={isPPLAnalyzeEnabled ? hasResult : undefined}
                     onModeChange={setIsBuilderCodeMode}
                     builderOnlyMode={builderOnlyMode}
+                    builderProfile={LOGS_PROFILE}
                   />
                 ) : (
                   <QueryPanel

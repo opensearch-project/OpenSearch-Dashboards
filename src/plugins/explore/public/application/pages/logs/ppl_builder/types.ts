@@ -3,61 +3,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type AggFn =
-  | 'count'
-  | 'sum'
-  | 'avg'
-  | 'min'
-  | 'max'
-  | 'percentile'
-  | 'median'
-  | 'distinct_count'
-  | 'stddev_samp'
-  | 'stddev_pop'
-  | 'var_samp'
-  | 'var_pop';
-
-export interface ScalarCall {
-  id: string;
-  name: string;
-  params: string[];
-}
-
-export interface Aggregation {
-  id: string;
-  fn: AggFn;
-  field?: string;
-  percentile?: number;
-  functions?: ScalarCall[];
-}
-
-export interface TimeBucket {
-  field: string;
-  interval: string;
-  auto: boolean;
-}
-
-export interface GroupBy {
-  fields: string[];
-  span?: TimeBucket;
-}
-
-export type WhereOperator =
-  | 'is'
-  | 'is_not'
-  | 'is_one_of'
-  | 'is_not_one_of'
-  | 'is_between'
-  | 'is_not_between'
-  | 'exists'
-  | 'not_exists';
-
-export interface WhereFilter {
-  id: string;
-  field: string;
-  operator: WhereOperator;
-  values: string[];
-}
+export type {
+  AggFn,
+  ScalarCall,
+  DerivedField,
+  Aggregation,
+  TimeBucket,
+  GroupBy,
+  WhereOperator,
+  WhereFilter,
+  FilterCondition,
+} from '../../../../../common/query_builder/types';
+import type {
+  Aggregation,
+  GroupBy,
+  TimeBucket,
+  WhereFilter,
+} from '../../../../../common/query_builder/types';
 
 export interface Sort {
   column: string;

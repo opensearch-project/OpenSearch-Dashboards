@@ -158,11 +158,13 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedAgentTraces }: Top
         dispatch(setDateRange(payload.dateRange));
       }
 
-      const editorText = editorRef.current?.getValue() || '';
+      // In Builder mode the code editor is unmounted: the draft is in the query string manager.
+      const editorText =
+        editorRef.current?.getValue() ?? String(queryString.getQuery().query || '');
       // @ts-expect-error TS2345 TODO(ts-error): fixme
       dispatch(onEditorRunActionCreator(services, editorText));
     },
-    [dispatch, services, editorRef]
+    [dispatch, services, editorRef, queryString]
   );
 
   const handleQueryCancel = useCallback(() => {

@@ -6,6 +6,7 @@
 import { useMemo, useState } from 'react';
 import { escapeRegExp } from 'lodash';
 import { DocViewTableRow } from './table_row';
+import { usesPlainStringFormatter } from '../../../json_tree/json_tree';
 import { DocViewRenderProps } from '../../../../types/doc_views_types';
 
 export interface IDocViewTableRowContainer extends DocViewRenderProps {
@@ -105,6 +106,7 @@ export function DocViewTableRowContainer({
       fieldMapping={mapping(field)}
       fieldType={String(fieldType)}
       isTimeField={indexPattern.timeFieldName === field}
+      keepsFormattedValue={!usesPlainStringFormatter(indexPattern, field)}
       displayUnderscoreWarning={displayUnderscoreWarning}
       displayNoMappingWarning={displayNoMappingWarning}
       isCollapsed={isCollapsible && isCollapsed}
