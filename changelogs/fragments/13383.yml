@@ -1,2 +1,0 @@
-fix:
-- [Explore] Apply the time filter to every multisearch and union dataset ([#13383](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13383))
