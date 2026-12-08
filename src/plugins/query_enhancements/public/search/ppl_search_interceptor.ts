@@ -12,6 +12,8 @@ import {
   getDataSourceEngineCapabilities,
   getPPLSourceTimeFieldChecker,
   canAppendPPLDefaultSort,
+  getPPLTimeFilterTargets,
+  isPPLMultiDatasetQuery,
   maskPPLBracketsAndStrings,
   PPLPatternsMode,
   Query,
@@ -138,8 +140,14 @@ export class PPLSearchInterceptor extends SearchInterceptor {
 
   private async buildQuery(request: IOpenSearchDashboardsSearchRequest, options?: any) {
     const query = this.getQuery(request);
-    // Only append filters if query is running search command (e.g. not describe command)
-    if (!isPPLSearchQuery(query)) return query;
+    // Only append filters if query is running search command (e.g. not describe command). A
+    // multisearch or union query reads datasets of its own, so the time filter goes into each of
+    // them instead (see PPLFilterUtils.insertWhereCommand).
+    const isSearch = isPPLSearchQuery(query);
+    const isMultiDataset =
+      !isSearch && typeof query.query === 'string' && isPPLMultiDatasetQuery(query.query);
+    if (!isSearch && !isMultiDataset) return query;
+    const queryString = query.query as string;
 
     const whereCommands: string[] = [];
 
@@ -147,6 +155,8 @@ export class PPLSearchInterceptor extends SearchInterceptor {
 
     const appId = await this.application.currentAppId$.pipe(first()).toPromise();
     if (
+      // Dashboard filters stay limited to search queries, as before.
+      isSearch &&
       !skipFilters &&
       appId &&
       PPLSearchInterceptor.filterManagerSupportedAppNames.includes(appId)
@@ -171,10 +181,16 @@ export class PPLSearchInterceptor extends SearchInterceptor {
     const skipTimeFilter = request.params?.body?.skipTimeFilter;
 
     // Resolved even when skipTimeFilter is set: appendDefaultSort reads the cached answer, and a
-    // time sort on a source without the field fails just like the filter would.
-    const sourceLacksTimeField = await this.sourceLacksTimeField(query);
+    // time sort on a source without the field fails just like the filter would. For multisearch
+    // and union the same question is asked per dataset, and only the datasets that lack the field
+    // are left unfiltered.
+    const sourceLacksTimeField = isSearch ? await this.sourceLacksTimeField(query) : false;
+    const datasetsLackingTimeField = isMultiDataset
+      ? await this.datasetsLackingTimeField(query)
+      : new Set<string>();
 
     let timeBounds: TimeBounds | undefined;
+    let timeClause: string | undefined;
 
     if (
       dataset &&
@@ -197,6 +213,7 @@ export class PPLSearchInterceptor extends SearchInterceptor {
         timeRange,
         dataset.dataSource?.engineType ?? dataset.dataSource?.type
       );
+      timeClause = clause;
       whereCommands.push(clause);
       // The same window out of band, so the engine can skip indices that cannot hold data in it. A
       // hint only -- the clause above still filters, and the engine narrows just the outermost
@@ -204,11 +221,25 @@ export class PPLSearchInterceptor extends SearchInterceptor {
       // the merged mapping too, so a field only the skipped indices map stops resolving. Whether the
       // cluster acts on them is its own call, via plugins.query.pruning.enabled -- on by default
       // from 3.9; a cluster older than that has no such setting and ignores these fields outright.
-      if (this.uiSettings?.get(UI_SETTINGS.QUERY_ENHANCEMENTS_INDEX_PRUNING, true) ?? true) {
+      // Not sent for multisearch or union: their datasets are not the outermost source, so the
+      // engine does not narrow them, and the clause in each dataset does the filtering.
+      if (
+        isSearch &&
+        (this.uiSettings?.get(UI_SETTINGS.QUERY_ENHANCEMENTS_INDEX_PRUNING, true) ?? true)
+      ) {
         timeBounds = bounds;
       }
     }
-    const queryWithFilters = whereCommands.reduce(PPLFilterUtils.insertWhereCommand, query.query);
+    const queryWithFilters = isMultiDataset
+      ? timeClause
+        ? PPLFilterUtils.insertWhereCommand(queryString, timeClause, (target) =>
+            datasetsLackingTimeField.has(target)
+          )
+        : queryString
+      : whereCommands.reduce(
+          (current, whereCommand) => PPLFilterUtils.insertWhereCommand(current, whereCommand),
+          queryString
+        );
 
     const finalQuery =
       query.dataset?.type === DATASET.S3 && !queryEndsWithHead(queryWithFilters)
@@ -254,6 +285,32 @@ export class PPLSearchInterceptor extends SearchInterceptor {
       maskPPLBracketsAndStrings(query.query),
       query.dataset?.dataSource?.id
     );
+  }
+
+  /**
+   * The datasets of a multisearch or union query (as returned by `getPPLTimeFilterTargets`) whose
+   * `source=` lacks the dataset's time field, so that only they skip the time filter. Same lookup
+   * and caching as {@link sourceLacksTimeField}, but also for a name the dataset pattern covers;
+   * an unknown answer applies the filter.
+   */
+  private async datasetsLackingTimeField(query: Query): Promise<Set<string>> {
+    const lacking = new Set<string>();
+    if (!this.indexPatterns || !query.dataset?.timeFieldName || typeof query.query !== 'string') {
+      return lacking;
+    }
+    const checker = getPPLSourceTimeFieldChecker(this.indexPatterns);
+    const targets = getPPLTimeFilterTargets(query.query);
+    // Each dataset names its own index, so ask even when the dataset pattern covers the name: a
+    // lookup index under the same pattern still lacks the time field.
+    const answers = await Promise.all(
+      targets.map((target) =>
+        checker.sourceLacksTimeField(target, query.dataset, { checkCoveredSource: true })
+      )
+    );
+    targets.forEach((target, i) => {
+      if (answers[i]) lacking.add(target);
+    });
+    return lacking;
   }
 
   /**
