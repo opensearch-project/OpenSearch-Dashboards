@@ -439,6 +439,12 @@ describe('PPLBuilder collapsed', () => {
     rerender(<PPLBuilder {...props} collapsed />);
     // Focus was on the summary, which is inside the builder: it stays with the builder.
     expect(screen.getByTestId('pplBuilderCollapsed')).toBeInTheDocument();
+
+    // Opening it again puts focus on a row control, not the search box (whose suggestions would
+    // open over the rows).
+    rerender(<PPLBuilder {...props} />);
+    expect(document.activeElement?.closest('.plqSearchBoxEditor')).toBeNull();
+    expect(document.activeElement?.closest('.plqLRow')).not.toBeNull();
   });
 
   it('does not take focus from a control outside the builder', () => {

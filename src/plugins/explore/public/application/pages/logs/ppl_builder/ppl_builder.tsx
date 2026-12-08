@@ -612,7 +612,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
 
   // Folding or opening the builder swaps its rows for the summary and back, which would drop the
   // keyboard focus with them. When focus was in the builder, it follows: to the summary on collapse
-  // and to the search box on expand. A run started from elsewhere (the Refresh button) keeps its focus.
+  // and to the first row control on expand (not the search box, whose suggestions would open over
+  // the rows). A run started from elsewhere (the Refresh button) keeps its focus.
   const builderRef = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const wasCollapsed = useRef(collapsed);
@@ -622,7 +623,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     if (!focusInside.current) return;
     const target = collapsed
       ? builderRef.current?.querySelector<HTMLElement>('[data-test-subj="pplBuilderCollapsed"]')
-      : builderRef.current?.querySelector<HTMLElement>('.plqSearchBoxEditor textarea');
+      : builderRef.current?.querySelector<HTMLElement>('.plqLRow button, .plqLRow [tabindex="0"]');
     target?.focus();
   }, [collapsed]);
 
