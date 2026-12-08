@@ -444,7 +444,7 @@ describe('PPLBuilder collapsed', () => {
     // open over the rows).
     rerender(<PPLBuilder {...props} />);
     expect(document.activeElement?.closest('.plqSearchBoxEditor')).toBeNull();
-    expect(document.activeElement?.closest('.plqLRow')).not.toBeNull();
+    expect(document.activeElement?.closest('[data-test-subj="pplBuilderFilters"]')).not.toBeNull();
   });
 
   it('does not take focus from a control outside the builder', () => {
