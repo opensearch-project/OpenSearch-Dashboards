@@ -76,6 +76,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   const dataset = useSelector(selectDataset);
   // The builder reports its live mode up so the container can size the panel to it.
   const [isBuilderCodeMode, setIsBuilderCodeMode] = useState(true);
+  const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
 
   return (
     <EuiErrorBoundary>
@@ -91,6 +92,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                     <LogsQueryPanel
                       key={dataset?.id}
                       onModeChange={setIsBuilderCodeMode}
+                      onCollapsedChange={setIsBuilderCollapsed}
                       builderProfile={TRACES_PROFILE}
                     />
                   ) : (
@@ -98,6 +100,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                   )
                 }
                 builderActive={queryBuilderEnabled && !isBuilderCodeMode}
+                builderCollapsed={isBuilderCollapsed}
               >
                 {/* Main content area with resizable panels under QueryPanel */}
                 <BottomContainer />

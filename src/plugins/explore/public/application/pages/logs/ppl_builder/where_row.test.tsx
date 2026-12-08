@@ -4,7 +4,7 @@
  */
 
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { WhereRow } from './where_row';
+import { AddFilterButton, WhereRow } from './where_row';
 import { WhereFilter } from './types';
 import { VisualBuilderContext, pplVisualBuilder } from './visual_builder_language';
 import { DurationFieldsContext, FieldLabelContext } from './field_labels';
@@ -21,13 +21,20 @@ const renderRow = (
   const dispatch = jest.fn();
   const getValues = jest.fn().mockResolvedValue(['200', '404', '500']);
   const utils = render(
-    <WhereRow
-      filters={filters}
-      fieldNames={fieldNames}
-      getFieldType={typeOverride ?? getFieldType}
-      getValues={getValues}
-      dispatch={dispatch}
-    />
+    <>
+      <AddFilterButton
+        fieldNames={fieldNames}
+        getFieldType={typeOverride ?? getFieldType}
+        dispatch={dispatch}
+      />
+      <WhereRow
+        filters={filters}
+        fieldNames={fieldNames}
+        getFieldType={typeOverride ?? getFieldType}
+        getValues={getValues}
+        dispatch={dispatch}
+      />
+    </>
   );
   return { ...utils, dispatch, getValues };
 };
@@ -35,13 +42,44 @@ const renderRow = (
 const stringType = () => 'string';
 
 describe('WhereRow', () => {
-  it('renders a ghost "Where" affordance when empty', () => {
+  it('says there are no conditions yet when empty, and points to the add button', () => {
     renderRow([]);
     expect(screen.getByTestId('pplBuilderAddFilter')).toBeInTheDocument();
-    expect(screen.getByText('Where')).toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderWhere')).toHaveTextContent(
+      'No conditions yet. Add a filter above.'
+    );
   });
 
-  it('opens the field picker from the ghost and adds a filter on field pick', () => {
+  it('points to the quick filters when the page offers them', () => {
+    render(
+      <WhereRow
+        filters={[]}
+        hasQuickFilters
+        fieldNames={fieldNames}
+        getFieldType={getFieldType}
+        getValues={jest.fn()}
+        dispatch={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderWhere')).toHaveTextContent('Pick a quick filter');
+  });
+
+  it('shows no chip, and the hint, for a filter another control stands for', () => {
+    render(
+      <WhereRow
+        filters={[{ id: 'f1', field: 'kind', operator: 'is', values: ['SERVER'] }]}
+        isHidden={() => true}
+        fieldNames={fieldNames}
+        getFieldType={getFieldType}
+        getValues={jest.fn()}
+        dispatch={jest.fn()}
+      />
+    );
+    expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderWhere')).toHaveTextContent('No conditions yet');
+  });
+
+  it('opens the field picker from Add filter and adds a filter on field pick', () => {
     const { dispatch } = renderRow([]);
     fireEvent.click(screen.getByTestId('pplBuilderAddFilter'));
     fireEvent.click(screen.getByTestId('pplBuilderFilterFieldOption-response'));
@@ -160,13 +198,7 @@ describe('WhereRow', () => {
       <VisualBuilderContext.Provider
         value={{ ...pplVisualBuilder, filterOperators: ['is_one_of', 'exists'] }}
       >
-        <WhereRow
-          filters={[]}
-          fieldNames={fieldNames}
-          getFieldType={getFieldType}
-          getValues={jest.fn().mockResolvedValue([])}
-          dispatch={dispatch}
-        />
+        <AddFilterButton fieldNames={fieldNames} getFieldType={getFieldType} dispatch={dispatch} />
       </VisualBuilderContext.Provider>
     );
     fireEvent.click(screen.getByTestId('pplBuilderAddFilter'));
@@ -325,11 +357,11 @@ describe('WhereRow', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'REMOVE_FILTER', index: 0 });
   });
 
-  it('adds a second condition via the inline ＋ when filters exist', () => {
+  it('adds a second condition via Add filter when filters exist', () => {
     const { dispatch } = renderRow([
       { id: 'f1', field: 'response', operator: 'is', values: ['200'] },
     ]);
-    fireEvent.click(screen.getByTestId('pplBuilderAddFilterCondition'));
+    fireEvent.click(screen.getByTestId('pplBuilderAddFilter'));
     fireEvent.click(screen.getByTestId('pplBuilderFilterFieldOption-service'));
     expect(dispatch).toHaveBeenCalledWith({
       type: 'ADD_FILTER',

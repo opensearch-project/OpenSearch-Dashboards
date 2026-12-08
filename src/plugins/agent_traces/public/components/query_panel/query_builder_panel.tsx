@@ -10,6 +10,7 @@ import {
   ModeButtonGroup,
   PPLBuilder,
   pplVisualBuilder,
+  markBuilderRun,
   useBuilderCollapse,
   useBuilderMode,
 } from '../../../../explore/public';
@@ -29,11 +30,13 @@ import {
 import { useDatasetContext } from '../../application/context';
 import {
   selectIsLoading,
+  selectOverallQueryStatus,
   selectIsPromptEditorMode,
   selectPromptToQueryIsLoading,
   selectQueryString,
 } from '../../application/utils/state_management/selectors';
 import { setIsQueryEditorDirty } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
+import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor';
 import './query_panel.scss';
 
@@ -45,9 +48,14 @@ import './query_panel.scss';
 interface QueryBuilderPanelProps {
   /** Reports whether the builder (not the code editor) is on screen, so the container can fit it. */
   onBuilderActiveChange?: (active: boolean) => void;
+  /** Tells the page when the builder is folded to its summary, so the panel can follow it. */
+  onBuilderCollapsedChange?: (collapsed: boolean) => void;
 }
 
-export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({ onBuilderActiveChange }) => {
+export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
+  onBuilderActiveChange,
+  onBuilderCollapsedChange,
+}) => {
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const dispatch = useDispatch();
   const { dataset } = useDatasetContext();
@@ -91,10 +99,20 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({ onBuilderA
   }, [showBuilder, onBuilderActiveChange]);
 
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
-  const { collapsed, expand } = useBuilderCollapse(isLoading, showBuilder);
+  const overallQueryStatus = useSelector(selectOverallQueryStatus);
+  const { collapsed, expand } = useBuilderCollapse(
+    isLoading,
+    overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
+    showBuilder
+  );
+
+  useEffect(() => {
+    onBuilderCollapsedChange?.(collapsed);
+  }, [collapsed, onBuilderCollapsedChange]);
 
   // Cmd/Ctrl+Enter runs the current draft.
   const handleRun = useCallback(() => {
+    markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
     dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
   }, [dispatch, services, builderQueryRef]);

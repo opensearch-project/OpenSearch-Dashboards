@@ -38,6 +38,7 @@ import { useClearEditors, useEditorRef } from '../../application/hooks';
 import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { abortAllActiveQueries } from '../../application/utils/state_management/actions/query_actions';
 import { QueryExecutionButton } from './query_execution_button';
+import { markBuilderRun } from '../../../../explore/public';
 import { Query, TimeRange } from '../../../../data/common';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 
@@ -154,6 +155,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedAgentTraces }: Top
 
   const handleQuerySubmit = useCallback(
     (payload?: { dateRange?: TimeRange; query?: Query }) => {
+      markBuilderRun();
       if (payload?.dateRange) {
         dispatch(setDateRange(payload.dateRange));
       }

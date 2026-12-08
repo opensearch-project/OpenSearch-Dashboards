@@ -53,6 +53,7 @@ export const SortRow: React.FC<SortRowProps> = ({ sort, columns, dispatch }) => 
       <SearchPopoverMenu
         searchable={false}
         checkable
+        multiSelect={false}
         options={[
           { id: DESC, label: descLabel },
           { id: ASC, label: ascLabel },
@@ -66,12 +67,14 @@ export const SortRow: React.FC<SortRowProps> = ({ sort, columns, dispatch }) => 
         }))}
         searchPlaceholder=""
         emptyMessage=""
-        trigger={(toggle) => ({
+        trigger={(toggle, isOpen) => ({
           anchor: (
             <button
               type="button"
               className="plqAggTrigger"
               onClick={toggle}
+              aria-haspopup="listbox"
+              aria-expanded={isOpen}
               aria-label={i18n.translate('explore.pplBuilder.sortDirection', {
                 defaultMessage: 'Sort direction: {direction}',
                 values: { direction: sort.desc ? descLabel : ascLabel },

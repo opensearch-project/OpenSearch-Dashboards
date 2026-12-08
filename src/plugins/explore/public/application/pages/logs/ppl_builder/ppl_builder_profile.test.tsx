@@ -339,11 +339,10 @@ describe('PPLBuilder with a traces profile', () => {
         'aria-disabled',
         'true'
       );
-      fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
-      expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
-        'aria-disabled',
-        'true'
-      );
+      // With no way to pick root spans, the trigger is off and says why.
+      const roots = screen.getByTestId('pplBuilderStructuralButton');
+      expect(roots).toHaveAttribute('aria-disabled', 'true');
+      expect(roots).toHaveAccessibleDescription(/no parentSpanId/);
     });
   });
 
@@ -535,5 +534,20 @@ describe('PPLBuilder with a filter from a link on another name for the service',
     expect(screen.getByTestId('pplBuilderPinnedButton-service')).toHaveTextContent('flagd');
     expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
     mockExtraFields = [];
+  });
+});
+
+describe('PPLBuilder clear all with a profile', () => {
+  it('takes out the scope, the root spans choice and a pinned value together', () => {
+    const { lastQuery } = renderProfiled();
+    pickScope('server');
+    pickRoots(true);
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedButton-status'));
+    fireEvent.click(screen.getByTestId('pplBuilderPinnedOption-status-2'));
+    expect(lastQuery()).toContain('SPAN_KIND_SERVER');
+    fireEvent.click(screen.getByTestId('pplBuilderClearAll'));
+    expect(lastQuery()).toBe('');
+    expect(screen.getByTestId('pplBuilderScopeButton')).toHaveTextContent('All');
+    expect(screen.getByTestId('pplBuilderStructuralButton')).toHaveTextContent('Included');
   });
 });

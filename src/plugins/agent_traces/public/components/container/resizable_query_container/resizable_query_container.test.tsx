@@ -340,6 +340,30 @@ describe('ResizableQueryContainer', () => {
         );
       });
       expect(queryPanelSize()).toBe(afterDrag);
+
+      // Folding the builder to its summary is a new shape for the panel: it follows the builder
+      // again, even after a drag, and shrinks to it (never below one line of the editor).
+      const builderEl = document.querySelector('.plqBuilder') as HTMLElement;
+      Object.defineProperty(builderEl, 'scrollHeight', { value: 60, configurable: true });
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={builderPanel} builderActive builderCollapsed>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      expect(queryPanelSize()).toBe(72);
+
+      // Opening it again grows the panel back to the rows.
+      Object.defineProperty(builderEl, 'scrollHeight', { value: 400, configurable: true });
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={builderPanel} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      expect(queryPanelSize()).toBe(400);
     });
   });
 
@@ -460,8 +484,9 @@ describe('ResizableQueryContainer', () => {
           </ResizableQueryContainer>
         );
       });
-      // The drag was made in the other mode: the builder opens at its own height.
-      expect(queryPanelSize()).not.toBe(dragged);
+      // The drag was made in the other mode: the builder opens at its own height, its content (400).
+      expect(dragged).not.toBe(400);
+      expect(queryPanelSize()).toBe(400);
     });
   });
 

@@ -121,32 +121,9 @@
 .plqBuilder {
   padding: 8px 10px;
 
-  // The first label of every row is one width, so the controls start on one line.
-  .plqRow > .plqRow__label,
-  .plqRow > .plqScope > .plqRow__label,
-  .plqRow--pinned > .plqScope:first-child > .plqRow__label {
-    min-width: 88px;
-  }
-
-  // Side by side on one line, only the first label needs to line up with the rows below.
-  .plqRow--scopes > .plqScope + .plqScope > .plqRow__label {
-    min-width: 0;
-  }
-
-  .plqRow + .plqRow {
-    margin-top: 6px;
-  }
-
-  // The groups here (Where, Aggregations, Group by) carry a small caption that rises about 6px into
-  // the row above them, so these rows have 2px more above them than the others.
-  .plqRow + .plqRow--builder,
-  .plqRow + .plqRow--where {
-    margin-top: 8px;
-  }
-
   // One compact line: 24px for the labels and pinned dropdowns, 28px for the groups and add buttons.
   .plqRow__label,
-  .plqScope:not(.plqScope--search),
+  .plqScope,
   .plqPinned__button,
   .plqPinned__control {
     height: 24px;
@@ -154,13 +131,6 @@
 
   .plqRow__label {
     padding: 0 10px;
-  }
-
-  // The toggle rows hold OUI's compressed button group (30px, as on the Metrics page), so their
-  // labels match it.
-  .plqRow--scopes .plqRow__label,
-  .plqRow--scopes .plqScope {
-    height: 30px;
   }
 
   // The dashed add buttons sit in a row with the 28px groups, and match them.
@@ -200,28 +170,6 @@
   }
 }
 
-.plqRow--scopes {
-  flex-wrap: wrap;
-  gap: 6px 16px;
-}
-
-.plqScope--search {
-  flex: 1 1 320px;
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.plqRow--pinned {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-
-  // The search box in this row is 28px, taller than the 24px labels and dropdowns beside it, so
-  // the row keeps its height instead of the box spilling into the one below.
-  min-height: 28px;
-}
-
 .plqScope {
   display: flex;
   flex-wrap: wrap;
@@ -230,12 +178,6 @@
 
   &__hint {
     margin-left: 4px;
-  }
-
-  &__divider {
-    align-self: stretch;
-    border-left: $euiBorderThin;
-    margin: 4px 0;
   }
 }
 
@@ -413,7 +355,9 @@
     }
 
     .euiPopover,
-    .euiPopover__anchor {
+    .euiPopover__anchor,
+    .euiToolTipAnchor,
+    .plqScope__trigger {
       display: flex;
       height: 100%;
     }

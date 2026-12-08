@@ -132,6 +132,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
   // reports its live mode up via onModeChange; default to true for the classic
   // editor, which is always "code mode".
   const [isBuilderCodeMode, setIsBuilderCodeMode] = useState(true);
+  const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
 
   const isPPLAnalyzeEnabled = services.pplAnalyzeEnabled;
 
@@ -174,6 +175,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                     onToggleAnalyze={isPPLAnalyzeEnabled ? handleToggleAnalyze : undefined}
                     hasAnalyzeResult={isPPLAnalyzeEnabled ? hasResult : undefined}
                     onModeChange={setIsBuilderCodeMode}
+                    onCollapsedChange={setIsBuilderCollapsed}
                     builderOnlyMode={builderOnlyMode}
                     builderProfile={LOGS_PROFILE}
                   />
@@ -186,6 +188,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                 )
               }
               builderActive={queryBuilderEnabled && !isBuilderCodeMode}
+              builderCollapsed={isBuilderCollapsed}
             >
               {isAnalyzeAvailable && isOpen && (isAnalyzeLoading || analyzeResult) ? (
                 isAnalyzeLoading ? (

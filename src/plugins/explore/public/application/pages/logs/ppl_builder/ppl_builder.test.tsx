@@ -407,3 +407,61 @@ describe('PPLBuilder clear all', () => {
     expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Add aggregation');
   });
 });
+
+describe('PPLBuilder clear all keeps what the builder does not show', () => {
+  it('keeps an explicit source clause, and is off when it is all there is', () => {
+    const { onQueryChange } = renderBuilder({
+      ...emptyState(),
+      sourceClause: 'source = my_index',
+    });
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('pplBuilderSearchBoxInput'), {
+      target: { value: 'error' },
+    });
+    fireEvent.click(screen.getByTestId('pplBuilderAddAggregation'));
+    fireEvent.click(screen.getByText('Count'));
+    fireEvent.click(screen.getByTestId('pplBuilderClearAll'));
+    const last = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
+    expect(last).toBe('source = my_index');
+  });
+});
+
+describe('PPLBuilder collapsed', () => {
+  const props = { initialState: emptyState(), onQueryChange: jest.fn(), onExpand: jest.fn() };
+
+  it('moves focus to the summary when it folds with focus inside, and leaves it otherwise', () => {
+    const { rerender } = render(<PPLBuilder {...props} />);
+    screen.getByTestId('pplBuilderAddAggregation').focus();
+    rerender(<PPLBuilder {...props} collapsed />);
+    expect(screen.getByTestId('pplBuilderCollapsed')).toHaveFocus();
+
+    rerender(<PPLBuilder {...props} />);
+    rerender(<PPLBuilder {...props} collapsed />);
+    // Focus was on the summary, which is inside the builder: it stays with the builder.
+    expect(screen.getByTestId('pplBuilderCollapsed')).toBeInTheDocument();
+  });
+
+  it('does not take focus from a control outside the builder', () => {
+    const { rerender } = render(
+      <>
+        <button data-test-subj="outside">Refresh</button>
+        <PPLBuilder {...props} />
+      </>
+    );
+    screen.getByTestId('outside').focus();
+    rerender(
+      <>
+        <button data-test-subj="outside">Refresh</button>
+        <PPLBuilder {...props} collapsed />
+      </>
+    );
+    expect(screen.getByTestId('outside')).toHaveFocus();
+  });
+
+  it('shows the rows again when it opens', () => {
+    const { rerender } = render(<PPLBuilder {...props} collapsed />);
+    expect(screen.queryByTestId('pplBuilderAddAggregation')).not.toBeInTheDocument();
+    rerender(<PPLBuilder {...props} />);
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toBeInTheDocument();
+  });
+});

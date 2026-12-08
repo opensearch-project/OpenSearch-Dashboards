@@ -57,6 +57,12 @@ describe('ScopeSwitch', () => {
     expect(screen.getByTestId('pplBuilderScope-server')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('is announced as a single choice, unlike the checked multi-select menus', () => {
+    render(<ScopeSwitch label="Span kind" scopes={scopes} activeId="all" onChange={jest.fn()} />);
+    fireEvent.click(screen.getByTestId('pplBuilderScopeButton'));
+    expect(screen.getByRole('listbox')).not.toHaveAttribute('aria-multiselectable');
+  });
+
   it('says nothing about what is off when everything is on', () => {
     render(
       <ScopeSwitch
@@ -117,11 +123,10 @@ describe('ScopeSwitch', () => {
         structuralToggle={{ ...toggle, missingFields: ['parentSpanId'] }}
       />
     );
-    fireEvent.click(screen.getByTestId('pplBuilderStructuralButton'));
-    expect(screen.getByTestId('pplBuilderStructuralToggle')).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    );
+    const roots = screen.getByTestId('pplBuilderStructuralButton');
+    expect(roots).toHaveAttribute('aria-disabled', 'true');
+    expect(roots).toHaveAccessibleDescription(/parentSpanId/);
+    expect(roots).toHaveAttribute('aria-haspopup', 'listbox');
   });
 });
 

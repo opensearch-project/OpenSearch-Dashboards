@@ -34,6 +34,30 @@ const filter = (extra: Partial<WhereFilter>): WhereFilter => ({
 });
 
 describe('summarizeQuery', () => {
+  it('leaves out a filter that has no value yet, as the query does', () => {
+    const state = {
+      filters: [filter({ values: [] }), filter({ id: 'g', field: 'name', values: ['x'] })],
+    };
+    expect(summarizeQuery(input(state)).where).toBe('name = x');
+    expect(summarizeQuery(input({ filters: [filter({ values: [] })] })).where).toBe('All spans');
+  });
+
+  it('says which percentile, and names a sort on a metric by that metric', () => {
+    const state = {
+      aggregations: [
+        { id: 'a', fn: 'percentile', field: 'durationInNanos', percentile: 99 },
+        { id: 'b', fn: 'count' },
+      ],
+      sort: { column: 'p99_col', desc: true },
+    } as Partial<PPLBuilderState>;
+    const summary = summarizeQuery(
+      input(state, {
+        aggregationColumn: (agg) => (agg.fn === 'percentile' ? 'p99_col' : 'count_col'),
+      })
+    );
+    expect(summary.show).toBe('p99 of Duration, Count, sorted by p99 of Duration, highest first');
+  });
+
   it('says a duration the way its chip does, not as raw nanoseconds', () => {
     const state = {
       filters: [

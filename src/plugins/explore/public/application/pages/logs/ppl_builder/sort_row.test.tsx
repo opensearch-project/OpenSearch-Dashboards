@@ -69,6 +69,16 @@ describe('SortRow', () => {
     });
   });
 
+  it('says it opens a list, and is announced as a single choice', () => {
+    renderRow({ column: 'service', desc: true });
+    const trigger = screen.getByTestId('pplBuilderSortDirection');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('listbox')).not.toHaveAttribute('aria-multiselectable');
+  });
+
   it('dispatches REMOVE_SORT from the remove button', () => {
     const { dispatch } = renderRow({ column: 'service', desc: false });
     fireEvent.click(screen.getByTestId('pplBuilderRemoveSort'));

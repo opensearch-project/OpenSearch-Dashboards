@@ -35,11 +35,8 @@ interface WhereRowProps {
   dispatch: React.Dispatch<BuilderAction>;
   /** Filters another control already shows (a profile's scope); they get no chip. */
   isHidden?: (filter: WhereFilter) => boolean;
-  /**
-   * In a row that has its own label, with the add button elsewhere: no box, no caption and no add
-   * button here, and a line saying so when there is nothing yet.
-   */
-  labeled?: boolean;
+  /** The page offers quick filters, which the empty hint then points to. */
+  hasQuickFilters?: boolean;
 }
 
 const NOT_FROM_SOURCE = () => false;
@@ -758,6 +755,23 @@ const WhereChip: React.FC<{
   );
 };
 
+/** Starts a condition on a field the person picks, with the language's usual operator for it. */
+const useAddFilter = (
+  getFieldType: (field: string) => string | undefined,
+  isUntypedSourceField: (field: string) => boolean,
+  dispatch: React.Dispatch<BuilderAction>
+) => {
+  const language = useVisualBuilder();
+  return (field: string) => {
+    const operator = defaultFilterOperatorFor(
+      language,
+      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
+    );
+    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
+  };
+};
+
+/** The conditions of the Where row as chips, or a short hint when there are none. */
 export const WhereRow: React.FC<WhereRowProps> = ({
   filters,
   fieldNames,
@@ -766,75 +780,26 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   getValues,
   dispatch,
   isHidden,
-  labeled = false,
+  hasQuickFilters = false,
 }) => {
-  const language = useVisualBuilder();
-  const addFilter = (field: string) => {
-    const operator = defaultFilterOperatorFor(
-      language,
-      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
-    );
-    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
-  };
-
   // Filters a profile's scope control stands for aren't shown again as chips.
   const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
 
-  if (labeled) {
-    if (visibleCount === 0) {
-      return (
-        <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
-          {i18n.translate('explore.pplBuilder.whereEmpty', {
-            defaultMessage: 'No conditions yet. Pick a quick filter or a field above.',
-          })}
-        </span>
-      );
-    }
-    return (
-      <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
-        {filters.map((filter, index) =>
-          isHidden?.(filter) ? null : (
-            <WhereChip
-              key={filter.id}
-              filter={filter}
-              index={index}
-              fieldType={getFieldType(filter.field)}
-              fieldNames={fieldNames}
-              getFieldType={getFieldType}
-              isUntypedSourceField={isUntypedSourceField}
-              getValues={getValues}
-              dispatch={dispatch}
-            />
-          )
-        )}
-      </ControlGroup>
-    );
-  }
-
   if (visibleCount === 0) {
     return (
-      <span className="plqWhere" data-test-subj="pplBuilderWhere">
-        <AddFilterMenu
-          fieldNames={fieldNames}
-          onPick={addFilter}
-          anchor={(toggle) => (
-            <GhostAddButton
-              label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-              onClick={toggle}
-              dataTestSubj="pplBuilderAddFilter"
-            />
-          )}
-        />
+      <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
+        {hasQuickFilters
+          ? i18n.translate('explore.pplBuilder.whereEmptyWithQuickFilters', {
+              defaultMessage: 'No conditions yet. Pick a quick filter or a field above.',
+            })
+          : i18n.translate('explore.pplBuilder.whereEmpty', {
+              defaultMessage: 'No conditions yet. Add a filter above.',
+            })}
       </span>
     );
   }
-
   return (
-    <ControlGroup
-      className="plqGroup--wrap"
-      label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-      dataTestSubj="pplBuilderWhere"
-    >
+    <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
       {filters.map((filter, index) =>
         isHidden?.(filter) ? null : (
           <WhereChip
@@ -850,23 +815,6 @@ export const WhereRow: React.FC<WhereRowProps> = ({
           />
         )
       )}
-      <AddFilterMenu
-        fieldNames={fieldNames}
-        onPick={addFilter}
-        anchor={(toggle) => (
-          <EuiButtonIcon
-            className="plqIconBtn plqIconBtn--ghost plqWhere__add"
-            iconType="plus"
-            color="text"
-            size="s"
-            aria-label={i18n.translate('explore.pplBuilder.addFilterCondition', {
-              defaultMessage: 'Add filter condition',
-            })}
-            onClick={toggle}
-            data-test-subj="pplBuilderAddFilterCondition"
-          />
-        )}
-      />
     </ControlGroup>
   );
 };
@@ -878,14 +826,7 @@ export const AddFilterButton: React.FC<{
   isUntypedSourceField?: (field: string) => boolean;
   dispatch: React.Dispatch<BuilderAction>;
 }> = ({ fieldNames, getFieldType, isUntypedSourceField = NOT_FROM_SOURCE, dispatch }) => {
-  const language = useVisualBuilder();
-  const addFilter = (field: string) => {
-    const operator = defaultFilterOperatorFor(
-      language,
-      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
-    );
-    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
-  };
+  const addFilter = useAddFilter(getFieldType, isUntypedSourceField, dispatch);
   return (
     <AddFilterMenu
       fieldNames={fieldNames}

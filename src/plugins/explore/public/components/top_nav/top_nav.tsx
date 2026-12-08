@@ -39,6 +39,7 @@ import { abortAllStreamingQueries } from '../../application/utils/streaming/stre
 import { QueryExecutionButton } from './query_execution_button';
 import { Query, TimeRange } from '../../../../data/common';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
+import { markBuilderRun } from '../../application/pages/logs/ppl_builder/builder_run_signal';
 
 export interface TopNavProps {
   savedExplore?: SavedExplore;
@@ -157,6 +158,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
 
   const handleQuerySubmit = useCallback(
     (payload?: { dateRange?: TimeRange; query?: Query }) => {
+      markBuilderRun();
       if (payload?.dateRange) {
         dispatch(setDateRange(payload.dateRange));
       }

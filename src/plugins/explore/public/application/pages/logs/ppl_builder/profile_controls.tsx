@@ -59,7 +59,19 @@ const ChoiceDropdown: React.FC<{
   onChange: (id: string) => void;
   testId: string;
   buttonTestId: string;
-}> = ({ label, hint, options, selectedId, defaultId, onChange, testId, buttonTestId }) => {
+  /** Why no choice can be made, when none can: the trigger is off, and this is read out and shown. */
+  unavailableReason?: string;
+}> = ({
+  label,
+  hint,
+  options,
+  selectedId,
+  defaultId,
+  onChange,
+  testId,
+  buttonTestId,
+  unavailableReason,
+}) => {
   const selected = options.find((option) => option.id === selectedId) ?? options[0];
   const isSet = selected.id !== defaultId;
   return (
@@ -79,6 +91,7 @@ const ChoiceDropdown: React.FC<{
       <SearchPopoverMenu
         searchable={false}
         checkable
+        multiSelect={false}
         options={options.map((option) => ({
           key: option.id,
           label: option.label,
@@ -92,18 +105,33 @@ const ChoiceDropdown: React.FC<{
         emptyMessage=""
         trigger={(openMenu, isOpen) => ({
           anchor: (
-            <button
-              type="button"
-              aria-label={`${label}: ${selected.label}`}
-              aria-haspopup="listbox"
-              aria-expanded={isOpen}
-              className={classNames('plqPinned__button', { 'plqPinned__button--set': isSet })}
-              onClick={openMenu}
-              data-test-subj={buttonTestId}
-            >
-              <span className="plqPinned__text">{selected.label}</span>
-              <EuiIcon type="arrowDown" size="s" />
-            </button>
+            <EuiToolTip content={unavailableReason}>
+              <span className="plqScope__trigger">
+                {unavailableReason && (
+                  <span id={`plqChoiceReason-${testId}`} className="euiScreenReaderOnly">
+                    {unavailableReason}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={`${label}: ${selected.label}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={isOpen}
+                  // Not natively disabled, so it stays focusable and its reason is read out.
+                  aria-disabled={!!unavailableReason}
+                  aria-describedby={unavailableReason ? `plqChoiceReason-${testId}` : undefined}
+                  className={classNames('plqPinned__button', {
+                    'plqPinned__button--set': isSet,
+                    'plqPinned__button--disabled': !!unavailableReason,
+                  })}
+                  onClick={unavailableReason ? undefined : openMenu}
+                  data-test-subj={buttonTestId}
+                >
+                  <span className="plqPinned__text">{selected.label}</span>
+                  <EuiIcon type="arrowDown" size="s" />
+                </button>
+              </span>
+            </EuiToolTip>
           ),
         })}
       />
@@ -169,6 +197,7 @@ export const ScopeSwitch: React.FC<ScopeSwitchProps> = ({
           onChange={(id) => structuralToggle.onChange(id === STRUCTURAL_ON)}
           testId="pplBuilderStructural"
           buttonTestId="pplBuilderStructuralButton"
+          unavailableReason={rootMissing}
         />
       )}
     </>

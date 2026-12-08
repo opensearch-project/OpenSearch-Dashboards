@@ -230,13 +230,25 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   );
 
   const hasAggregation = state.aggregations.length > 0;
-  const isEmpty = JSON.stringify(state) === JSON.stringify(emptyState());
+  const isEmpty =
+    !state.searchExpression.trim() &&
+    state.filters.length === 0 &&
+    !hasAggregation &&
+    state.groupBy.fields.length === 0 &&
+    !state.groupBy.span &&
+    !state.sort;
 
   const [showGroupBy, setShowGroupBy] = useState(
     () => !!(initialState && (initialState.groupBy.fields.length > 0 || initialState.groupBy.span))
   );
   // Auto-focus the field picker only when group-by is revealed by a click, not when seeded.
   const [autoOpenGroupBy, setAutoOpenGroupBy] = useState(false);
+
+  // The picker opens once, when "Add group by" is clicked: not again each time the rows come back
+  // from the collapsed summary.
+  useEffect(() => {
+    if (autoOpenGroupBy) setAutoOpenGroupBy(false);
+  }, [autoOpenGroupBy]);
 
   const expandGroupBy = useCallback(() => {
     if (state.aggregations.length === 0) {
@@ -388,6 +400,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         }),
         isShownElsewhere: (filter) => (localized ? isControlledFilter(filter) : false),
         durationFields,
+        aggregationColumn: language.aggregationColumn,
         everything:
           localized?.summary?.everything ??
           i18n.translate('explore.pplBuilder.summary.everything', { defaultMessage: 'Everything' }),
@@ -405,6 +418,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       localized,
       isControlledFilter,
       durationFields,
+      language,
     ]
   );
 
@@ -503,7 +517,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       <LabeledRow label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}>
         <RowLine>
           <WhereRow
-            labeled
+            hasQuickFilters={quickFilters.length > 0}
             filters={state.filters}
             fieldNames={pickerFieldNames}
             getFieldType={getFieldType}
@@ -596,11 +610,36 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     </>
   );
 
+  // Folding or opening the builder swaps its rows for the summary and back, which would drop the
+  // keyboard focus with them. When focus was in the builder, it follows: to the summary on collapse
+  // and to the search box on expand. A run started from elsewhere (the Refresh button) keeps its focus.
+  const builderRef = useRef<HTMLDivElement>(null);
+  const focusInside = useRef(false);
+  const wasCollapsed = useRef(collapsed);
+  useEffect(() => {
+    if (wasCollapsed.current === collapsed) return;
+    wasCollapsed.current = collapsed;
+    if (!focusInside.current) return;
+    const target = collapsed
+      ? builderRef.current?.querySelector<HTMLElement>('[data-test-subj="pplBuilderCollapsed"]')
+      : builderRef.current?.querySelector<HTMLElement>('.plqSearchBoxEditor textarea');
+    target?.focus();
+  }, [collapsed]);
+
   const builder = (
     <div
+      ref={builderRef}
       className="plqBuilder plqBuilder--labeled"
       data-test-subj="pplBuilder"
       onKeyDown={onKeyDown}
+      onFocus={() => {
+        focusInside.current = true;
+      }}
+      onBlur={(event) => {
+        if (!builderRef.current?.contains(event.relatedTarget as Node | null)) {
+          focusInside.current = false;
+        }
+      }}
     >
       {collapsed && onExpand ? <CollapsedSummary summary={summary} onExpand={onExpand} /> : rows}
     </div>

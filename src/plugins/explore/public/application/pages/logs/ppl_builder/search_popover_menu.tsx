@@ -48,6 +48,8 @@ interface SearchPopoverMenuProps {
   /** `isOpen` is for the anchor's `aria-expanded`. */
   trigger: (toggle: () => void, isOpen: boolean) => TriggerParts;
   checkable?: boolean;
+  /** Whether the list is announced as a multi-select. Defaults to `checkable`: a checked list is one. */
+  multiSelect?: boolean;
   allowCreate?: {
     onCreate: (value: string) => void;
     dataTestSubj?: string;
@@ -76,6 +78,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   options,
   trigger,
   checkable,
+  multiSelect,
   allowCreate,
   keepOpenOnSelect,
   autoOpen,
@@ -314,7 +317,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
       <div
         className="plqFnPopover__list"
         role="listbox"
-        aria-multiselectable={checkable || undefined}
+        aria-multiselectable={(multiSelect ?? checkable) || undefined}
       >
         {renderListBody()}
       </div>

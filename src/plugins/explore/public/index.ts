@@ -98,12 +98,15 @@ export {
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
 
+export { useBuilderPanelFit } from './components/container/resizable_query_container/use_builder_panel_fit';
+
 // The visual query builder (Code / Builder toggle), and the profile pieces a plugin curates it with
 export {
   PPLBuilder,
   ModeButtonGroup,
   useBuilderMode,
   useBuilderCollapse,
+  markBuilderRun,
   HTTP_STATUS,
   ROOT_SPANS_TOGGLE,
   TRACES_PROFILE,

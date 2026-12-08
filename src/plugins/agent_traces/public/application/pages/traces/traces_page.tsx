@@ -38,6 +38,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   const dataset = useSelector(selectDataset);
   // The builder reports whether it is on screen, so the container can size the panel to it.
   const [isBuilderActive, setIsBuilderActive] = useState(false);
+  const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
 
   return (
     <EuiErrorBoundary>
@@ -49,12 +50,17 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
             <ResizableQueryContainer
               queryPanel={
                 queryBuilderEnabled ? (
-                  <QueryBuilderPanel key={dataset?.id} onBuilderActiveChange={setIsBuilderActive} />
+                  <QueryBuilderPanel
+                    key={dataset?.id}
+                    onBuilderActiveChange={setIsBuilderActive}
+                    onBuilderCollapsedChange={setIsBuilderCollapsed}
+                  />
                 ) : (
                   <QueryPanel />
                 )
               }
               builderActive={queryBuilderEnabled && isBuilderActive}
+              builderCollapsed={isBuilderCollapsed}
             >
               <BottomContainer />
             </ResizableQueryContainer>

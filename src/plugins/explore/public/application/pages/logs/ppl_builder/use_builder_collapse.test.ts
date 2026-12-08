@@ -4,70 +4,89 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
+import { markBuilderRun } from './builder_run_signal';
 import { useBuilderCollapse } from './use_builder_collapse';
 
-describe('useBuilderCollapse', () => {
-  const run = (rerender: (props: { running: boolean }) => void) => {
-    act(() => rerender({ running: true }));
-    act(() => rerender({ running: false }));
-  };
+interface Props {
+  running: boolean;
+  ok: boolean;
+  enabled: boolean;
+}
 
-  it('starts open, collapses when a run finishes, and opens when asked', () => {
-    const { result, rerender } = renderHook(({ running }) => useBuilderCollapse(running), {
-      initialProps: { running: false },
-    });
+const setup = (initial: Partial<Props> = {}) => {
+  const hook = renderHook(
+    ({ running, ok, enabled }: Props) => useBuilderCollapse(running, ok, enabled),
+    { initialProps: { running: false, ok: true, enabled: true, ...initial } }
+  );
+  const set = (next: Partial<Props>) =>
+    act(() => hook.rerender({ running: false, ok: true, enabled: true, ...next }));
+  return { ...hook, set };
+};
+
+describe('useBuilderCollapse', () => {
+  it('collapses when a run the person asked for finishes, and opens when asked', () => {
+    const { result, set } = setup();
     expect(result.current.collapsed).toBe(false);
-    run(rerender);
+    act(() => markBuilderRun());
+    set({ running: true });
+    set({ running: false });
     expect(result.current.collapsed).toBe(true);
     act(() => result.current.expand());
     expect(result.current.collapsed).toBe(false);
   });
 
   it('collapses on each run, however many times it was opened between them', () => {
-    const { result, rerender } = renderHook(({ running }) => useBuilderCollapse(running), {
-      initialProps: { running: false },
-    });
-    run(rerender);
+    const { result, set } = setup();
+    const run = () => {
+      act(() => markBuilderRun());
+      set({ running: true });
+      set({ running: false });
+    };
+    run();
     act(() => result.current.expand());
-    run(rerender);
+    run();
     expect(result.current.collapsed).toBe(true);
   });
 
-  it('stays open while a run is under way', () => {
-    const { result, rerender } = renderHook(({ running }) => useBuilderCollapse(running), {
-      initialProps: { running: false },
-    });
-    act(() => rerender({ running: true }));
+  it('leaves the builder open when the run fails, so it can be fixed', () => {
+    const { result, set } = setup();
+    act(() => markBuilderRun());
+    set({ running: true });
+    set({ running: false, ok: false });
     expect(result.current.collapsed).toBe(false);
   });
 
-  it('does not collapse for the run that was already going when the builder appeared', () => {
-    const { result, rerender } = renderHook(({ running }) => useBuilderCollapse(running), {
-      initialProps: { running: true },
-    });
-    act(() => rerender({ running: false }));
+  it('ignores queries the page ran on its own, such as an auto-refresh', () => {
+    const { result, set } = setup();
+    set({ running: true });
+    set({ running: false });
     expect(result.current.collapsed).toBe(false);
-    run(rerender);
+  });
+
+  it('ignores the page query that is already under way when it appears', () => {
+    const { result, set } = setup({ running: true });
+    set({ running: false });
+    expect(result.current.collapsed).toBe(false);
+  });
+
+  it('does not fold for a run made in Code mode, when switching back to the builder', () => {
+    const { result, set } = setup({ enabled: false });
+    act(() => markBuilderRun());
+    set({ running: true, enabled: false });
+    set({ running: true, enabled: true });
+    set({ running: false, enabled: true });
+    expect(result.current.collapsed).toBe(false);
+  });
+
+  it('comes back open after leaving the builder', () => {
+    const { result, set } = setup();
+    act(() => markBuilderRun());
+    set({ running: true });
+    set({ running: false });
     expect(result.current.collapsed).toBe(true);
-  });
-
-  it('never collapses when it is off', () => {
-    const { result, rerender } = renderHook(({ running }) => useBuilderCollapse(running, false), {
-      initialProps: { running: false },
-    });
-    run(rerender);
+    set({ enabled: false });
     expect(result.current.collapsed).toBe(false);
-  });
-
-  it('comes back open after the builder has been away, as when going to Code and back', () => {
-    const { result, rerender } = renderHook(({ running, on }) => useBuilderCollapse(running, on), {
-      initialProps: { running: false, on: true },
-    });
-    act(() => rerender({ running: true, on: true }));
-    act(() => rerender({ running: false, on: true }));
-    expect(result.current.collapsed).toBe(true);
-    act(() => rerender({ running: false, on: false }));
-    act(() => rerender({ running: false, on: true }));
+    set({ enabled: true });
     expect(result.current.collapsed).toBe(false);
   });
 });

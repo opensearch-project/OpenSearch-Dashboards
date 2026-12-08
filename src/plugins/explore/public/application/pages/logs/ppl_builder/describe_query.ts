@@ -5,6 +5,7 @@
 
 import { i18n } from '@osd/i18n';
 import { AGG_FN_MAP } from './operations';
+import { compileWhereFilter } from './build_ppl';
 import { OPERATOR_DEF_MAP } from './where_operators';
 import { formatNanosAsDuration } from './duration_units';
 import { Aggregation, PPLBuilderState, WhereFilter } from './types';
@@ -15,8 +16,16 @@ type FieldLabeler = (field: string) => string;
 const join = (parts: string[]) => parts.filter(Boolean).join(' · ');
 
 const valuesText = (values: string[]) => {
-  const shown = values.slice(0, 3).map((value) => (value === '' ? '""' : value));
-  return `${shown.join(', ')}${values.length > 3 ? ` +${values.length - 3}` : ''}`;
+  const shown = values
+    .slice(0, 3)
+    .map((value) => (value === '' ? '""' : value))
+    .join(', ');
+  return values.length > 3
+    ? i18n.translate('explore.pplBuilder.summary.moreValues', {
+        defaultMessage: '{values} +{count}',
+        values: { values: shown, count: values.length - 3 },
+      })
+    : shown;
 };
 
 /** One condition as text: "Service = flagd", "Duration 1s – 5s", "Error type exists". */
@@ -36,8 +45,38 @@ const describeCondition = (
   }
   if (operator === 'is_between' || operator === 'is_not_between') {
     const [from = '', to = ''] = values;
-    const range = from && to ? `${from} – ${to}` : from ? `≥ ${from}` : `< ${to}`;
-    return `${name} ${operator === 'is_not_between' ? 'not ' : ''}${range}`;
+    const negated = operator === 'is_not_between';
+    if (from && to) {
+      return negated
+        ? i18n.translate('explore.pplBuilder.summary.notRange', {
+            defaultMessage: '{field} not {from} – {to}',
+            values: { field: name, from, to },
+          })
+        : i18n.translate('explore.pplBuilder.summary.range', {
+            defaultMessage: '{field} {from} – {to}',
+            values: { field: name, from, to },
+          });
+    }
+    if (from) {
+      return negated
+        ? i18n.translate('explore.pplBuilder.summary.notAtLeast', {
+            defaultMessage: '{field} not ≥ {from}',
+            values: { field: name, from },
+          })
+        : i18n.translate('explore.pplBuilder.summary.atLeast', {
+            defaultMessage: '{field} ≥ {from}',
+            values: { field: name, from },
+          });
+    }
+    return negated
+      ? i18n.translate('explore.pplBuilder.summary.notBelow', {
+          defaultMessage: '{field} not < {to}',
+          values: { field: name, to },
+        })
+      : i18n.translate('explore.pplBuilder.summary.below', {
+          defaultMessage: '{field} < {to}',
+          values: { field: name, to },
+        });
   }
   const single = values.length === 1 && (operator === 'is_one_of' || operator === 'is_not_one_of');
   const symbol = single
@@ -55,7 +94,16 @@ export const describeFilter = (
   [filter, ...(filter.orWith ?? [])]
     .map((condition) => describeCondition(condition, fieldLabel, durationFields))
     .filter((text, index, all) => all.indexOf(text) === index)
-    .join(' or ');
+    .reduce(
+      (all, text) =>
+        all
+          ? i18n.translate('explore.pplBuilder.summary.either', {
+              defaultMessage: '{first} or {second}',
+              values: { first: all, second: text },
+            })
+          : text,
+      ''
+    );
 
 const describeAggregation = (
   agg: Aggregation,
@@ -67,7 +115,16 @@ const describeAggregation = (
   const def = AGG_FN_MAP[agg.fn];
   const fn = def?.label ?? agg.fn;
   if (agg.fn === 'count' || !agg.field) return fn;
-  return `${fn} of ${fieldLabel(agg.field)}`;
+  if (agg.fn === 'percentile') {
+    return i18n.translate('explore.pplBuilder.summary.percentileOf', {
+      defaultMessage: 'p{percentile} of {field}',
+      values: { percentile: agg.percentile ?? 95, field: fieldLabel(agg.field) },
+    });
+  }
+  return i18n.translate('explore.pplBuilder.summary.aggregationOf', {
+    defaultMessage: '{fn} of {field}',
+    values: { fn, field: fieldLabel(agg.field) },
+  });
 };
 
 export interface QuerySummaryInput {
@@ -78,6 +135,8 @@ export interface QuerySummaryInput {
   scopes: string[];
   /** The pinned dropdowns that have a value. */
   pinned: Array<{ label: string; values: string[] }>;
+  /** The column an aggregation produces, so a sort on it reads as the aggregation. */
+  aggregationColumn?: (agg: Aggregation) => string | null;
   /** A filter another control already shows, so it is not said twice. */
   isShownElsewhere: (filter: WhereFilter) => boolean;
   /** Fields holding a duration in nanoseconds, said as "1s" rather than the raw number. */
@@ -103,6 +162,7 @@ export const summarizeQuery = ({
   scopes,
   pinned,
   isShownElsewhere,
+  aggregationColumn,
   durationFields,
   everything,
   items,
@@ -110,7 +170,14 @@ export const summarizeQuery = ({
   const search = state.searchExpression.trim();
   const conditions = [
     ...scopes,
-    ...(search ? [`“${search}”`] : []),
+    ...(search
+      ? [
+          i18n.translate('explore.pplBuilder.summary.search', {
+            defaultMessage: '“{search}”',
+            values: { search },
+          }),
+        ]
+      : []),
     ...pinned.map((entry) =>
       describeCondition(
         {
@@ -122,6 +189,8 @@ export const summarizeQuery = ({
       )
     ),
     ...state.filters
+      // Only a filter the query keeps: one still being filled in (no value yet) is not in it.
+      .filter((filter) => compileWhereFilter(filter) !== null)
       .filter((filter) => !isShownElsewhere(filter))
       .map((filter) => describeFilter(filter, fieldLabel, durationFields)),
   ];
@@ -142,11 +211,18 @@ export const summarizeQuery = ({
         ]
       : []),
   ];
+  // A sort on a metric names the metric ("p95 latency"), as the line before it does.
+  const sortColumnLabel = (column: string) => {
+    const index = aggregationColumn
+      ? state.aggregations.findIndex((agg) => aggregationColumn(agg) === column)
+      : -1;
+    return index >= 0 ? aggregations[index] : fieldLabel(column);
+  };
   const sorted = state.sort
     ? i18n.translate('explore.pplBuilder.summary.sorted', {
         defaultMessage: 'sorted by {column}, {direction}',
         values: {
-          column: fieldLabel(state.sort.column),
+          column: sortColumnLabel(state.sort.column),
           direction: state.sort.desc
             ? i18n.translate('explore.pplBuilder.summary.descending', {
                 defaultMessage: 'highest first',

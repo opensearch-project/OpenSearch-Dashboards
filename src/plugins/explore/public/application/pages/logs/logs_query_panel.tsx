@@ -42,6 +42,7 @@ import type { BuilderProfile } from './ppl_builder/profile';
 import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_builder_language';
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';
+import { markBuilderRun } from './ppl_builder/builder_run_signal';
 import { useBuilderCollapse } from './ppl_builder/use_builder_collapse';
 import '../../../components/query_panel/query_panel.scss';
 
@@ -89,6 +90,8 @@ interface LogsQueryPanelProps {
   // Reports the live editor mode up so the page can gate the analyze panel:
   // analyze is only available in code mode, not the visual builder.
   onModeChange?: (isCode: boolean) => void;
+  /** Tells the page when the builder is folded to its summary, so the panel can follow it. */
+  onCollapsedChange?: (collapsed: boolean) => void;
   // Workspace setting: allow only the visual builder. Code is used solely as a
   // read-only fallback for queries the builder can't represent; the Code/Builder
   // toggle and AI generation are hidden.
@@ -102,6 +105,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   onToggleAnalyze,
   hasAnalyzeResult,
   onModeChange,
+  onCollapsedChange,
   builderOnlyMode = false,
   builderProfile,
 }) => {
@@ -169,7 +173,14 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // Analyze is only available on the code editor, not the visual builder. Report
   // the live editor mode up so the page can show/hide the analyze panel to match.
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
-  const { collapsed, expand } = useBuilderCollapse(isLoading, showBuilder);
+  const { collapsed, expand } = useBuilderCollapse(
+    isLoading,
+    overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
+    showBuilder
+  );
+  useEffect(() => {
+    onCollapsedChange?.(collapsed);
+  }, [collapsed, onCollapsedChange]);
   const isCodeMode = !showBuilder;
   useEffect(() => {
     onModeChange?.(isCodeMode);
@@ -197,6 +208,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // Cmd/Ctrl+Enter runs the current draft. The execution layer
   // (`addPPLSourceClause`) supplies the source clause when the query lacks one.
   const handleRun = useCallback(() => {
+    markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
     dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
   }, [dispatch, services, builderQueryRef]);
