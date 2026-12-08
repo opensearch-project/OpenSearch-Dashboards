@@ -172,6 +172,40 @@ describe('saved explore references', () => {
     expect(await importErrors(stored, [])).toEqual([]);
   });
 
+  test("a filter on another index pattern keeps only that filter's reference, and import asks for it", async () => {
+    const fields = searchSourceFieldsOn(logsSourceView);
+    const stored = save({
+      title: 'Orders',
+      searchSourceFields: {
+        ...fields,
+        filter: [
+          { meta: { index: logsSourceId, key: 'level' }, query: {} },
+          { meta: { index: otherIndexPattern.id, key: 'host' }, query: {} },
+        ],
+      },
+    });
+
+    // The dataset's own index and its filter stay inline; the other index pattern stays a reference.
+    expect(stored.references).toEqual([
+      expect.objectContaining({ type: 'index-pattern', id: otherIndexPattern.id }),
+    ]);
+    const json = JSON.parse(stored.attributes.kibanaSavedObjectMeta.searchSourceJSON);
+    expect(json.index).toBe(logsSourceId);
+    expect(json.filter[0].meta).toEqual({ index: logsSourceId, key: 'level' });
+    expect(json.filter[1].meta.index).toBeUndefined();
+    expect(json.filter[1].meta.indexRefName).toBe(stored.references[0].name);
+
+    expect(await importErrors(stored, [`index-pattern:${otherIndexPattern.id}`])).toEqual([]);
+    expect(await importErrors(stored, [])).toEqual([
+      expect.objectContaining({
+        error: {
+          type: 'missing_references',
+          references: [{ type: 'index-pattern', id: otherIndexPattern.id }],
+        },
+      }),
+    ]);
+  });
+
   test('a re-saved search on a dataset with no saved object carries no reference', async () => {
     const loaded = await load(
       save({ title: 'Orders', searchSourceFields: searchSourceFieldsOn(logsSourceView) })

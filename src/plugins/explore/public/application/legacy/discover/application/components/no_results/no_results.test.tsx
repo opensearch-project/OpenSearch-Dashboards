@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { DiscoverNoResults } from './no_results';
 import { ExploreFlavor } from '../../../../../../../common';
 import {
@@ -195,5 +195,82 @@ describe('DiscoverNoResults sample queries', () => {
 
     expect(await screen.findByText('Async dataset sample')).toBeInTheDocument();
     expect(screen.getByText('Language sample')).toBeInTheDocument();
+  });
+
+  it("drops the previous dataset type's samples after a switch to a type without any", async () => {
+    const { queryString, savedQuery } = makeDeps();
+    queryString.getLanguageService.mockReturnValue({
+      getLanguage: () => ({ sampleQueries: languageSamples }),
+    });
+    const withSamples = { getSampleQueries: () => [{ title: 'Dataset sample', query: 'q' }] };
+    queryString.getDatasetService.mockReturnValue({
+      getType: (type: string) => (type === 'WITH_SAMPLES' ? withSamples : {}),
+    });
+    const queryOn = (type: string) =>
+      ({
+        query: 'no match',
+        language: 'MY_LANGUAGE',
+        dataset: { id: type, title: type, type },
+      }) as any;
+    const { rerender } = render(
+      <DiscoverNoResults
+        queryString={queryString}
+        savedQuery={savedQuery}
+        query={queryOn('WITH_SAMPLES')}
+      />
+    );
+    expect(await screen.findByText('Dataset sample')).toBeInTheDocument();
+
+    rerender(
+      <DiscoverNoResults
+        queryString={queryString}
+        savedQuery={savedQuery}
+        query={queryOn('WITHOUT_SAMPLES')}
+      />
+    );
+    await waitFor(() => expect(screen.queryByText('Dataset sample')).not.toBeInTheDocument());
+  });
+
+  it("keeps the current query's samples when an earlier query's load finishes later", async () => {
+    const { queryString, savedQuery } = makeDeps();
+    queryString.getLanguageService.mockReturnValue({ getLanguage: () => undefined });
+    let finishSlow: (samples: unknown[]) => void = () => undefined;
+    const slow = new Promise<unknown[]>((resolve) => (finishSlow = resolve));
+    const types: Record<string, unknown> = {
+      SLOW: { meta: { requiresExplicitRun: true }, getSampleQueries: () => slow },
+      FAST: {
+        meta: { requiresExplicitRun: true },
+        getSampleQueries: () => Promise.resolve([{ title: 'Current sample', query: 'current' }]),
+      },
+    };
+    queryString.getDatasetService.mockReturnValue({ getType: (type: string) => types[type] });
+    const queryOn = (type: string) =>
+      ({
+        query: 'no match',
+        language: 'MY_LANGUAGE',
+        dataset: { id: type, title: type, type },
+      }) as any;
+    const { rerender } = render(
+      <DiscoverNoResults
+        queryString={queryString}
+        savedQuery={savedQuery}
+        query={queryOn('SLOW')}
+      />
+    );
+    rerender(
+      <DiscoverNoResults
+        queryString={queryString}
+        savedQuery={savedQuery}
+        query={queryOn('FAST')}
+      />
+    );
+    expect(await screen.findByText('Current sample')).toBeInTheDocument();
+
+    await act(async () => {
+      finishSlow([{ title: 'Earlier sample', query: 'earlier' }]);
+      await slow;
+    });
+    expect(screen.getByText('Current sample')).toBeInTheDocument();
+    expect(screen.queryByText('Earlier sample')).not.toBeInTheDocument();
   });
 });

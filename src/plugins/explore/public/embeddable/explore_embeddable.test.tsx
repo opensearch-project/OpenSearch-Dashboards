@@ -561,6 +561,23 @@ describe('ExploreEmbeddable', () => {
       expect(pending).toHaveLength(3);
     });
 
+    test('renders as loading while the first run is in flight, not only after it', async () => {
+      // What each render sees when it is asked for: React may render later, but a render asked
+      // for while the run starts must already show it as loading.
+      const seen: Array<{ isLoading?: boolean; rows?: number }> = [];
+      jest
+        .spyOn(panel as any, 'renderComponent')
+        .mockImplementation((_node: any, props: any) =>
+          seen.push({ isLoading: props?.isLoading, rows: props?.rows?.length })
+        );
+      panel.reload();
+      await flush();
+
+      expect(seen).toContainEqual({ isLoading: true, rows: 0 });
+      pending[0].resolve(response('first'));
+      await flush();
+    });
+
     test('is loading, with no rows, until the first run settles', async () => {
       panel.reload();
       await flush();

@@ -26,6 +26,7 @@ jest.mock('../../../../application/utils/state_management/slices', () => ({
 
 jest.mock('../../../../application/utils/state_management/actions/query_actions', () => ({
   executeQueries: jest.fn(),
+  supersedeAllActiveQueries: jest.fn(),
 }));
 
 import { useDispatch } from 'react-redux';
@@ -34,7 +35,10 @@ import {
   clearResults,
   clearQueryStatusMap,
 } from '../../../../application/utils/state_management/slices';
-import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import {
+  executeQueries,
+  supersedeAllActiveQueries,
+} from '../../../../application/utils/state_management/actions/query_actions';
 
 const mockUseDispatch = useDispatch as jest.MockedFunction<typeof useDispatch>;
 const mockUseOpenSearchDashboards = useOpenSearchDashboards as jest.MockedFunction<
@@ -283,6 +287,8 @@ describe('useTimeFilter', () => {
       expect(mockExecuteQueries).not.toHaveBeenCalled();
       expect(mockClearResults).toHaveBeenCalled();
       expect(mockDispatch).toHaveBeenCalledWith({ type: 'SET_DIRTY', payload: true });
+      // A query still running is stopped before the results are cleared.
+      expect(supersedeAllActiveQueries).toHaveBeenCalled();
     });
   });
 });

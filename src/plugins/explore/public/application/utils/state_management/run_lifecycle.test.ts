@@ -22,6 +22,9 @@ import { rootReducer, RootState } from './store';
 import { createDatasetChangeMiddleware } from './middleware/dataset_change_middleware';
 import { createOverallStatusMiddleware } from './middleware/overall_status_middleware';
 import { runQueryActionCreator } from './actions/query_editor/run_query';
+import { loadQueryActionCreator } from './actions/query_editor/load_query';
+import { abortAllActiveQueries } from './actions/query_actions';
+import { patternsModeCache } from '../../../../../data/public/ppl_settings/patterns_mode_cache';
 import { resetExploreStateActionCreator } from './actions/reset_explore_state';
 import { setQueryState, setQueryWithHistory } from './slices';
 import { QueryExecutionStatus } from './types';
@@ -571,6 +574,92 @@ describe('queries still running when what they were run for is replaced', () => 
       fetches[1].resolve(rows('refreshed'));
       await flush();
       expect(overallStatus(store)).toBe(QueryExecutionStatus.READY);
+      hook.unmount();
+    });
+  });
+
+  // Opening a saved or recent query, or switching the language, stages the query for an explicit
+  // Run (stageQueryForExplicitRun): it clears the results and statuses as Run does.
+  describe('staging another query for an explicit Run', () => {
+    const load = (store: Store, text: string) =>
+      store.dispatch(
+        loadQueryActionCreator(services, jest.fn(), text, SELECTION_A) as unknown as AnyAction
+      );
+
+    it.each([
+      ['the same query (a recent query)', QUERY],
+      ['another query (a saved query)', 'stats count(*) by @logStream'],
+    ])('stops the running query, and its rows never land: %s', async (_label, text) => {
+      const store = createStore({ query: QUERY, dataset: SELECTION_A });
+      run(store);
+      await flush();
+      expect(fetches).toHaveLength(1);
+
+      load(store, text);
+      await flush();
+      expect(fetches[0].signal.aborted).toBe(true);
+
+      // The worst case: the source returns the old run's rows anyway.
+      fetches[0].resolve(rows('old run'));
+      await flush();
+
+      expect(resultsFor(store)).toBeUndefined();
+      expect(statusFor(store)).not.toBe(QueryExecutionStatus.READY);
+      expect(overallStatus(store)).not.toBe(QueryExecutionStatus.READY);
+      // Nothing new runs until the user presses Run.
+      expect(fetches).toHaveLength(1);
+    });
+  });
+
+  // A `patterns` without `mode=` waits for the cluster's default mode before the run starts. On an
+  // auto-refresh tick (and a dataset change) that wait comes in executeQueries itself, since tab
+  // detection hasn't fetched it.
+  describe('a run waiting for the patterns default mode', () => {
+    const PATTERNS = 'source = logs | patterns message';
+    let finishModeFetch: (response: unknown) => void;
+
+    const waitingRun = async () => {
+      (services as any).http = {
+        get: jest.fn(() => new Promise((resolve) => (finishModeFetch = resolve))),
+      };
+      // A dataset that runs on its own: a tick refreshes it without an earlier Run.
+      const store = createStore({ query: PATTERNS, dataset: dataset(SELECTION_A.id, AUTO) });
+      const state = store.getState();
+      store.dispatch(setQueryState({ ...state.query, language: 'PPL' } as any));
+      const hook = renderHook(() => useTimefilterSubscription(services), {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(Provider, { store } as any, children),
+      });
+      ticks.next();
+      await flush();
+      expect((services as any).http.get).toHaveBeenCalledTimes(1);
+      expect(fetches).toHaveLength(0);
+      return { store, hook };
+    };
+
+    afterEach(() => patternsModeCache.dispose());
+
+    it('is stopped by Stop before it sends anything', async () => {
+      const { hook } = await waitingRun();
+      abortAllActiveQueries();
+
+      finishModeFetch({ patternMode: 'label', patternModeMeasured: true });
+      await flush();
+      expect(fetches).toHaveLength(0);
+      hook.unmount();
+    });
+
+    it('is replaced by a newer Run, whose queries it leaves alone', async () => {
+      const { store, hook } = await waitingRun();
+      run(store, 'source = logs | head 5');
+      await flush();
+      const sent = fetches.length;
+      expect(sent).toBeGreaterThan(0);
+
+      finishModeFetch({ patternMode: 'label', patternModeMeasured: true });
+      await flush();
+      expect(fetches).toHaveLength(sent);
+      expect(fetches.every((pending) => !pending.signal.aborted)).toBe(true);
       hook.unmount();
     });
   });
