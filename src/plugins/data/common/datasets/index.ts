@@ -20,6 +20,19 @@ export {
 } from './otel_span_patterns';
 export { datasetTypeRequiresExplicitRun } from './requires_explicit_run';
 export {
+  splitPPLTopLevelCommands,
+  getPPLFirstCommand,
+  pplFirstCommandHasSource,
+  pplQueryNamesItsOwnData,
+  stripPPLLeadingPipeBeforeFirstCommand,
+  quotePPLSourceIdentifiers,
+  prependPPLDatasetSource,
+  isPPLMultiDatasetQuery,
+  getPPLTimeFilterTargets,
+  insertPPLWhereCommand,
+} from './ppl_query_structure';
+export type { PPLFirstCommand, PPLDatasetSourceOptions } from './ppl_query_structure';
+export {
   extractPPLSourceIndex,
   isPPLMultisearchQuery,
   pplSourceDiffersFromDataset,
@@ -29,6 +42,7 @@ export {
 } from './ppl_source_utils';
 export type {
   PPLSourceCheckDataset,
+  PPLSourceCheckOptions,
   PPLSourceFieldsResolver,
   PPLSourceFieldsProvider,
 } from './ppl_source_utils';

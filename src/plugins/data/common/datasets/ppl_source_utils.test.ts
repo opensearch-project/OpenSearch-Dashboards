@@ -55,6 +55,15 @@ describe('extractPPLSourceIndex', () => {
     expect(extractPPLSourceIndex('source=main | join [search source=lookup-*] on id')).toBe('main');
     expect(extractPPLSourceIndex('search source=logs-*]')).toBe('logs-*');
   });
+
+  it('reads index=, the synonym of source=', () => {
+    expect(extractPPLSourceIndex('index=my_index | head 1')).toBe('my_index');
+    expect(extractPPLSourceIndex("search level='x' index=`my_index`")).toBe('my_index');
+  });
+
+  it('does not read a field that merely ends in source', () => {
+    expect(extractPPLSourceIndex('log.source=1 source=my_index')).toBe('my_index');
+  });
 });
 
 describe('stripLeadingPipeBeforeFirstCommand', () => {
@@ -98,6 +107,44 @@ describe('isPPLMultisearchQuery', () => {
     expect(isPPLMultisearchQuery('source=logs | multisearch')).toBe(false);
     expect(isPPLMultisearchQuery('| multisearchable=true')).toBe(false);
     expect(isPPLMultisearchQuery('')).toBe(false);
+  });
+});
+
+describe('PPLSourceTimeFieldChecker checkCoveredSource', () => {
+  const dataset = { title: 'logs-*', timeFieldName: '@timestamp', dataSource: { id: 'ds' } };
+
+  it('skips the lookup for a covered source by default, as before', async () => {
+    const resolve = jest.fn(async () => [{ name: 'key' }]);
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    await expect(checker.sourceLacksTimeField('source=logs-lookup', dataset)).resolves.toBe(false);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('looks a covered source up when asked, and answers from its fields', async () => {
+    const resolve = jest.fn(async (pattern: string) =>
+      pattern === 'logs-lookup' ? [{ name: 'key' }] : [{ name: '@timestamp' }]
+    );
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    const opts = { checkCoveredSource: true };
+    await expect(
+      checker.sourceLacksTimeField('search source=logs-lookup', dataset, opts)
+    ).resolves.toBe(true);
+    await expect(checker.sourceLacksTimeField('search source=logs-a', dataset, opts)).resolves.toBe(
+      false
+    );
+    expect(resolve).toHaveBeenCalledWith('logs-lookup', 'ds');
+    expect(checker.peek('search source=logs-lookup', dataset, opts)).toBe(true);
+  });
+
+  it('still needs a source and a dataset time field', async () => {
+    const resolve = jest.fn(async () => []);
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    const opts = { checkCoveredSource: true };
+    await expect(checker.sourceLacksTimeField('where a = 1', dataset, opts)).resolves.toBe(false);
+    await expect(checker.sourceLacksTimeField('source=x', { title: 'x' }, opts)).resolves.toBe(
+      false
+    );
+    expect(resolve).not.toHaveBeenCalled();
   });
 });
 
