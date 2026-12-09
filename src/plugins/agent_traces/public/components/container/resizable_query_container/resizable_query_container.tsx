@@ -203,7 +203,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       mutationObserver.disconnect();
       resizeObserver.disconnect();
     };
-  }, [builderActive, applyPanelHeight]);
+  }, [builderActive, applyPanelHeight, footerPx]);
 
   // Open the panel at the builder's natural height, and keep it matched to the builder.
   useBuilderPanelFit({

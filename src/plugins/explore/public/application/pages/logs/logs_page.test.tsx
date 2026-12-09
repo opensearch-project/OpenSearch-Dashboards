@@ -56,10 +56,10 @@ interface StubAnalyzeProps {
 let latestOnModeChange: ((isCode: boolean) => void) | undefined;
 
 jest.mock('../../../components/query_panel', () => ({
-  QueryPanel: ({ onToggleAnalyze }: StubAnalyzeProps) => (
+  QueryPanel: ({ analyze }: { analyze?: { enabled: boolean } }) => (
     <div data-test-subj="query-panel">
       Query Panel
-      {onToggleAnalyze !== undefined && <span data-test-subj="query-panel-analyze-enabled" />}
+      {analyze?.enabled && <span data-test-subj="query-panel-analyze-enabled" />}
     </div>
   ),
 }));

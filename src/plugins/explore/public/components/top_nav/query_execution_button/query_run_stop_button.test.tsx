@@ -44,15 +44,19 @@ describe('QueryRunStopButton', () => {
       const button = screen.getByTestId('exploreQueryExecutionButton');
       expect(button).toHaveTextContent('Refresh');
       expect(button).toHaveAttribute('aria-label', 'Submit query: Refresh');
-      expect(button).toHaveClass('euiButton--primary', 'euiButton--fill', 'exploreRunControl__run');
+      expect(button).toHaveClass(
+        'euiButton--primary',
+        'euiButton--fill',
+        'exploreQueryRunStopButton'
+      );
       expect(button).toBeEnabled();
     });
 
-    it('reads Run when there are unapplied changes', () => {
+    it('reads Update when there are unapplied changes', () => {
       renderButton({ status: 'UPDATE' });
       const button = screen.getByTestId('exploreQueryExecutionButton');
-      expect(button).toHaveTextContent('Run');
-      expect(button).toHaveAttribute('aria-label', 'Submit query: Run');
+      expect(button).toHaveTextContent('Update');
+      expect(button).toHaveAttribute('aria-label', 'Submit query: Update');
       expect(button).toHaveClass('euiButton--primary', 'euiButton--fill');
     });
 
@@ -77,66 +81,35 @@ describe('QueryRunStopButton', () => {
       ).not.toThrow();
     });
 
-    it('offers no Stop until a query has been running past the show delay', () => {
+    it('never renders a separate cancel control', () => {
       renderButton({ isRunning: true });
-      expect(screen.queryByTestId('exploreQueryStopButton')).not.toBeInTheDocument();
-      expect(screen.getAllByRole('button')).toHaveLength(1);
-    });
-
-    it('does not read as running on first render', () => {
-      renderButton({ isRunning: false });
-      expect(screen.getByTestId('exploreQueryExecutionButton')).toHaveTextContent('Refresh');
-      expect(screen.queryByTestId('exploreQueryStopButton')).not.toBeInTheDocument();
-    });
-
-    it('uses the test ids it is given, so each page keeps its own', () => {
-      renderButton({
-        runTestSubj: 'querySubmitButton',
-        stopTestSubj: 'agentTracesQueryCancelButton',
-        isRunning: true,
-      });
       advance(SHOW_DELAY_MS);
-      expect(screen.getByTestId('querySubmitButtonRunning')).toBeInTheDocument();
-      expect(screen.getByTestId('agentTracesQueryCancelButton')).toBeInTheDocument();
+      expect(screen.getAllByRole('button')).toHaveLength(1);
+      expect(screen.queryByTestId('exploreQueryCancelButton')).not.toBeInTheDocument();
     });
   });
 
-  describe('running state', () => {
-    it('keeps the run button, now a disabled spinner, and puts a small Stop beside it', () => {
+  describe('stop state', () => {
+    it('reads Stop once a query has been running past the show delay', () => {
       renderButton({ isRunning: true });
+      expect(screen.getByTestId('exploreQueryExecutionButton')).toBeInTheDocument();
+
       advance(SHOW_DELAY_MS);
 
-      // The run id leaves the page while it runs, as it did while Stop showed.
+      const button = screen.getByTestId('exploreQueryStopButton');
+      expect(button).toHaveTextContent('Stop');
+      expect(button).toHaveAttribute('aria-label', 'Stop query');
+      expect(button).toHaveClass('euiButton--danger', 'euiButton--fill');
       expect(screen.queryByTestId('exploreQueryExecutionButton')).not.toBeInTheDocument();
-      const run = screen.getByTestId('exploreQueryExecutionButtonRunning');
-      expect(run).toHaveTextContent('Running');
-      expect(run).toBeDisabled();
-      expect(run.querySelector('.euiLoadingSpinner')).not.toBeNull();
-
-      const stop = screen.getByTestId('exploreQueryStopButton');
-      expect(stop).toHaveAttribute('aria-label', 'Stop query');
-      expect(stop).toBeEnabled();
     });
 
-    it('is as wide while running as it was before, in one container', () => {
-      const { container, rerender } = renderButton();
-      const before = container.querySelectorAll('.exploreRunControl');
-      rerender({ isRunning: true });
-      advance(SHOW_DELAY_MS);
-      expect(container.querySelectorAll('.exploreRunControl')).toHaveLength(before.length);
-      // Both live in the one control, whose width does not change.
-      expect(screen.getByTestId('exploreQueryStopButton').closest('.exploreRunControl')).toBe(
-        screen.getByTestId('exploreQueryExecutionButtonRunning').closest('.exploreRunControl')
-      );
-    });
-
-    it('does not flash a spinner for a query that finishes within the show delay', () => {
+    it('does not flash Stop for a query that finishes within the show delay', () => {
       const { rerender } = renderButton({ isRunning: true });
       advance(SHOW_DELAY_MS - 10);
       rerender({ isRunning: false });
       advance(MIN_DISPLAY_MS);
       expect(screen.queryByTestId('exploreQueryStopButton')).not.toBeInTheDocument();
-      expect(screen.getByTestId('exploreQueryExecutionButton')).toHaveTextContent('Refresh');
+      expect(screen.getByTestId('exploreQueryExecutionButton')).toBeInTheDocument();
     });
 
     it('stops the query on click', () => {
@@ -154,33 +127,40 @@ describe('QueryRunStopButton', () => {
       expect(props.onStop).toHaveBeenCalledTimes(1);
     });
 
-    it('ignores the second click of a double-click', () => {
+    it('ignores the second click of a double-click on Run', () => {
       const { props } = renderButton({ isRunning: true });
       advance(SHOW_DELAY_MS);
       fireEvent.click(screen.getByTestId('exploreQueryStopButton'), { detail: 2 });
       expect(props.onStop).not.toHaveBeenCalled();
     });
 
-    it('stays for the minimum display time after the query settles, without cancelling', () => {
+    it('stays Stop for the minimum display time after the query settles, without cancelling', () => {
       const { props, rerender } = renderButton({ isRunning: true });
       advance(SHOW_DELAY_MS);
       rerender({ isRunning: false });
 
-      fireEvent.click(screen.getByTestId('exploreQueryStopButton'), { detail: 1 });
+      const button = screen.getByTestId('exploreQueryStopButton');
+      fireEvent.click(button, { detail: 1 });
       expect(props.onStop).not.toHaveBeenCalled();
 
       advance(MIN_DISPLAY_MS);
-      expect(screen.queryByTestId('exploreQueryStopButton')).not.toBeInTheDocument();
       expect(screen.getByTestId('exploreQueryExecutionButton')).toHaveTextContent('Refresh');
     });
 
     it('is not blocked by an invalid time range', () => {
       const { props } = renderButton({ isRunning: true, status: 'DISABLED' });
       advance(SHOW_DELAY_MS);
-      const stop = screen.getByTestId('exploreQueryStopButton');
-      expect(stop).toBeEnabled();
-      fireEvent.click(stop, { detail: 1 });
+      const button = screen.getByTestId('exploreQueryStopButton');
+      expect(button).toBeEnabled();
+      expect(button).toHaveClass('euiButton--fill');
+      fireEvent.click(button, { detail: 1 });
       expect(props.onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows Stop instead of Update while running with unapplied changes', () => {
+      renderButton({ isRunning: true, status: 'UPDATE' });
+      advance(SHOW_DELAY_MS);
+      expect(screen.getByTestId('exploreQueryStopButton')).toHaveTextContent('Stop');
     });
 
     it('is not offered without a stop handler', () => {
@@ -191,20 +171,26 @@ describe('QueryRunStopButton', () => {
       expect(props.onRun).toHaveBeenCalledTimes(1);
     });
 
-    it('is offered from the start on a page that loads with a query under way', () => {
-      renderButton({ isRunning: true, showStopInitially: true });
-      expect(screen.getByTestId('exploreQueryStopButton')).toBeInTheDocument();
+    it('does not read Stop on first render', () => {
+      renderButton({ isRunning: false });
+      expect(screen.getByTestId('exploreQueryExecutionButton')).toHaveTextContent('Refresh');
     });
   });
 
-  it('keeps the same run button element across run and running, so keyboard focus survives', () => {
+  it('keeps the same element across run and stop so keyboard focus survives', () => {
     const { rerender } = renderButton();
-    const run = screen.getByTestId('exploreQueryExecutionButton');
+    const runButton = screen.getByTestId('exploreQueryExecutionButton');
+    runButton.focus();
+
     rerender({ isRunning: true });
     advance(SHOW_DELAY_MS);
-    expect(screen.getByTestId('exploreQueryExecutionButtonRunning')).toBe(run);
+    const stopButton = screen.getByTestId('exploreQueryStopButton');
+    expect(stopButton).toBe(runButton);
+    expect(stopButton).toHaveFocus();
+
     rerender({ isRunning: false });
     advance(MIN_DISPLAY_MS);
-    expect(screen.getByTestId('exploreQueryExecutionButton')).toBe(run);
+    expect(screen.getByTestId('exploreQueryExecutionButton')).toBe(runButton);
+    expect(runButton).toHaveFocus();
   });
 });

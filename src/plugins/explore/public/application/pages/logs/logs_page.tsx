@@ -139,11 +139,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                     builderProfile={LOGS_PROFILE}
                   />
                 ) : (
-                  <QueryPanel
-                    analyzeIsOpen={analyze.enabled ? analyze.isOpen : undefined}
-                    onToggleAnalyze={analyze.enabled ? () => analyze.toggle() : undefined}
-                    hasAnalyzeResult={analyze.enabled ? analyze.hasResult : undefined}
-                  />
+                  <QueryPanel analyze={analyze} promptInModeToggle />
                 )
               }
               builderActive={queryBuilderEnabled && !isBuilderCodeMode}

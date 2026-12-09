@@ -108,11 +108,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                       builderProfile={TRACES_PROFILE}
                     />
                   ) : (
-                    <QueryPanel
-                      analyzeIsOpen={analyze.enabled ? analyze.isOpen : undefined}
-                      onToggleAnalyze={analyze.enabled ? () => analyze.toggle() : undefined}
-                      hasAnalyzeResult={analyze.enabled ? analyze.hasResult : undefined}
-                    />
+                    <QueryPanel analyze={analyze} promptInModeToggle />
                   )
                 }
                 builderActive={queryBuilderEnabled && !isBuilderCodeMode}

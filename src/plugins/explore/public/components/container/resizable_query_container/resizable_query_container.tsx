@@ -21,7 +21,8 @@ const QUERY_PANEL_SINGLE_LINE_PX = 30 + QUERY_PANEL_EDITOR_LINE_PX;
 // The panel never shrinks below one line of the query, so its drag handle stays easy to grab.
 const QUERY_PANEL_MAX_PCT = 72;
 const GENERATED_QUERY_SELECTOR = '.exploreQueryPanelGeneratedQuery';
-const WIDGETS_ROW_SELECTOR = '.exploreQueryPanel__widgetsRow';
+// The builder panel wraps its widgets in a row of its own; the classic panel's widgets are the bar.
+const WIDGETS_ROW_SELECTOR = '.exploreQueryPanel__widgetsRow, .exploreQueryPanelWidgets';
 const RESIZABLE_CONTAINER_SELECTOR = '.exploreResizableQueryContainer';
 // The status line under the query (language, state, Inspect query), when the page has one.
 const STATUS_FOOTER_SELECTOR = '.exploreQueryStatus';
@@ -203,7 +204,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       mutationObserver.disconnect();
       resizeObserver.disconnect();
     };
-  }, [builderActive, applyPanelHeight]);
+  }, [builderActive, applyPanelHeight, footerPx]);
 
   // Open the panel at the builder's natural height, and keep it matched to the builder.
   useBuilderPanelFit({

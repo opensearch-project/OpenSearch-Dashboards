@@ -109,6 +109,7 @@ export {
   ModeButtonGroup,
   useBuilderMode,
   useBuilderCollapse,
+  usePromptModeToggle,
   markBuilderRun,
   HTTP_STATUS,
   ROOT_SPANS_TOGGLE,

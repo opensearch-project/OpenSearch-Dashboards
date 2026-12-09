@@ -68,7 +68,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                     onBuilderCollapsedChange={setIsBuilderCollapsed}
                   />
                 ) : (
-                  <QueryPanel />
+                  <QueryPanel analyze={analyze} />
                 )
               }
               builderActive={queryBuilderEnabled && isBuilderActive}

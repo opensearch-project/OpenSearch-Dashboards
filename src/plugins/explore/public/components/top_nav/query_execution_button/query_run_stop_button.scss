@@ -1,53 +1,16 @@
-// The run control is as wide whatever it is doing: Run fills it, and while a query runs the button
-// shrinks to make room for Stop, so the bar around it does not move.
-.exploreRunControl {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: $euiSizeXS;
-  width: 112px;
-
-  &__anchor {
-    display: flex;
-    flex: 1;
-    min-width: 0;
-  }
-
-  &__run {
-    flex: 1;
-    min-width: 0;
-    width: 100%;
-  }
-
-  &__text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  // Running is the spinner alone, centred: the button's label (aria-label) says it, and no empty
-  // text box is left beside the spinner to push it off centre.
-  &__run--running &__text {
-    display: none;
-  }
-
-  // Running keeps the button's colour: it is off because it is busy, not because it is unavailable.
-  &__run--running.exploreRunControl__run:disabled {
-    color: $euiColorEmptyShade;
-    background-color: $euiColorPrimary;
-    opacity: 0.8;
-  }
-
-  &__stop {
-    flex-shrink: 0;
-  }
+// Refresh, Update and Stop take the same width, so the bar around the button does not move when
+// the label changes. The selector is as specific, and `!important`, as it is to win over the
+// `min-width: 0 !important` the top nav sets on every first child of its update-button wrapper.
+.exploreQueryRunStopButton.exploreQueryRunStopButton.exploreQueryRunStopButton {
+  min-width: 104px !important;
 }
 
 @include euiBreakpoint("xs", "s") {
-  .exploreRunControl {
-    width: auto;
+  .exploreQueryRunStopButton.exploreQueryRunStopButton.exploreQueryRunStopButton {
+    min-width: 0 !important;
   }
 
-  .exploreRunControl__text {
+  .exploreQueryRunStopButton__text {
     display: none;
   }
 }

@@ -18,6 +18,7 @@ import {
 import {
   setIndividualQueryStatus,
   setOverallQueryStatus,
+  setPromptModeIsAvailable,
 } from '../../utils/state_management/slices/query_editor/query_editor_slice';
 import { QueryExecutionStatus, QueryProgress } from '../../utils/state_management/types';
 import {
@@ -167,10 +168,13 @@ jest.mock('../../utils/state_management/actions/query_editor', () => ({
 // Shared editor-text state so the Code round-trip is realistic: what the builder
 // pushes via setEditorText is what getEditorText reads back.
 const mockEditorText = { current: '' };
+const mockSwitchEditorMode = jest.fn();
 jest.mock('../../../application/hooks', () => ({
   useSetEditorTextWithQuery: () => jest.fn(),
   useEditorRef: () => ({ current: null }),
   useEditorText: () => () => mockEditorText.current,
+  useEditorFocus: () => jest.fn(),
+  useLanguageSwitch: () => mockSwitchEditorMode,
 }));
 jest.mock(
   '../../../application/hooks/editor_hooks/use_set_editor_text/use_set_editor_text',
@@ -278,6 +282,32 @@ describe('LogsQueryPanel', () => {
     fireEvent.click(screen.getByTestId('pplBuilderModeToggle-code'));
     expect(screen.getByTestId('code-editor-stub')).toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderStub')).not.toBeInTheDocument();
+  });
+
+  describe('Prompt option', () => {
+    const renderWithPrompt = (available: boolean) => {
+      const store = makeStore('source = logs service="web-store"');
+      act(() => {
+        store.dispatch(setPromptModeIsAvailable(available));
+      });
+      render(
+        <Provider store={store}>
+          <LogsQueryPanel />
+        </Provider>
+      );
+    };
+
+    it('hides the Prompt option when AI is not available', () => {
+      renderWithPrompt(false);
+      expect(screen.queryByTestId('pplBuilderModeToggle-prompt')).not.toBeInTheDocument();
+    });
+
+    it('shows the Prompt option and enters prompt mode when it is selected', () => {
+      renderWithPrompt(true);
+      expect(screen.getByTestId('pplBuilderModeToggle-prompt')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('seg-pplBuilderModeToggle-prompt'));
+      expect(mockSwitchEditorMode).toHaveBeenCalledWith('prompt');
+    });
   });
 
   // Renders the panel while a query is loading, optionally with the progress a source reported.

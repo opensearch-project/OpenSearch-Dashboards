@@ -12,6 +12,7 @@ import {
   pplVisualBuilder,
   QueryStatusFooter,
   markBuilderRun,
+  usePromptModeToggle,
   useBuilderCollapse,
   useBuilderMode,
 } from '../../../../explore/public';
@@ -24,8 +25,10 @@ import { QueryPanelWidgets } from './query_panel_widgets';
 import { QueryPanelGeneratedQuery } from './query_panel_generated_query';
 import { usePPLExecuteQueryAction } from './actions/ppl_execute_query_action';
 import {
+  useEditorFocus,
   useEditorRef,
   useEditorText,
+  useLanguageSwitch,
   useSetEditorText,
   useSetEditorTextWithQuery,
 } from '../../application/hooks';
@@ -34,13 +37,14 @@ import {
   selectIsLoading,
   selectIsQueryEditorDirty,
   selectOverallQueryStatus,
+  selectPromptModeIsAvailable,
   selectQueryLanguage,
   selectIsPromptEditorMode,
   selectPromptToQueryIsLoading,
   selectQueryString,
 } from '../../application/utils/state_management/selectors';
 import { setIsQueryEditorDirty } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
-import { QueryExecutionStatus } from '../../application/utils/state_management/types';
+import { EditorMode, QueryExecutionStatus } from '../../application/utils/state_management/types';
 import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor';
 import './query_panel.scss';
 
@@ -119,6 +123,21 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
     onBuilderCollapsedChange?.(collapsed);
   }, [collapsed, onBuilderCollapsedChange]);
 
+  // Prompt is the third choice of the Code / Builder toggle, and the one the Ask AI link was.
+  const promptModeIsAvailable = useSelector(selectPromptModeIsAvailable);
+  const focusOnEditor = useEditorFocus();
+  const switchEditorMode = useLanguageSwitch();
+  const { prompt: promptOption, onChange: onModeToggleChange } = usePromptModeToggle({
+    handleModeChange,
+    isPromptMode,
+    promptAvailable: promptModeIsAvailable,
+    enterPrompt: () => {
+      setTimeout(focusOnEditor);
+      switchEditorMode(EditorMode.Prompt);
+    },
+    leavePrompt: () => switchEditorMode(EditorMode.Query),
+  });
+
   // Cmd/Ctrl+Enter runs the current draft.
   const handleRun = useCallback(() => {
     markBuilderRun();
@@ -130,15 +149,15 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
   return (
     <EuiPanel paddingSize="s" borderRadius="none" className="agentTracesQueryPanel">
       <QueryPanelWidgets
+        askAIInModeToggle
         modeToggle={
-          !isPromptMode ? (
-            <ModeButtonGroup
-              mode={mode}
-              onChange={handleModeChange}
-              builderDisabled={builderDisabled}
-              tooltip={modeToggleTooltip}
-            />
-          ) : undefined
+          <ModeButtonGroup
+            mode={mode}
+            onChange={onModeToggleChange}
+            builderDisabled={builderDisabled && !isPromptMode}
+            tooltip={modeToggleTooltip}
+            prompt={promptOption}
+          />
         }
       />
       <EuiFlexGroup

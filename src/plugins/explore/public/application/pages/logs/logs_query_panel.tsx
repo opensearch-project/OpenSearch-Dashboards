@@ -14,7 +14,13 @@ import { ExploreQueryPanelEditor } from '../../../components/query_panel/query_p
 import { QueryPanelGeneratedQuery } from '../../../components/query_panel/query_panel_generated_query';
 import { usePPLExecuteQueryAction } from '../../../components/query_panel/actions/ppl_execute_query_action';
 import { usePPLLintFixAction } from '../../../components/query_panel/actions/ppl_lint_fix_action';
-import { useEditorRef, useEditorText, useSetEditorTextWithQuery } from '../../../application/hooks';
+import {
+  useEditorFocus,
+  useEditorRef,
+  useEditorText,
+  useLanguageSwitch,
+  useSetEditorTextWithQuery,
+} from '../../../application/hooks';
 import { usePageStreamingStatus } from '../../../components/streaming/use_streaming_status';
 import {
   StreamingAnnouncer,
@@ -24,6 +30,7 @@ import { useSetEditorText } from '../../../application/hooks/editor_hooks/use_se
 import {
   selectIsLoading,
   selectIsPromptEditorMode,
+  selectPromptModeIsAvailable,
   selectPromptToQueryIsLoading,
   selectDataset,
   selectQueryLanguage,
@@ -33,6 +40,7 @@ import {
   selectQueryString,
 } from '../../../application/utils/state_management/selectors';
 import {
+  EditorMode,
   QueryExecutionStatus,
   QueryProgress,
 } from '../../../application/utils/state_management/types';
@@ -43,6 +51,7 @@ import type { BuilderProfile } from './ppl_builder/profile';
 import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_builder_language';
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';
+import { usePromptModeToggle } from './ppl_builder/use_prompt_mode_toggle';
 import { markBuilderRun } from './ppl_builder/builder_run_signal';
 import { QueryStatusFooter } from '../../../components/analyze/query_status_footer';
 import type { AnalyzeQuery } from '../../../components/analyze/use_analyze_query';
@@ -180,6 +189,20 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   useEffect(() => {
     onCollapsedChange?.(collapsed);
   }, [collapsed, onCollapsedChange]);
+  // Prompt is the third choice of the Code / Builder toggle, and the one the Ask AI link was.
+  const promptModeIsAvailable = useSelector(selectPromptModeIsAvailable);
+  const focusOnEditor = useEditorFocus();
+  const switchEditorMode = useLanguageSwitch();
+  const { prompt: promptOption, onChange: onModeToggleChange } = usePromptModeToggle({
+    handleModeChange,
+    isPromptMode,
+    promptAvailable: promptModeIsAvailable && !builderOnlyMode,
+    enterPrompt: () => {
+      setTimeout(focusOnEditor);
+      switchEditorMode(EditorMode.Prompt);
+    },
+    leavePrompt: () => switchEditorMode(EditorMode.Query),
+  });
   const isCodeMode = !showBuilder;
   useEffect(() => {
     onModeChange?.(isCodeMode);
@@ -224,14 +247,16 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
         <EuiFlexItem>
           <QueryPanelWidgets
             hideAskAI={builderOnlyMode}
+            askAIInModeToggle={!isCodeOnlyLanguage}
             builderOnly={builderOnlyMode}
             modeToggle={
-              !isPromptMode && !builderOnlyMode && !isCodeOnlyLanguage ? (
+              !builderOnlyMode && !isCodeOnlyLanguage ? (
                 <ModeButtonGroup
                   mode={mode}
-                  onChange={handleModeChange}
-                  builderDisabled={builderDisabled}
+                  onChange={onModeToggleChange}
+                  builderDisabled={builderDisabled && !isPromptMode}
                   tooltip={modeToggleTooltip}
+                  prompt={promptOption}
                 />
               ) : undefined
             }

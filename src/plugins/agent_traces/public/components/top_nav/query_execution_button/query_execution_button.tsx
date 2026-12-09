@@ -78,8 +78,6 @@ export const QueryExecutionButton: React.FC<QueryExecutionButtonProps> = ({
       onStop={onCancel ?? noop}
       runTestSubj="querySubmitButton"
       stopTestSubj="agentTracesQueryCancelButton"
-      // The page can load with a query already running, and its Stop is offered from the start.
-      showStopInitially
     />
   );
 };

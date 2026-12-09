@@ -10,7 +10,15 @@ import { QueryBuilderPanel } from './query_builder_panel';
 const mockDispatch = jest.fn();
 let mockBuilderMode: any;
 let mockUseBuilderModeOptions: any;
-let mockState = { loading: false, promptLoading: false, prompt: false, query: 'source = t' };
+let mockPromptToggleOptions: any;
+const mockSwitchEditorMode = jest.fn();
+let mockState = {
+  loading: false,
+  promptLoading: false,
+  prompt: false,
+  promptAvailable: false,
+  query: 'source = t',
+};
 
 jest.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
@@ -24,6 +32,7 @@ jest.mock('../../application/utils/state_management/selectors', () => ({
   selectQueryLanguage: () => 'PPL',
   selectPromptToQueryIsLoading: (state: typeof mockState) => state.promptLoading,
   selectIsPromptEditorMode: (state: typeof mockState) => state.prompt,
+  selectPromptModeIsAvailable: (state: typeof mockState) => state.promptAvailable,
   selectQueryString: (state: typeof mockState) => state.query,
 }));
 
@@ -31,6 +40,16 @@ jest.mock('../../../../explore/public', () => ({
   pplVisualBuilder: {},
   useBuilderCollapse: () => ({ collapsed: false, expand: jest.fn() }),
   markBuilderRun: jest.fn(),
+  usePromptModeToggle: jest.fn((options: any) => {
+    mockPromptToggleOptions = options;
+    return {
+      prompt:
+        options.promptAvailable || options.isPromptMode
+          ? { selected: options.isPromptMode, onSelect: options.enterPrompt }
+          : undefined,
+      onChange: options.handleModeChange,
+    };
+  }),
   QueryStatusFooter: ({
     canInspect,
     onInspect,
@@ -51,10 +70,27 @@ jest.mock('../../../../explore/public', () => ({
       builder
     </button>
   ),
-  ModeButtonGroup: ({ onChange }: { onChange: (mode: string) => void }) => (
-    <button data-test-subj="modeToggle" onClick={() => onChange('builder')}>
-      toggle
-    </button>
+  ModeButtonGroup: ({
+    onChange,
+    prompt,
+  }: {
+    onChange: (mode: string) => void;
+    prompt?: { selected: boolean; onSelect: () => void };
+  }) => (
+    <div>
+      <button data-test-subj="modeToggle" onClick={() => onChange('builder')}>
+        toggle
+      </button>
+      {prompt && (
+        <button
+          data-test-subj="modeTogglePrompt"
+          aria-pressed={prompt.selected}
+          onClick={prompt.onSelect}
+        >
+          prompt
+        </button>
+      )}
+    </div>
   ),
 }));
 
@@ -86,6 +122,8 @@ jest.mock('../../application/hooks', () => ({
   useEditorText: () => () => '',
   useSetEditorText: () => jest.fn(),
   useSetEditorTextWithQuery: () => jest.fn(),
+  useEditorFocus: () => jest.fn(),
+  useLanguageSwitch: () => mockSwitchEditorMode,
 }));
 jest.mock('../../application/context', () => ({
   useDatasetContext: () => ({ dataset: { id: 'ds' } }),
@@ -111,7 +149,14 @@ describe('QueryBuilderPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockBuilderMode = { ...baseMode };
-    mockState = { loading: false, promptLoading: false, prompt: false, query: 'source = t' };
+    mockState = {
+      loading: false,
+      promptLoading: false,
+      prompt: false,
+      promptAvailable: false,
+      query: 'source = t',
+    };
+    mockSwitchEditorMode.mockClear();
   });
 
   it('shows the code editor and the mode toggle in Code mode', () => {
@@ -157,11 +202,31 @@ describe('QueryBuilderPanel', () => {
     expect(onBuilderActiveChange).toHaveBeenLastCalledWith(true);
   });
 
-  it('has no mode toggle in prompt mode, where the editor takes AI prompts', () => {
+  it('keeps the mode toggle in prompt mode, with Prompt as the one that is on', () => {
     mockState = { ...mockState, prompt: true };
     render(<QueryBuilderPanel />);
-    expect(screen.queryByTestId('modeToggle')).not.toBeInTheDocument();
+    expect(screen.getByTestId('modeToggle')).toBeInTheDocument();
+    expect(screen.getByTestId('modeTogglePrompt')).toHaveAttribute('aria-pressed', 'true');
     expect(mockUseBuilderModeOptions.isPromptMode).toBe(true);
+  });
+
+  it('offers Prompt where the AI is available, and not where it is not', () => {
+    mockState = { ...mockState, promptAvailable: true };
+    const { unmount } = render(<QueryBuilderPanel />);
+    expect(screen.getByTestId('modeTogglePrompt')).toHaveAttribute('aria-pressed', 'false');
+    unmount();
+    mockState = { ...mockState, promptAvailable: false };
+    render(<QueryBuilderPanel />);
+    expect(screen.queryByTestId('modeTogglePrompt')).not.toBeInTheDocument();
+  });
+
+  it('enters Prompt mode from the toggle, and leaves it back to the query', () => {
+    mockState = { ...mockState, promptAvailable: true };
+    render(<QueryBuilderPanel />);
+    fireEvent.click(screen.getByTestId('modeTogglePrompt'));
+    expect(mockSwitchEditorMode).toHaveBeenLastCalledWith('prompt');
+    mockPromptToggleOptions.leavePrompt();
+    expect(mockSwitchEditorMode).toHaveBeenLastCalledWith('query');
   });
 
   it.each([

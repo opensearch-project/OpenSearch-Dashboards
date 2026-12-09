@@ -200,6 +200,14 @@ describe('QueryPanelWidgets', () => {
 
       expect(testSubjects).toEqual(['ask-ai-button']);
     });
+
+    it('omits the Ask AI link when it lives in the mode toggle', () => {
+      mockQueryPanelActionsRegistry.isEmpty.mockReturnValue(true);
+
+      const { queryByTestId } = render(<QueryPanelWidgets askAIInModeToggle />);
+
+      expect(queryByTestId('ask-ai-button')).not.toBeInTheDocument();
+    });
   });
 
   describe('service integration', () => {
