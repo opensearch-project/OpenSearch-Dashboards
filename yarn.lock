@@ -8084,10 +8084,10 @@ chroma-js@^2.4.2:
   resolved "https://registry.yarnpkg.com/chroma-js/-/chroma-js-2.4.2.tgz#dffc214ed0c11fa8eefca2c36651d8e57cbfb2b0"
   integrity sha512-U9eDw6+wt7V8z5NncY2jJfZa+hUH8XEj8FQHgFJTrUFnJfXYf4Ml4adI2vXZOjqRDpFWtYVWypDfZwnJ+HIR4A==
 
-chromedriver@^155:
-  version "155.0.2"
-  resolved "https://registry.yarnpkg.com/chromedriver/-/chromedriver-155.0.2.tgz#17c6f386232c933a5465306ee50dbec9858e4920"
-  integrity sha512-IcQx0Q/VnGkMot7fAGQf8h9N1b4+KiHJleDGt97ECNP2jIXc5/FM1/kNpmBckO5pNKP5z0BceZIEJ37iIB1Fog==
+chromedriver@^158:
+  version "158.0.2"
+  resolved "https://registry.yarnpkg.com/chromedriver/-/chromedriver-158.0.2.tgz#5afd1da49f18fcceaa68e3b4d11a4894aa415a86"
+  integrity sha512-6pcV2CWytCkh65zCe+v6fATrS5OoGHoYAh1CsRvxdrHp9TqxYkSgoBPPzUGMTkXTJlL6iscmr7G+NR+gmXvFWg==
   dependencies:
     "@testim/chrome-version" "^1.1.4"
     adm-zip "^0.6.0"
