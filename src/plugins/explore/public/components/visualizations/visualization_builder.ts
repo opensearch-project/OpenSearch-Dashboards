@@ -6,7 +6,7 @@
 import React from 'react';
 import { BehaviorSubject, Observable, Subscription, combineLatest } from 'rxjs';
 import { isEmpty, isEqual } from 'lodash';
-import { debounceTime, map } from 'rxjs/operators';
+import { debounceTime, distinctUntilChanged, map } from 'rxjs/operators';
 
 import { ChartStyles, ChartType, StyleOptions } from './utils/use_visualization_types';
 import { isValidMapping } from './visualization_builder_utils';
@@ -15,7 +15,7 @@ import { IOsdUrlStateStorage } from '../../../../opensearch_dashboards_utils/pub
 import { OpenSearchSearchHit } from '../../types/doc_views_types';
 import { isChartType } from './utils/is_chart_type';
 import { visualizationRegistry } from './visualization_registry';
-import { normalizeResultRows } from './utils/normalize_result_rows';
+import { normalizeResultRows, normalizeSearchHits } from './utils/normalize_result_rows';
 import { ChartConfig, SplitConfig, SplitLayout, VisData } from './visualization_builder.types';
 import { VisualizationRender } from './visualization_render';
 import { StylePanelRender } from './style_panel_render';
@@ -24,7 +24,8 @@ import { mergeStyles } from './utils/utils';
 import { AxisFieldNameMappings, RenderChartConfig } from './types';
 import { TimeRange } from '../../../../data/common';
 import { ITransformationService } from '../data_transformations/types';
-import { createNoOpTransformationService } from '../data_transformations/transformation_service';
+import { TransformationService } from '../data_transformations/transformation_service';
+import type { VariableValue } from '../../../../dashboard/public';
 
 interface VisState {
   title?: string;
@@ -45,18 +46,27 @@ export class VisualizationBuilder {
   private isInitialized = false;
   private getUrlStateStorage: Options['getUrlStateStorage'];
   private subscriptions = Array<Subscription>();
-  private transformationService: ITransformationService = createNoOpTransformationService();
+  private transformationService: ITransformationService = new TransformationService();
   private lastRawRows: Array<OpenSearchSearchHit<unknown>> = [];
   private lastSchema: Array<{ type?: string; name?: string }> = [];
+  private seriesDisplayNames?: Record<string, string> = {};
 
   visConfig$ = new BehaviorSubject<ChartConfig | undefined>(undefined);
   data$ = new BehaviorSubject<VisData | undefined>(undefined);
   showRawTable$ = new BehaviorSubject<boolean>(false);
   isVisDirty$ = new BehaviorSubject<boolean>(false);
+  /** The dashboard's current variable values, when editing a dashboard panel. */
+  variables$ = new BehaviorSubject<VariableValue[]>([]);
 
   constructor({ getUrlStateStorage }: Options) {
     if (getUrlStateStorage) {
       this.getUrlStateStorage = getUrlStateStorage;
+    }
+  }
+
+  setVariables(variables: VariableValue[]) {
+    if (!isEqual(variables, this.variables$.value)) {
+      this.variables$.next(variables);
     }
   }
 
@@ -67,7 +77,7 @@ export class VisualizationBuilder {
     this.subscriptions.push(
       service.getPipeline$().subscribe(() => {
         if (this.lastRawRows.length > 0) {
-          this.handleData(this.lastRawRows, this.lastSchema);
+          this.handleData(this.lastRawRows, this.lastSchema, this.seriesDisplayNames);
         }
       })
     );
@@ -408,15 +418,18 @@ export class VisualizationBuilder {
    */
   handleData<T = unknown>(
     rows: Array<OpenSearchSearchHit<T>>,
-    schema: Array<{ type?: string; name?: string }>
+    schema: Array<{ type?: string; name?: string }>,
+    seriesDisplayNames?: Record<string, string>
   ) {
     // when the pipeline changes, we need to re-apply the new pipeline against the previous raw data
     // cache the reference
     this.lastRawRows = rows;
     this.lastSchema = schema;
+    this.seriesDisplayNames = seriesDisplayNames;
 
+    const normalizedRows = normalizeSearchHits(rows);
     const { rows: transformedRows, finalSchema } = this.transformationService.applyPipeline(
-      rows,
+      normalizedRows,
       schema
     );
     const { transformedData, numericalColumns, categoricalColumns, dateColumns, unknownColumns } =
@@ -428,6 +441,7 @@ export class VisualizationBuilder {
       categoricalColumns,
       dateColumns,
       unknownColumns,
+      seriesDisplayNames: this.seriesDisplayNames,
     });
   }
 
@@ -548,6 +562,7 @@ export class VisualizationBuilder {
     this.data$.complete();
     this.showRawTable$.complete();
     this.isVisDirty$.complete();
+    this.variables$.complete();
   }
 
   reset(): void {
@@ -557,9 +572,11 @@ export class VisualizationBuilder {
     this.data$ = new BehaviorSubject<VisData | undefined>(undefined);
     this.showRawTable$ = new BehaviorSubject<boolean>(false);
     this.isVisDirty$ = new BehaviorSubject<boolean>(false);
-    this.transformationService = createNoOpTransformationService();
+    this.variables$ = new BehaviorSubject<VariableValue[]>([]);
+    this.transformationService = new TransformationService();
     this.lastRawRows = [];
     this.lastSchema = [];
+    this.seriesDisplayNames = {};
     this.isInitialized = false;
   }
 
@@ -597,6 +614,27 @@ export class VisualizationBuilder {
     );
   }
 
+  private getVisualizationRenderConfig$(): Observable<RenderChartConfig | undefined> {
+    return this.getRenderConfig$().pipe(
+      map((config) => {
+        if (!config) {
+          return undefined;
+        }
+
+        // Panel metadata is persisted with the visualization but does not affect chart rendering.
+        return {
+          styles: config.styles,
+          type: config.type,
+          axesMapping: config.axesMapping,
+          splitField: config.splitField,
+          splitLayout: config.splitLayout,
+          showSplitLabel: config.showSplitLabel,
+        };
+      }),
+      distinctUntilChanged((previous, current) => isEqual(previous, current))
+    );
+  }
+
   renderVisualization({
     timeRange,
     onSelectTimeRange,
@@ -606,8 +644,9 @@ export class VisualizationBuilder {
   }) {
     return React.createElement(VisualizationRender, {
       data$: this.data$,
-      config$: this.getRenderConfig$(),
+      config$: this.getVisualizationRenderConfig$(),
       showRawTable$: this.showRawTable$,
+      variables$: this.variables$,
       timeRange,
       onSelectTimeRange,
       onStyleChange: this.updateStyles.bind(this),

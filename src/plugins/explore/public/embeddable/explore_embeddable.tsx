@@ -6,25 +6,26 @@
 import { isEqual } from 'lodash';
 import moment from 'moment';
 import { merge, Subscription } from 'rxjs';
-import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { i18n } from '@osd/i18n';
-import { RequestAdapter, DataAdapter, Adapters, FormattedData } from '../../../inspector/public';
+import { RequestAdapter, DataAdapter, Adapters } from '../../../inspector/public';
 import {
   opensearchFilters,
   Filter,
   TimeRange,
   FilterManager,
   getTime,
-  Query,
   UI_SETTINGS,
   IFieldType,
+  Query,
 } from '../../../data/public';
 import { Container, Embeddable, IEmbeddable } from '../../../embeddable/public';
 import {
   DashboardContainer,
   IVariableInterpolationService,
+  VariableValue,
   createNoOpVariableInterpolationService,
+  hasLoadingVariables,
 } from '../../../dashboard/public';
 import { ExploreInput, ExploreOutput } from './types';
 import {
@@ -42,6 +43,7 @@ import { ExploreServices } from '../types';
 import { ExpressionRendererEvent, ExpressionRenderError } from '../../../expressions/public';
 import { AxisColumnMappings, VisColumn } from '../components/visualizations/types';
 import { DOC_HIDE_TIME_COLUMN_SETTING, SAMPLE_SIZE_SETTING } from '../../common';
+import { datasetRequiresExplicitRun } from '../application/utils/requires_explicit_run';
 import * as columnActions from '../application/legacy/discover/application/utils/state_management/common';
 import { buildColumns } from '../application/legacy/discover/application/utils/columns';
 import { UiActionsStart, APPLY_FILTER_TRIGGER } from '../../../ui_actions/public';
@@ -55,7 +57,10 @@ import {
   convertStringsToMappings,
   isValidMapping,
 } from '../components/visualizations/visualization_builder_utils';
-import { normalizeResultRows } from '../components/visualizations/utils/normalize_result_rows';
+import {
+  normalizeResultRows,
+  normalizeSearchHits,
+} from '../components/visualizations/utils/normalize_result_rows';
 import { visualizationRegistry } from '../components/visualizations/visualization_registry';
 import { prepareQueryForLanguage } from '../application/utils/languages';
 import { mergeStyles } from '../components/visualizations/utils/utils';
@@ -67,6 +72,28 @@ import {
   registerAllTransformations,
 } from '../components/data_transformations';
 import { PanelDataService } from './panel_data_service';
+import { visDataToTabular } from '../components/visualizations/utils/vis_data_to_tabular';
+import { parseErrorEnvelope } from '../application/utils/parse_error_envelope';
+
+/**
+ * The text a failed fetch shows on the panel. A search strategy's error arrives as a serialised
+ * envelope in the message: show its details, else its reason, as Explore's error panel does, and
+ * never the raw JSON or the envelope's type (an internal code). A plain message is shown as it is.
+ */
+const getFetchErrorMessage = (error: unknown): string => {
+  const { body, message } = (error ?? {}) as {
+    body?: { message?: unknown };
+    message?: unknown;
+  };
+  for (const candidate of [body?.message, message]) {
+    if (typeof candidate !== 'string' || candidate === '') continue;
+    const envelope = parseErrorEnvelope(candidate);
+    if (!envelope) return candidate;
+    const text = envelope.details || envelope.reason;
+    if (text) return text;
+  }
+  return 'An error occurred';
+};
 
 // TODO cleanup unused props
 export interface SearchProps {
@@ -77,6 +104,13 @@ export interface SearchProps {
   indexPattern?: IndexPattern;
   hits?: number;
   isLoading?: boolean;
+  /**
+   * Whether the panel's dataset needs an explicit Run (DatasetTypeConfig meta.requiresExplicitRun).
+   * The Logs-tab columns and the loading state differ for those; other sources are as before.
+   */
+  requiresExplicitRun?: boolean;
+  /** The doc_table:hideTimeColumn setting, for the columns of a panel of another source. */
+  hideTimeColumn?: boolean;
   error?: ExpressionRenderError;
   services: ExploreServices;
   chartRender?: () => any;
@@ -84,8 +118,8 @@ export interface SearchProps {
   chartType?: ChartType;
   activeTab?: string;
   styleOptions?: StyleOptions;
+  variables?: VariableValue[];
   axisColumnMappings?: AxisColumnMappings;
-  displayTimeColumn: boolean;
   title: string;
   columns?: string[];
   onSort?: (sort: SortOrder[]) => void;
@@ -144,6 +178,10 @@ export class ExploreEmbeddable
   implements IEmbeddable<ExploreInput, ExploreOutput>
 {
   private abortController?: AbortController;
+  // The fetch still running, if any; a superseded one doesn't clear its successor's.
+  private runningFetch?: Promise<void>;
+  // A data fetch was requested while not visible and must run once visible again.
+  private pendingFetchOnResume: boolean = false;
   private readonly savedExplore: SavedExplore;
   private inspectorAdaptors: Adapters;
   private searchProps?: SearchProps;
@@ -155,10 +193,11 @@ export class ExploreEmbeddable
   private panelTitle: string = '';
   private filterManager: FilterManager;
   private services: ExploreServices;
-  private prevState = {
-    filters: undefined as Filter[] | undefined,
-    query: undefined as Query | undefined,
-    timeRange: undefined as TimeRange | undefined,
+  // The inputs of the last fetch, undefined until the first one.
+  private prevState?: {
+    filters: Filter[] | undefined;
+    query: Query | undefined;
+    timeRange: TimeRange | undefined;
   };
   private node?: HTMLElement;
   private root?: Root;
@@ -232,7 +271,10 @@ export class ExploreEmbeddable
     this.autoRefreshFetchSubscription = getServices()
       .timefilter.getAutoRefreshFetch$()
       .subscribe(() => {
-        if (this.searchProps) {
+        // A tick while the panel's query runs would restart it, and with an interval shorter than
+        // the query the panel would never show a result. The next tick after it settles refreshes;
+        // the dashboard's Refresh (reload) still replaces a running query.
+        if (this.searchProps && !this.runningFetch) {
           this.updateHandler(this.searchProps, true);
         }
       });
@@ -308,9 +350,7 @@ export class ExploreEmbeddable
         this.variableSubscription = dashboardContainer.variableService
           .getVariables$()
           .subscribe((variables) => {
-            const hasLoading = variables.some((v) => 'loading' in v && v?.loading);
-            if (hasLoading) return;
-
+            if (hasLoadingVariables(variables)) return;
             this.handleVariablesChange();
           });
       }
@@ -318,34 +358,46 @@ export class ExploreEmbeddable
   }
 
   /**
-   * Handle variable changes - interpolate query and refetch
+   * Handle variable changes. Table data links can use dashboard variables, so
+   * keep them in searchProps first. Then refetch when the interpolated query
+   * changes, and otherwise re-render only if the link variables changed.
+   * Variable option reloads (e.g. on a time range change) emit with the same
+   * values, and must not re-render the panel.
    */
   private handleVariablesChange() {
-    if (!this.originalQuery || !this.interpolationService.hasVariables(this.originalQuery)) {
-      return;
+    const variables = this.interpolationService.getVariables();
+    let linkVariablesChanged = false;
+    if (this.searchProps && !isEqual(variables, this.searchProps.variables)) {
+      this.searchProps.variables = variables;
+      linkVariablesChanged = true;
     }
 
-    const { searchSource } = this.savedExplore;
-    const currentQuery = searchSource.getField('query');
-    const interpolatedQuery = this.interpolationService.interpolate(
-      this.originalQuery,
-      currentQuery?.language
-    );
+    if (this.originalQuery && this.interpolationService.hasVariables(this.originalQuery)) {
+      const { searchSource } = this.savedExplore;
+      const currentQuery = searchSource.getField('query');
+      const interpolatedQuery = this.interpolationService.interpolate(
+        this.originalQuery,
+        currentQuery?.language
+      );
 
-    if (interpolatedQuery === this.lastInterpolatedQuery) {
-      return;
+      if (interpolatedQuery !== this.lastInterpolatedQuery) {
+        this.lastInterpolatedQuery = interpolatedQuery;
+        if (currentQuery) {
+          searchSource.setField('query', {
+            ...currentQuery,
+            query: interpolatedQuery,
+          });
+        }
+        if (this.searchProps) {
+          // The refetch re-renders with the new variables.
+          this.updateHandler(this.searchProps, true);
+          return;
+        }
+      }
     }
-    this.lastInterpolatedQuery = interpolatedQuery;
 
-    if (currentQuery) {
-      searchSource.setField('query', {
-        ...currentQuery,
-        query: interpolatedQuery,
-      });
-    }
-
-    if (this.searchProps) {
-      this.updateHandler(this.searchProps, true);
+    if (linkVariablesChanged && this.node && this.searchProps) {
+      this.renderComponent(this.node, this.searchProps);
     }
   }
 
@@ -359,8 +411,13 @@ export class ExploreEmbeddable
       services: this.services,
       indexPattern,
       isLoading: false,
-      displayTimeColumn: this.services.uiSettings.get(DOC_HIDE_TIME_COLUMN_SETTING, false),
+      requiresExplicitRun: datasetRequiresExplicitRun(
+        this.services.data?.query?.queryString,
+        searchSource.getField('query')?.dataset
+      ),
+      hideTimeColumn: this.services.uiSettings.get(DOC_HIDE_TIME_COLUMN_SETTING, false),
       title: this.savedExplore.title,
+      variables: this.interpolationService.getVariables(),
     };
     const timeRangeSearchSource = searchSource.create();
     timeRangeSearchSource.setField('filter', () => {
@@ -404,34 +461,35 @@ export class ExploreEmbeddable
       this.updateInput({ sort: newSort });
     };
 
+    // Column actions read this.searchProps, not the local object: updateHandler
+    // writes the current columns and sort onto whatever this.searchProps is now.
     searchProps.onAddColumn = (columnName: string) => {
-      if (!searchProps.columns) {
+      const columns = this.searchProps?.columns;
+      if (!columns) {
         return;
       }
-      const updatedColumns = buildColumns(
-        columnActions.addColumn(searchProps.columns, { column: columnName })
-      );
+      const updatedColumns = buildColumns(columnActions.addColumn(columns, { column: columnName }));
       this.updateInput({ columns: updatedColumns });
     };
 
     searchProps.onRemoveColumn = (columnName: string) => {
-      if (!searchProps.columns) {
+      const columns = this.searchProps?.columns;
+      if (!columns) {
         return;
       }
-      const updatedColumns = columnActions.removeColumn(searchProps.columns, columnName);
-      const updatedSort =
-        searchProps.sort && searchProps.sort.length
-          ? searchProps.sort.filter((s) => s[0] !== columnName)
-          : [];
+      const sort = this.searchProps?.sort;
+      const updatedColumns = columnActions.removeColumn(columns, columnName);
+      const updatedSort = sort && sort.length ? sort.filter((s) => s[0] !== columnName) : [];
       this.updateInput({ sort: updatedSort, columns: updatedColumns });
     };
 
     searchProps.onMoveColumn = (columnName, newIndex: number) => {
-      if (!searchProps.columns) {
+      const columns = this.searchProps?.columns;
+      if (!columns) {
         return;
       }
-      const oldIndex = searchProps.columns.indexOf(columnName);
-      const updatedColumns = columnActions.reorderColumn(searchProps.columns, oldIndex, newIndex);
+      const oldIndex = columns.indexOf(columnName);
+      const updatedColumns = columnActions.reorderColumn(columns, oldIndex, newIndex);
       this.updateInput({ columns: updatedColumns });
     };
 
@@ -494,13 +552,29 @@ export class ExploreEmbeddable
 
   private async updateHandler(searchProps: SearchProps, force = false) {
     const { filters, query, timeRange } = this.input;
+    // For a dataset that needs an explicit Run, the dashboard's query (DQL or Lucene) is not
+    // compared: the panel runs its own query, which the dashboard query can't be combined with, so
+    // a change to it alone returns the same rows and only costs a billed scan.
+    const fetchRequested =
+      force ||
+      !this.prevState ||
+      !opensearchFilters.onlyDisabledFiltersChanged(filters, this.prevState.filters) ||
+      (!searchProps.requiresExplicitRun && !isEqual(query, this.prevState.query)) ||
+      !isEqual(timeRange, this.prevState.timeRange);
+
+    // Pause fetching while not visible (e.g. a collapsed section). Owe a fetch
+    // only when one was actually requested, so a visibility-only change (the
+    // collapse itself) does not trigger a refetch on expand. See
+    // EmbeddableInput.isVisible.
+    if (this.input.isVisible === false) {
+      if (fetchRequested) this.pendingFetchOnResume = true;
+      return;
+    }
+    const resumeFetch = this.pendingFetchOnResume;
+    this.pendingFetchOnResume = false;
+
     // no fetch until the panel is mounted in the viewport and render(node) sets this.node.
-    const needFetch =
-      this.node &&
-      (force ||
-        !opensearchFilters.onlyDisabledFiltersChanged(filters, this.prevState.filters) ||
-        !isEqual(query, this.prevState.query) ||
-        !isEqual(timeRange, this.prevState.timeRange));
+    const needFetch = this.node && (fetchRequested || resumeFetch);
 
     // If there is column or sort data on the panel, that means the original columns or sort settings have
     // been overridden in a dashboard.
@@ -517,8 +591,10 @@ export class ExploreEmbeddable
         this.filtersSearchSource.setField('filter', filters || []);
       }
 
+      const run = this.fetch();
+      this.runningFetch = run;
       try {
-        await this.fetch();
+        await run;
       } catch (error: any) {
         if (error?.name === 'AbortError' || this.abortController?.signal?.aborted) {
           return;
@@ -526,12 +602,14 @@ export class ExploreEmbeddable
         this.searchProps.isLoading = false;
         this.searchProps.error = {
           name: error?.body?.error || error?.name || 'Error',
-          message: error?.body?.message || error?.message || 'An error occurred',
+          message: getFetchErrorMessage(error),
         };
         this.updateOutput({
           loading: false,
           error: this.searchProps.error,
         });
+      } finally {
+        if (this.runningFetch === run) this.runningFetch = undefined;
       }
     } else if (searchProps) {
       this.searchProps = searchProps;
@@ -584,13 +662,18 @@ export class ExploreEmbeddable
         }),
     });
     const rawRows = resp.hits.hits;
-    const fieldSchema = searchSource.getDataFrame()?.schema;
+    const dataFrame = searchSource.getDataFrame();
+    const fieldSchema = dataFrame?.schema;
+    const normalizedRows = normalizeSearchHits(rawRows);
     const { rows: transformedRows, finalSchema } = this.transformationService.applyPipeline(
-      rawRows,
+      normalizedRows,
       fieldSchema ?? []
     );
 
-    const visualizationData = normalizeResultRows(transformedRows, finalSchema ?? []);
+    const visualizationData = {
+      ...normalizeResultRows(transformedRows, finalSchema ?? []),
+      seriesDisplayNames: dataFrame?.meta?.seriesDisplayNames as Record<string, string>,
+    };
 
     // TODO: Confirm if tab is in visualization but visualization is null, what to display?
     // const displayVis = rows?.length > 0 && visualizationData && visualizationData.ruleId;
@@ -683,6 +766,8 @@ export class ExploreEmbeddable
 
           const chartRender = () => (
             <CommonVisualizationRender
+              // The panel's saved query, not the dashboard's, picks the empty state's samples.
+              query={{ language: query?.language, dataset: query?.dataset }}
               visualizationData={visualizationData}
               visConfig={visConfig}
               showRawTable={false}
@@ -700,9 +785,9 @@ export class ExploreEmbeddable
     }
     this.updateOutput({ loading: false, error: undefined });
     inspectorRequest.stats(getResponseInspectorStats(resp, searchSource)).ok({ json: resp });
-    this.searchProps.rows = transformedRows;
+    this.searchProps.rows = uiState.activeTab === 'logs' ? rawRows : transformedRows;
     // NOTE: PPL response is not the same as OpenSearch response, resp.hits.total here is 0.
-    this.searchProps.hits = transformedRows.length;
+    this.searchProps.hits = rawRows.length;
     this.searchProps.isLoading = false;
 
     // Update shared panel data store so the global fetch_panel_data tool returns fresh data
@@ -714,38 +799,11 @@ export class ExploreEmbeddable
       });
     }
 
-    // set tabular for DataViewComponent to display via adapters.data.getTabular()
     if (this.inspectorAdaptors.data && visualizationData?.transformedData) {
-      const allColumns = [
-        ...(visualizationData.numericalColumns ?? []),
-        ...(visualizationData.categoricalColumns ?? []),
-        ...(visualizationData.dateColumns ?? []),
-        ...(visualizationData.unknownColumns ?? []),
-      ].sort((a, b) => a.id - b.id);
       const indexPattern = searchSource.getField('index');
 
       this.inspectorAdaptors.data.setTabularLoader(
-        () => ({
-          columns: allColumns.map((col) => ({
-            name: col.name,
-            field: col.column,
-          })),
-
-          // format data rows and transform into shape {raw, formatted}
-          rows: visualizationData.transformedData.map((row) => {
-            const formattedRow: Record<string, FormattedData> = {};
-            for (const col of allColumns) {
-              const value = row[col.column];
-              const field = indexPattern?.fields.getByName(col.name);
-              const formatted =
-                field && indexPattern?.getFormatterForField
-                  ? indexPattern.getFormatterForField(field).convert(value)
-                  : String(value ?? '');
-              formattedRow[col.column] = new FormattedData(value, formatted);
-            }
-            return formattedRow;
-          }),
-        }),
+        () => visDataToTabular(visualizationData, indexPattern),
         { returnsFormattedValues: true }
       );
     }
@@ -753,8 +811,7 @@ export class ExploreEmbeddable
 
   private renderComponent(node: HTMLElement, searchProps: SearchProps) {
     if (!this.searchProps || !this.root) return;
-    const MemorizedExploreEmbeddableComponent = React.memo(ExploreEmbeddableComponent);
-    this.root.render(<MemorizedExploreEmbeddableComponent searchProps={searchProps} />);
+    this.root.render(<ExploreEmbeddableComponent searchProps={searchProps} />);
   }
 
   public destroy() {

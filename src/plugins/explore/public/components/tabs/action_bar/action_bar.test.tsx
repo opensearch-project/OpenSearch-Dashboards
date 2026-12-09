@@ -76,12 +76,14 @@ jest.mock('../../../application/utils/hooks/use_tab_results', () => ({
   }),
 }));
 
+let mockHistogramWarnings: Array<{ type: string; message: string }> | undefined;
 jest.mock('../../../application/utils/hooks/use_histogram_results', () => ({
   useHistogramResults: () => ({
     results: {
       hits: {
         total: { value: 10, relation: 'eq' },
       },
+      warnings: mockHistogramWarnings,
     },
   }),
 }));
@@ -96,10 +98,10 @@ jest.mock('../../../application/utils/state_management/actions/query_actions', (
   prepareBucketCountCacheKey: () => 'bucketCount:source=logs | stats count()',
 }));
 
-let mockQueryHasStats = false;
+let mockQueryIsBucketCountable = false;
 jest.mock('../../../application/utils/state_management/actions/utils', () => ({
   queryEndsWithHead: () => false,
-  queryHasStats: () => mockQueryHasStats,
+  queryIsBucketCountable: () => mockQueryIsBucketCountable,
 }));
 
 let mockBucketCount: number | undefined;
@@ -126,6 +128,18 @@ describe('ActionBar', () => {
     expect(screen.getByTestId('discoverResultsActionBar')).toBeInTheDocument();
   });
 
+  test('passes the histogram query warnings, which the total next to the badge comes from', () => {
+    mockHistogramWarnings = [{ type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4.' }];
+    try {
+      render(<ActionBar />);
+      expect(mockDiscoverResultsActionBar).toHaveBeenCalledWith(
+        expect.objectContaining({ warnings: mockHistogramWarnings })
+      );
+    } finally {
+      mockHistogramWarnings = undefined;
+    }
+  });
+
   test('should pass hits from histogram results for non-aggregation queries', () => {
     render(<ActionBar />);
 
@@ -141,12 +155,12 @@ describe('ActionBar', () => {
 describe('ActionBar with aggregation query', () => {
   beforeEach(() => {
     mockDiscoverResultsActionBar.mockClear();
-    mockQueryHasStats = false;
+    mockQueryIsBucketCountable = false;
     mockBucketCount = undefined;
   });
 
   test('should pass bucketCount when query has stats', () => {
-    mockQueryHasStats = true;
+    mockQueryIsBucketCountable = true;
     mockBucketCount = 5050;
 
     render(<ActionBar />);
@@ -165,7 +179,7 @@ describe('ActionBar with aggregation query', () => {
   });
 
   test('should degrade to standard format when bucketCount is unavailable', () => {
-    mockQueryHasStats = true;
+    mockQueryIsBucketCountable = true;
 
     render(<ActionBar />);
 
@@ -176,7 +190,7 @@ describe('ActionBar with aggregation query', () => {
   });
 
   test('should pass both hits and bucketCount when both are available', () => {
-    mockQueryHasStats = true;
+    mockQueryIsBucketCountable = true;
     mockBucketCount = 5050;
 
     render(<ActionBar />);

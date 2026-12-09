@@ -4,7 +4,7 @@
  */
 
 import { i18n } from '@osd/i18n';
-import { EuiText, EuiLink, EuiButtonEmpty } from '@elastic/eui';
+import { EuiText, EuiLink, EuiButtonIcon, EuiToolTip } from '@elastic/eui';
 import { useState, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import { SimpleSavedObject } from 'src/core/public';
@@ -29,7 +29,6 @@ import { useIsQueryComplex } from '../../application/utils/hooks/use_is_query_co
 import { useSearchContext } from '../query_panel/utils/use_search_context';
 import { ExploreServices } from '../../types';
 import { getVisualizationBuilder } from './visualization_builder';
-import { UrlTransformationState } from '../data_transformations';
 
 export interface DashboardAttributes {
   title?: string;
@@ -95,12 +94,7 @@ export const SaveAndAddButtonWithModal = ({ dataset }: { dataset?: IndexPattern 
     selectDashboard,
     newDashboardName,
   }: OnSaveProps) => {
-    const pipeline = transformationService.pipeline$.getValue();
-    const serializedPipeline: UrlTransformationState[] = pipeline.map((instance) => ({
-      definitionId: instance.definition_id,
-      config: instance.config,
-      hide: instance.hide,
-    }));
+    const serializedPipeline = transformationService.serializePipeline();
 
     const savedExploreWithState = saveStateToSavedObject(
       savedExplore,
@@ -231,13 +225,23 @@ export const SaveAndAddButtonWithModal = ({ dataset }: { dataset?: IndexPattern 
     }
   };
 
+  const addToDashboardLabel = i18n.translate('explore.addtoDashboardButton.name', {
+    defaultMessage: 'Add to dashboard',
+  });
+
   return (
     <>
-      <EuiButtonEmpty size="s" onClick={handleAddToDashboard} data-test-subj="addToDashboardButton">
-        {i18n.translate('explore.addtoDashboardButton.name', {
-          defaultMessage: 'Add to dashboard',
-        })}
-      </EuiButtonEmpty>
+      {/* Icon-only with a hover tooltip carrying the name (Variant A, UXSO #3). */}
+      <EuiToolTip content={addToDashboardLabel} delay="long">
+        <EuiButtonIcon
+          size="s"
+          iconType="dashboard"
+          color="text"
+          aria-label={addToDashboardLabel}
+          onClick={handleAddToDashboard}
+          data-test-subj="addToDashboardButton"
+        />
+      </EuiToolTip>
       {showAddToDashboardModal && (
         <AddToDashboardModal
           savedExploreId={savedExploreIdFromUrl}

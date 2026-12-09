@@ -31,8 +31,30 @@ jest.mock('../../../../../opensearch_dashboards_react/public', () => ({
   withOpenSearchDashboards: (component: any) => component,
   toMountPoint: jest.fn(),
 }));
+let mockSaveVisModalProps: any;
 jest.mock('./save_vis_modal', () => ({
-  SaveVisModal: () => <div data-test-subj="save-vis-modal">Modal</div>,
+  SaveVisModal: (props: any) => {
+    mockSaveVisModalProps = props;
+    const { onConfirm } = props;
+    return (
+      <button
+        data-test-subj="save-vis-modal"
+        onClick={() =>
+          onConfirm({
+            savedExplore: {
+              title: '',
+              save: jest.fn().mockResolvedValue('new-explore'),
+            },
+            newTitle: 'New Explore',
+            isTitleDuplicateConfirmed: false,
+            onTitleDuplicate: jest.fn(),
+          })
+        }
+      >
+        Modal
+      </button>
+    );
+  },
 }));
 
 jest.mock('../../../components/data_transformations', () => {
@@ -49,7 +71,7 @@ jest.mock('../../../components/data_transformations', () => {
       clearPipeline: jest.fn(),
       pipeline$: mockObs,
       getPipeline$: () => mockObs,
-      stageSchemas$: mockMapObs,
+      stageFields$: mockMapObs,
     }),
     TransformPanel: () => null,
   };
@@ -63,13 +85,14 @@ jest.mock('@osd/i18n', () => ({
 const mockNavigateToWithEmbeddablePackage = jest.fn();
 const mockAddSuccess = jest.fn();
 const mockAdd = jest.fn();
+const mockAddWarning = jest.fn();
 const mockDocTitleChange = jest.fn();
 const mockSetBreadcrumbs = jest.fn();
 const mockScopedHistoryPush = jest.fn();
 const mockOsdUrlStateStorageGet = jest.fn().mockReturnValue(null);
 
 const buildServices = () => ({
-  toastNotifications: { addSuccess: mockAddSuccess, add: mockAdd },
+  toastNotifications: { addSuccess: mockAddSuccess, add: mockAdd, addWarning: mockAddWarning },
   chrome: { docTitle: { change: mockDocTitleChange }, setBreadcrumbs: mockSetBreadcrumbs },
   embeddable: {
     getStateTransfer: jest.fn().mockReturnValue({
@@ -97,7 +120,9 @@ const buildVisualizationBuilder = (
   visualizationBuilderForEditor: {
     visConfig$: new BehaviorSubject(visConfig),
     isVisDirty$: new BehaviorSubject(false),
-    getTransformationService: jest.fn().mockReturnValue({ pipeline$: new BehaviorSubject([]) }),
+    getTransformationService: jest.fn().mockReturnValue({
+      serializePipeline: jest.fn().mockReturnValue([]),
+    }),
   },
 });
 
@@ -141,6 +166,32 @@ describe('SaveVisButton', () => {
     // The click handler is async (slow-query save warning is awaited first), so
     // the modal opens on the next tick.
     expect(await screen.findByTestId('save-vis-modal')).toBeInTheDocument();
+  });
+
+  it('preserves container info when saving a new explore from a dashboard', async () => {
+    const containerInfo = {
+      containerName: 'Dashboard',
+      containerId: 'dashboard-1',
+      containerData: { sectionId: 'section-1' },
+    };
+    mockOsdUrlStateStorageGet.mockReturnValue({
+      originatingApp: 'dashboards',
+      containerInfo,
+    });
+
+    render(<SaveVisButton />);
+    fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+    fireEvent.click(await screen.findByTestId('save-vis-modal'));
+
+    await waitFor(() => {
+      expect(mockNavigateToWithEmbeddablePackage).toHaveBeenCalledWith('dashboards', {
+        state: {
+          type: 'explore',
+          input: { savedObjectId: 'new-explore' },
+          containerInfo,
+        },
+      });
+    });
   });
 
   it('saves directly without modal for existing explore when not dirty', async () => {
@@ -202,13 +253,241 @@ describe('SaveVisButton', () => {
     expect(mockNavigateToWithEmbeddablePackage).toHaveBeenCalledWith('dashboard');
   });
 
-  it('saves and navigates to edit path when originatingApp is set', () => {
-    mockOsdUrlStateStorageGet.mockReturnValue({ originatingApp: 'dashboard' });
-    // jsdom 26: spy on location.reload rather than replacing the location object.
-    const reloadSpy = jest.spyOn(window.location, 'reload').mockImplementation(jest.fn());
+  describe('the query it saves', () => {
+    const LAST_RUN = 'stats count(*) as n by bin(5m)';
+    // MY_TYPE needs an explicit Run; INDEX_PATTERN (OpenSearch) doesn't.
+    const EXPLICIT_RUN_DATASET = { id: 'set-a', type: 'MY_TYPE' };
+    const OPENSEARCH_DATASET = { id: 'logs-a', type: 'INDEX_PATTERN' };
 
-    render(<SaveVisButton />);
-    fireEvent.click(screen.getByTestId('discardVisualizationEditorButton'));
-    expect(mockNavigateToWithEmbeddablePackage).toHaveBeenCalledWith('dashboard');
+    beforeEach(() => {
+      (useOpenSearchDashboards as jest.Mock).mockReturnValue({
+        services: {
+          ...buildServices(),
+          data: {
+            query: {
+              queryString: {
+                getDatasetService: () => ({
+                  getType: (type: string) => ({
+                    meta: { requiresExplicitRun: type === 'MY_TYPE' },
+                  }),
+                }),
+              },
+            },
+          },
+        },
+      });
+    });
+
+    const withQuery = ({
+      query,
+      editorText,
+      lastRun = LAST_RUN,
+      dataset = EXPLICIT_RUN_DATASET,
+      lastRunDataset = dataset,
+    }: {
+      query: string;
+      editorText?: string;
+      lastRun?: string;
+      dataset?: { id: string; type: string };
+      lastRunDataset?: { id: string; type: string };
+    }) => {
+      (useQueryBuilderState as jest.Mock).mockReturnValue({
+        queryState: { query, language: 'my_language', dataset },
+        queryEditorState: {
+          isQueryEditorDirty: true,
+          editorMode: EditorMode.Query,
+          activeBottomPanelTab: 'QUERY_TAB',
+          languageType: 'my_language',
+        },
+        datasetView: { dataView: undefined },
+        queryBuilder: {
+          getEditor: () => (editorText === undefined ? null : { getValue: () => editorText }),
+          getLastRunQueryState: () => ({
+            query: lastRun,
+            language: 'my_language',
+            dataset: lastRunDataset,
+          }),
+        },
+      });
+    };
+
+    const existing = () => {
+      const savedExplore = { ...mockSavedExplore, save: jest.fn().mockResolvedValue('explore-1') };
+      (useCurrentExploreId as jest.Mock).mockReturnValue('explore-1');
+      (useSavedExplore as jest.Mock).mockReturnValue({ savedExplore });
+      return savedExplore;
+    };
+
+    it('saves an existing visualization right away when the editor holds the last-run query', async () => {
+      const savedExplore = existing();
+      withQuery({ query: LAST_RUN, editorText: LAST_RUN });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      await waitFor(() => expect(savedExplore.save).toHaveBeenCalled());
+      expect(screen.queryByTestId('saveVisualizationUnrunEditConfirm')).toBeNull();
+    });
+
+    it('asks before saving the last-run query when the editor holds unrun edits', async () => {
+      const savedExplore = existing();
+      withQuery({ query: LAST_RUN, editorText: `${LAST_RUN} | filter status >= 500` });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      expect(await screen.findByTestId('saveVisualizationUnrunEditConfirm')).toBeInTheDocument();
+      expect(screen.getByTestId('unrunQueryEditSavedQuery')).toHaveTextContent(LAST_RUN);
+      expect(screen.getByTestId('unrunQueryEditEditorQuery')).toHaveTextContent(
+        `${LAST_RUN} | filter status >= 500`
+      );
+      expect(savedExplore.save).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('confirmModalConfirmButton'));
+      await waitFor(() => expect(savedExplore.save).toHaveBeenCalled());
+    });
+
+    // A dataset pick keeps the query, so the text alone can't show that the chart was drawn from
+    // another dataset; saving the new one with the old axes can leave a panel that can't load.
+    it('saves nothing when the dataset changed since the last run, and says so', async () => {
+      const savedExplore = existing();
+      withQuery({
+        query: LAST_RUN,
+        editorText: LAST_RUN,
+        dataset: { id: 'set-b', type: 'MY_TYPE' },
+        lastRunDataset: { id: 'set-a', type: 'MY_TYPE' },
+      });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      await waitFor(() =>
+        expect(mockAddWarning).toHaveBeenCalledWith(
+          expect.objectContaining({ 'data-test-subj': 'saveVisualizationDatasetNotRunWarning' })
+        )
+      );
+      expect(savedExplore.save).not.toHaveBeenCalled();
+    });
+
+    it('saves nothing when the user cancels', async () => {
+      const savedExplore = existing();
+      withQuery({ query: LAST_RUN, editorText: 'fields @message' });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+      fireEvent.click(await screen.findByTestId('confirmModalCancelButton'));
+
+      expect(screen.queryByTestId('saveVisualizationUnrunEditConfirm')).toBeNull();
+      expect(savedExplore.save).not.toHaveBeenCalled();
+      expect(mockNavigateToWithEmbeddablePackage).not.toHaveBeenCalled();
+    });
+
+    it('never saves a query that a dataset or language change emptied, and says so', async () => {
+      const savedExplore = existing();
+      withQuery({ query: '', editorText: '' });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      await waitFor(() =>
+        expect(mockAddWarning).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'Not saved: the query is empty' })
+        )
+      );
+      expect(savedExplore.save).not.toHaveBeenCalled();
+      expect(mockNavigateToWithEmbeddablePackage).not.toHaveBeenCalled();
+    });
+
+    it('saves an empty query that is the one that ran (e.g. a PPL default query)', async () => {
+      const savedExplore = existing();
+      withQuery({ query: '', editorText: '', lastRun: '' });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      await waitFor(() => expect(savedExplore.save).toHaveBeenCalled());
+      expect(mockAddWarning).not.toHaveBeenCalled();
+    });
+
+    it("tells the save dialog of a new visualization about the editor's unrun edits", async () => {
+      withQuery({ query: LAST_RUN, editorText: 'fields @message' });
+
+      render(<SaveVisButton />);
+      fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+      await screen.findByTestId('save-vis-modal');
+      expect(mockSaveVisModalProps.unrunQueryEdit).toEqual({
+        savedQuery: LAST_RUN,
+        editorQuery: 'fields @message',
+      });
+    });
+
+    describe('on an OpenSearch dataset, as before', () => {
+      const PPL = 'source = logs | stats count() by status';
+
+      it('saves an existing visualization without asking about unrun edits', async () => {
+        const savedExplore = existing();
+        withQuery({
+          query: PPL,
+          editorText: `${PPL} | head 5`,
+          lastRun: PPL,
+          dataset: OPENSEARCH_DATASET,
+        });
+
+        render(<SaveVisButton />);
+        fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+        await waitFor(() => expect(savedExplore.save).toHaveBeenCalled());
+        expect(screen.queryByTestId('saveVisualizationUnrunEditConfirm')).toBeNull();
+      });
+
+      it('saves after a dataset change without a run', async () => {
+        const savedExplore = existing();
+        withQuery({
+          query: PPL,
+          editorText: PPL,
+          lastRun: PPL,
+          dataset: { id: 'logs-b', type: 'INDEX_PATTERN' },
+          lastRunDataset: OPENSEARCH_DATASET,
+        });
+
+        render(<SaveVisButton />);
+        fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+        await waitFor(() => expect(savedExplore.save).toHaveBeenCalled());
+        expect(mockAddWarning).not.toHaveBeenCalled();
+      });
+
+      it('saves and goes back with a query that a dataset change emptied', async () => {
+        mockOsdUrlStateStorageGet.mockReturnValue({ originatingApp: 'dashboards' });
+        const savedExplore = existing();
+        withQuery({ query: '', editorText: '', lastRun: PPL, dataset: OPENSEARCH_DATASET });
+
+        render(<SaveVisButton />);
+        expect(screen.getByTestId('saveVisualizationEditorButton')).toHaveTextContent(
+          'Save and back'
+        );
+        fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+        await waitFor(() => expect(mockNavigateToWithEmbeddablePackage).toHaveBeenCalled());
+        expect(savedExplore.save).toHaveBeenCalled();
+        expect(mockAddWarning).not.toHaveBeenCalled();
+      });
+
+      it('does not tell the save dialog of a new visualization about unrun edits', async () => {
+        withQuery({
+          query: PPL,
+          editorText: `${PPL} | head 5`,
+          lastRun: PPL,
+          dataset: OPENSEARCH_DATASET,
+        });
+
+        render(<SaveVisButton />);
+        fireEvent.click(screen.getByTestId('saveVisualizationEditorButton'));
+
+        await screen.findByTestId('save-vis-modal');
+        expect(mockSaveVisModalProps.unrunQueryEdit).toBeUndefined();
+      });
+    });
   });
 });

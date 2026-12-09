@@ -6,13 +6,18 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { WhereRow } from './where_row';
 import { WhereFilter } from './types';
+import { VisualBuilderContext, pplVisualBuilder } from './visual_builder_language';
+import { DurationFieldsContext, FieldLabelContext } from './field_labels';
 
 const fieldNames = ['response', 'service', 'bytes'];
 
 const fieldTypes: Record<string, string> = { response: 'number', bytes: 'number' };
 const getFieldType = (field: string): string | undefined => fieldTypes[field] ?? 'string';
 
-const renderRow = (filters: WhereFilter[] = [], typeOverride?: (field: string) => string) => {
+const renderRow = (
+  filters: WhereFilter[] = [],
+  typeOverride?: (field: string) => string | undefined
+) => {
   const dispatch = jest.fn();
   const getValues = jest.fn().mockResolvedValue(['200', '404', '500']);
   const utils = render(
@@ -122,6 +127,54 @@ describe('WhereRow', () => {
       screen.queryByTestId('pplBuilderFilterOperatorOption-is_between-0')
     ).not.toBeInTheDocument();
     expect(screen.getByTestId('pplBuilderFilterOperatorOption-is_one_of-0')).toBeInTheDocument();
+  });
+
+  it('offers every operator, the between ones too, for an untyped field from getFields', () => {
+    render(
+      <WhereRow
+        filters={[{ id: 'f1', field: 'duration', operator: 'is', values: ['900'] }]}
+        fieldNames={['duration']}
+        getFieldType={() => undefined}
+        isUntypedSourceField={(field) => field === 'duration'}
+        getValues={jest.fn().mockResolvedValue([])}
+        dispatch={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderFilterOperator-0'));
+    expect(screen.getByTestId('pplBuilderFilterOperatorOption-is_between-0')).toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderFilterOperatorOption-is_one_of-0')).toBeInTheDocument();
+  });
+
+  it('keeps a dataset field without a type on the string operators, as before', () => {
+    renderRow([{ id: 'f1', field: 'duration', operator: 'is', values: ['900'] }], () => undefined);
+    fireEvent.click(screen.getByTestId('pplBuilderFilterOperator-0'));
+    expect(
+      screen.queryByTestId('pplBuilderFilterOperatorOption-is_between-0')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('pplBuilderFilterOperatorOption-is_one_of-0')).toBeInTheDocument();
+  });
+
+  it("starts a new filter with the language's first operator when it doesn't offer `is`", () => {
+    const dispatch = jest.fn();
+    render(
+      <VisualBuilderContext.Provider
+        value={{ ...pplVisualBuilder, filterOperators: ['is_one_of', 'exists'] }}
+      >
+        <WhereRow
+          filters={[]}
+          fieldNames={fieldNames}
+          getFieldType={getFieldType}
+          getValues={jest.fn().mockResolvedValue([])}
+          dispatch={dispatch}
+        />
+      </VisualBuilderContext.Provider>
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderAddFilter'));
+    fireEvent.click(screen.getByTestId('pplBuilderFilterFieldOption-service'));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'ADD_FILTER',
+      filter: { field: 'service', operator: 'is_one_of', values: [] },
+    });
   });
 
   it('changes the operator from the popover and preserves the value within the same arity', () => {
@@ -312,5 +365,185 @@ describe('WhereRow', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe("for a source that can't suggest values", () => {
+    const renderTyped = (filters: WhereFilter[]) => {
+      const dispatch = jest.fn();
+      const getValues = jest.fn().mockResolvedValue(['200']);
+      const utils = render(
+        <VisualBuilderContext.Provider value={{ ...pplVisualBuilder, valueSuggestions: false }}>
+          <WhereRow
+            filters={filters}
+            fieldNames={fieldNames}
+            getFieldType={stringType}
+            getValues={getValues}
+            dispatch={dispatch}
+          />
+        </VisualBuilderContext.Provider>
+      );
+      return { ...utils, dispatch, getValues };
+    };
+
+    it('takes a single value in a text box, without a suggestion dropdown', () => {
+      const { dispatch, getValues } = renderTyped([
+        { id: 'f1', field: 'service', operator: 'is', values: [] },
+      ]);
+      const input = screen.getByTestId('pplBuilderFilterValue-0');
+      expect(input.tagName).toBe('INPUT');
+      fireEvent.change(input, { target: { value: 'auth' } });
+      expect(dispatch).toHaveBeenLastCalledWith({
+        type: 'SET_FILTER',
+        index: 0,
+        filter: { values: ['auth'] },
+      });
+      expect(getValues).not.toHaveBeenCalled();
+    });
+
+    it('takes several values as comma-separated text and keeps the text as typed', () => {
+      const { dispatch } = renderTyped([
+        { id: 'f1', field: 'service', operator: 'is_one_of', values: [] },
+      ]);
+      const input = screen.getByTestId('pplBuilderFilterValues-0') as HTMLInputElement;
+      expect(input.tagName).toBe('INPUT');
+      fireEvent.change(input, { target: { value: 'auth, web,' } });
+      expect(dispatch).toHaveBeenLastCalledWith({
+        type: 'SET_FILTER',
+        index: 0,
+        filter: { values: ['auth', 'web'] },
+      });
+      // The trailing comma stays while typing, though no value follows it yet.
+      expect(input.value).toBe('auth, web,');
+    });
+
+    it('shows the values a filter already has', () => {
+      renderTyped([{ id: 'f1', field: 'service', operator: 'is_one_of', values: ['a', 'b'] }]);
+      expect((screen.getByTestId('pplBuilderFilterValues-0') as HTMLInputElement).value).toBe(
+        'a, b'
+      );
+    });
+  });
+});
+
+describe('a filter satisfied by any of several conditions', () => {
+  it('is one chip showing each condition, that can only be removed', () => {
+    const dispatch = jest.fn();
+    render(
+      <WhereRow
+        filters={[
+          {
+            id: 'f',
+            field: 'severityText',
+            operator: 'is_one_of',
+            values: ['ERROR', 'Error', 'error', 'FATAL'],
+            orWith: [{ field: 'severityNumber', operator: 'is_between', values: ['17', ''] }],
+          },
+        ]}
+        fieldNames={['severityText', 'severityNumber']}
+        getFieldType={() => 'string'}
+        getValues={async () => []}
+        dispatch={dispatch}
+      />
+    );
+    const chip = screen.getByTestId('pplBuilderFilterOr-0');
+    expect(chip).toHaveTextContent('severityText');
+    expect(chip).toHaveTextContent('ERROR, Error +2');
+    expect(chip).toHaveTextContent('or');
+    expect(chip).toHaveTextContent('severityNumber');
+    expect(chip).toHaveTextContent('≥ 17');
+    expect(screen.queryByTestId('pplBuilderFilterField-0')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pplBuilderRemoveFilter-0'));
+    expect(dispatch).toHaveBeenCalledWith({ type: 'REMOVE_FILTER', index: 0 });
+  });
+});
+
+describe('a duration filter that came from Code', () => {
+  it('is not rewritten by tabbing through it', () => {
+    const dispatch = jest.fn();
+    render(
+      <DurationFieldsContext.Provider value={new Set(['durationInNanos'])}>
+        <WhereRow
+          filters={[
+            // 1.234567 ms: shown rounded, as 1.235ms, which would read back as 1235000.
+            { id: 'f', field: 'durationInNanos', operator: 'is_between', values: ['1234567', ''] },
+          ]}
+          fieldNames={['durationInNanos']}
+          getFieldType={() => 'number'}
+          getValues={async () => []}
+          dispatch={dispatch}
+        />
+      </DurationFieldsContext.Provider>
+    );
+    const from = screen.getByTestId('pplBuilderFilterRangeFrom-0');
+    fireEvent.focus(from);
+    fireEvent.blur(from);
+    expect(dispatch).not.toHaveBeenCalled();
+    fireEvent.change(from, { target: { value: '2ms' } });
+    fireEvent.blur(from);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'SET_FILTER',
+      index: 0,
+      filter: { values: ['2000000', ''] },
+    });
+  });
+});
+
+describe('a value picker whose values could not be loaded', () => {
+  it('says so, with a retry, instead of "Type a value"', async () => {
+    const getValues = jest.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(['200']);
+    render(
+      <WhereRow
+        filters={[{ id: 'f', field: 'service', operator: 'is_one_of', values: [] }]}
+        fieldNames={['service']}
+        getFieldType={() => 'string'}
+        getValues={getValues}
+        dispatch={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderFilterValues-0'));
+    expect(await screen.findByTestId('pplBuilderMenuError')).toHaveTextContent(
+      "Couldn't load values."
+    );
+    fireEvent.click(screen.getByTestId('pplBuilderMenuRetry'));
+    expect(await screen.findByTestId('pplBuilderFilterValueOption-0-200')).toBeInTheDocument();
+    expect(screen.queryByTestId('pplBuilderMenuError')).not.toBeInTheDocument();
+  });
+});
+
+describe('an "or" filter whose conditions are on two names for the same thing', () => {
+  it('shows them as one entry, not the same text twice', () => {
+    render(
+      <WhereRow
+        filters={[
+          {
+            id: 'f',
+            field: 'status.code',
+            operator: 'is',
+            values: ['2'],
+            orWith: [
+              { field: 'http.new', operator: 'is_between', values: ['500', '600'] },
+              { field: 'http.old', operator: 'is_between', values: ['500', '600'] },
+            ],
+          },
+        ]}
+        fieldNames={['status.code', 'http.new', 'http.old']}
+        getFieldType={() => 'number'}
+        getValues={async () => []}
+        dispatch={jest.fn()}
+      />,
+      {
+        wrapper: ({ children }) => (
+          <FieldLabelContext.Provider
+            value={(field: string) => (field.startsWith('http.') ? 'HTTP status code' : field)}
+          >
+            {children}
+          </FieldLabelContext.Provider>
+        ),
+      }
+    );
+    const chip = screen.getByTestId('pplBuilderFilterOr-0');
+    expect(chip.textContent?.match(/HTTP status code/g)).toHaveLength(1);
+    expect(chip).toHaveTextContent('HTTP status code (any of 2 names)');
+    expect(chip).toHaveTextContent('500 – 600');
   });
 });

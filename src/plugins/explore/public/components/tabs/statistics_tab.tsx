@@ -12,20 +12,48 @@ import {
   RIGHT_ALIGNMENT,
 } from '@elastic/eui';
 import { createPortal } from 'react-dom';
+import { useSelector } from 'react-redux';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 import { ActionBar } from './action_bar/action_bar';
+import { RootState } from '../../application/utils/state_management/store';
 import { useTabResults } from '../../application/utils/hooks/use_tab_results';
+import { QueryWarningsCallout } from '../data_table/query_warnings_callout';
+import { RunningResultCallout } from '../streaming/running_result_callout';
+import { useFlavorId } from '../../helpers/use_flavor_id';
+import { ExploreFlavor } from '../../../common';
+import { formatSpanDuration } from '../../application/pages/traces/trace_details/public/utils/helper_functions';
+import {
+  ColumnUnit,
+  columnHeader,
+  columnUnit,
+  numberOf,
+  orderColumns,
+  queryHasSort,
+  rankRows,
+} from './trace_statistics';
 
 const STATISTICS_PAGE_SIZE = 100;
 
+const renderTraceValue = (unit: ColumnUnit) => (value: unknown) => {
+  const number = numberOf(value);
+  if (number === undefined) return <>{String(value ?? '')}</>;
+  if (unit === 'percent') {
+    return <span title={String(number)}>{`${Number(number.toFixed(2)).toLocaleString()}%`}</span>;
+  }
+  const nanos = unit === 'ms' ? number * 1e6 : number;
+  const raw = unit === 'ms' ? `${number.toLocaleString()} ms` : `${number.toLocaleString()} ns`;
+  return <span title={raw}>{formatSpanDuration(nanos)}</span>;
+};
+
 export const StatisticsTab = React.memo(() => {
-  const [itemIdToExpandedRowMap, setItemIdToExpandedRowMap] = useState<Record<string, JSX.Element>>(
-    {}
-  );
+  // Ids only: the details are rendered from the current row, whose values a streamed query updates.
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const { results } = useTabResults();
+  const isTracesFlavor = useFlavorId() === ExploreFlavor.Traces;
+  const queryText = useSelector((state: RootState) => state.query.query);
 
   useEffect(() => {
     setSlot(document.getElementById(EXPLORE_ACTION_BAR_SLOT_ID));
@@ -37,15 +65,12 @@ export const StatisticsTab = React.memo(() => {
   }, []);
 
   const toggleDetails = useCallback((item: { id: string }) => {
-    const { id, ...rest } = item;
-    setItemIdToExpandedRowMap((prev) => {
-      const next = { ...prev };
-      if (next[id]) {
-        delete next[id];
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) {
+        next.delete(item.id);
       } else {
-        next[id] = (
-          <EuiCodeBlock language="json">{JSON.stringify(rest, undefined, 2)}</EuiCodeBlock>
-        );
+        next.add(item.id);
       }
       return next;
     });
@@ -56,14 +81,17 @@ export const StatisticsTab = React.memo(() => {
     if (results) {
       const schema = results.fieldSchema || [];
 
-      for (const { name } of schema) {
-        if (name) {
-          cols.push({
-            name,
-            field: name,
-            truncateText: true,
-          });
-        }
+      const names = schema.map(({ name }) => name).filter(Boolean) as string[];
+      // On the Traces page the stats are a trace view: group key first, plain names, durations
+      // as durations.
+      for (const name of isTracesFlavor ? orderColumns(names) : names) {
+        const unit = isTracesFlavor ? columnUnit(name) : undefined;
+        cols.push({
+          name: isTracesFlavor ? columnHeader(name) : name,
+          field: name,
+          truncateText: true,
+          ...(unit ? { render: renderTraceValue(unit) } : {}),
+        });
       }
       cols.push({
         align: RIGHT_ALIGNMENT,
@@ -75,14 +103,14 @@ export const StatisticsTab = React.memo(() => {
               e.stopPropagation();
               toggleDetails(item);
             }}
-            aria-label={itemIdToExpandedRowMap[item.id] ? 'Collapse' : 'Expand'}
-            iconType={itemIdToExpandedRowMap[item.id] ? 'arrowUp' : 'arrowDown'}
+            aria-label={expandedIds.has(item.id) ? 'Collapse' : 'Expand'}
+            iconType={expandedIds.has(item.id) ? 'arrowUp' : 'arrowDown'}
           />
         ),
       });
     }
     return cols;
-  }, [itemIdToExpandedRowMap, results, toggleDetails]);
+  }, [expandedIds, isTracesFlavor, results, toggleDetails]);
 
   const rows = useMemo(() => {
     if (results) {
@@ -100,10 +128,27 @@ export const StatisticsTab = React.memo(() => {
         }
         return transformedRow;
       });
-      return transformedData;
+      // The worst offender first, unless the query orders its own rows.
+      return isTracesFlavor
+        ? rankRows(
+            transformedData,
+            orderColumns(schema.map(({ name }) => name).filter(Boolean) as string[]),
+            queryHasSort(queryText)
+          )
+        : transformedData;
     }
     return [];
-  }, [results]);
+  }, [results, isTracesFlavor, queryText]);
+
+  const itemIdToExpandedRowMap = useMemo(() => {
+    const map: Record<string, JSX.Element> = {};
+    for (const { id, ...rest } of rows) {
+      if (expandedIds.has(id)) {
+        map[id] = <EuiCodeBlock language="json">{JSON.stringify(rest, undefined, 2)}</EuiCodeBlock>;
+      }
+    }
+    return map;
+  }, [expandedIds, rows]);
 
   const pagination = useMemo(
     () => ({
@@ -135,6 +180,8 @@ export const StatisticsTab = React.memo(() => {
   return (
     <div className="explore-statistic-tab tab-container">
       {slot && createPortal(<ActionBar />, slot)}
+      <QueryWarningsCallout warnings={results?.warnings ?? []} />
+      <RunningResultCallout />
       <EuiBasicTable
         className="exploreStatisticTable"
         items={pageOfItems}

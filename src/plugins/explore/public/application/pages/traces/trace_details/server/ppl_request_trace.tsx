@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { DataPublicPluginStart } from '../../../../../../../data/public';
-import { Dataset } from '../../../../../../../data/common';
+import { Dataset, spanPatternMatchesMultipleTemplates } from '../../../../../../../data/common';
 import {
   PPLService,
   PPLQueryParams,
@@ -12,8 +12,17 @@ import {
   executePPLQuery,
 } from './ppl_request_helpers';
 
+/**
+ * `| dedup spanId` when the dataset's pattern matches both the v1 and v2 span indices (e.g. the
+ * `otel-v*-apm-span-*` fallback), where Data Prepper writing to both returns each span twice. A
+ * spanId is unique within a trace. Other datasets get no clause: dedup would stop `head` from
+ * being pushed down on the v2 PPL engine and would fail on schemas without a `spanId` field.
+ */
+export const spanDedupClause = (title: string | undefined): string =>
+  spanPatternMatchesMultipleTemplates(title) ? ' | dedup spanId' : '';
+
 export interface PPLQueryParamsWithFilters extends PPLQueryParams {
-  filters?: Array<{ field: string; value: any }>;
+  filters?: Array<{ field: string; value: any; operator?: '=' | '!=' }>;
 }
 
 export interface PPLSpanQueryParams {
@@ -33,16 +42,17 @@ export class TracePPLService extends PPLService {
     dataset: Dataset,
     traceId: string,
     limit: number,
-    filters: Array<{ field: string; value: any }> = []
+    filters: Array<{ field: string; value: any; operator?: '=' | '!=' }> = []
   ): string {
     let query = `source = ${dataset.title} | where traceId = "${traceId}"`;
 
     filters.forEach((filter) => {
       const escapedValue = escapePPLValue(filter.value);
-      query += ` | where ${filter.field} = ${escapedValue}`;
+      const operator = filter.operator === '!=' ? '!=' : '=';
+      query += ` | where ${filter.field} ${operator} ${escapedValue}`;
     });
 
-    query += ` | head ${limit}`;
+    query += `${spanDedupClause(dataset.title)} | head ${limit}`;
     return query;
   }
 
@@ -86,7 +96,7 @@ export class TracePPLService extends PPLService {
 
     try {
       // Construct the PPL query to filter by trace ID and span ID using the dataset title
-      const pplQuery = `source = ${dataset.title} | where traceId = "${traceId}" | where spanId = "${spanId}" | head ${limit}`;
+      const pplQuery = `source = ${dataset.title} | where traceId = "${traceId}" | where spanId = "${spanId}"${spanDedupClause(dataset.title)} | head ${limit}`;
 
       const queryRequest = buildPPLQueryRequest(dataset, pplQuery);
       return await executePPLQuery(this.dataService, queryRequest);

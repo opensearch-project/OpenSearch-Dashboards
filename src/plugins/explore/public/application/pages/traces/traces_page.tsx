@@ -5,10 +5,10 @@
 
 import '../explore_page.scss';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { EuiErrorBoundary, EuiPage, EuiPageBody } from '@elastic/eui';
 import { AppMountParameters, HeaderVariant } from 'opensearch-dashboards/public';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { i18n } from '@osd/i18n';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../../types';
@@ -17,13 +17,15 @@ import { useInitialQueryExecution } from '../../utils/hooks/use_initial_query_ex
 import { useUrlStateSync } from '../../utils/hooks/use_url_state_sync';
 import { useTimefilterSubscription } from '../../utils/hooks/use_timefilter_subscription';
 import { useHeaderVariants } from '../../utils/hooks/use_header_variants';
-import { NewExperienceBanner } from '../../../components/experience_banners/new_experience_banner';
 import { BottomContainer } from '../../../components/container/bottom_container';
 import { ResizableQueryContainer } from '../../../components/container/resizable_query_container';
 import { TopNav } from '../../../components/top_nav/top_nav';
 import { useInitPage } from '../../../application/utils/hooks/use_page_initialization';
 import { EXPLORE_PATTERNS_TAB_ID, EXPLORE_VISUALIZATION_TAB_ID } from '../../../../common';
 import { setActiveTab } from '../../utils/state_management/slices';
+import { selectDataset } from '../../utils/state_management/selectors';
+import { LogsQueryPanel } from '../logs/logs_query_panel';
+import { TRACES_PROFILE } from '../logs/ppl_builder/profile';
 import { TraceFlyout } from './trace_flyout/trace_flyout';
 import { TraceFlyoutProvider } from './trace_flyout/trace_flyout_context';
 /**
@@ -69,6 +71,12 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   useTimefilterSubscription(services);
   useHeaderVariants(services, HeaderVariant.APPLICATION);
 
+  const queryBuilderEnabled = Boolean(services.capabilities?.explore?.tracesQueryBuilderEnabled);
+  // Keyed on dataset id below to remount the builder panel on dataset switch, discarding stale draft state.
+  const dataset = useSelector(selectDataset);
+  // The builder reports its live mode up so the container can size the panel to it.
+  const [isBuilderCodeMode, setIsBuilderCodeMode] = useState(true);
+
   return (
     <EuiErrorBoundary>
       <TraceFlyoutProvider>
@@ -76,9 +84,21 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
           <EuiPage className="explore-layout" paddingSize="none" grow={false}>
             <EuiPageBody className="explore-layout__page-body">
               <TopNav setHeaderActionMenu={setHeaderActionMenu} savedExplore={savedExplore} />
-              <NewExperienceBanner />
 
-              <ResizableQueryContainer queryPanel={<QueryPanel />}>
+              <ResizableQueryContainer
+                queryPanel={
+                  queryBuilderEnabled ? (
+                    <LogsQueryPanel
+                      key={dataset?.id}
+                      onModeChange={setIsBuilderCodeMode}
+                      builderProfile={TRACES_PROFILE}
+                    />
+                  ) : (
+                    <QueryPanel />
+                  )
+                }
+                builderActive={queryBuilderEnabled && !isBuilderCodeMode}
+              >
                 {/* Main content area with resizable panels under QueryPanel */}
                 <BottomContainer />
               </ResizableQueryContainer>

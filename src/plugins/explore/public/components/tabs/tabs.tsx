@@ -6,7 +6,7 @@
 import { i18n } from '@osd/i18n';
 import './tabs.scss';
 import { useCallback, useMemo } from 'react';
-import { EuiFlexGroup, EuiFlexItem, EuiTab, EuiTabs } from '@elastic/eui';
+import { EuiCallOut, EuiFlexGroup, EuiFlexItem, EuiTab, EuiTabs } from '@elastic/eui';
 import { useDispatch, useSelector } from 'react-redux';
 import { setActiveTab } from '../../application/utils/state_management/slices';
 import { clearQueryStatusMapByKey } from '../../application/utils/state_management/slices';
@@ -22,14 +22,19 @@ import { RootState } from '../../application/utils/state_management/store';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ErrorGuard } from './error_guard/error_guard';
 import {
+  EXPLORE_LOGS_TAB_ID,
   EXPLORE_PATTERNS_TAB_ID,
   EXPLORE_FIELD_STATS_TAB_ID,
   EXPLORE_METRICS_EXPLORE_TAB_ID,
+  EXPLORE_STATISTICS_TAB_ID,
 } from '../../../common';
 import { DEFAULT_DATA } from '../../../../data/common';
 import { DiscoverUninitialized } from '../../application/legacy/discover/application/components/uninitialized/uninitialized';
+import { useExplicitRunEmptyState } from '../../application/utils/use_explicit_run_empty_state';
 import { DiscoverNoResults } from '../../application/legacy/discover/application/components/no_results/no_results';
+import { LoadingSpinner } from '../../application/legacy/discover/application/components/loading_spinner/loading_spinner';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
+import { useIsNonTimeSeries } from '../../helpers/use_displayed_columns';
 import { useDatasetContext } from '../../application/context';
 import { useMetricsPageMode } from '../../application/pages/metrics/metrics_page_mode_context';
 import {
@@ -50,8 +55,29 @@ export const ExploreTabs = () => {
   const activeTabId = useSelector(selectActiveTab);
   const { dataset } = useDatasetContext();
   const metricsPageMode = useMetricsPageMode();
+  // Non-time-series mode: the dataset has no time field, or the query's source lacks the
+  // dataset's time field (e.g. a lookup). Drives the tab-set mode swap below.
+  const isNonTimeSeries = useIsNonTimeSeries();
+  // Results kept from the previous selection (see the dataset change middleware).
+  const isSelectionStale = useSelector((state: RootState) => !!state.queryEditor.isSelectionStale);
   const status = useSelector((state: RootState) => {
     return state.queryEditor.overallQueryStatus.status || QueryExecutionStatus.UNINITIALIZED;
+  });
+  const queryStatusMap = useSelector((state: RootState) => state.queryEditor.queryStatusMap);
+  // The tab panel's "Start searching" state, the same as the results panel's: an explicit-run
+  // dataset gets the Update copy and runs the editor's text (Metrics renders the tabs in this
+  // state); any other dataset runs the committed query for the tab.
+  const explicitRunEmptyState = useExplicitRunEmptyState(() => {
+    if (services) {
+      dispatch(
+        // @ts-expect-error TS2345 TODO(ts-error): fixme
+        executeTabQuery({
+          services,
+          cacheKey: defaultPrepareQueryString(query),
+          queryString: defaultPrepareQueryString(query),
+        })
+      );
+    }
   });
 
   const onTabClick = useCallback(
@@ -66,7 +92,9 @@ export const ExploreTabs = () => {
       // An empty key means the tab cannot build a query yet.
       if (!newTabCacheKey) return;
 
-      const needsExecution = !results[newTabCacheKey];
+      const needsExecution =
+        !results[newTabCacheKey] &&
+        queryStatusMap[newTabCacheKey]?.status !== QueryExecutionStatus.LOADING;
 
       if (needsExecution) {
         dispatch(clearQueryStatusMapByKey(newTabCacheKey));
@@ -80,12 +108,12 @@ export const ExploreTabs = () => {
         );
       }
     },
-    [query, results, dispatch, services]
+    [query, results, queryStatusMap, dispatch, services]
   );
 
   const filteredTabs = useMemo(() => {
     if (flavorId == null) return [];
-    return registryTabs.filter((registryTab) => {
+    const tabs = registryTabs.filter((registryTab) => {
       const registeredFlavor = registryTab.flavor.includes(flavorId);
       const isPatternsTab = registryTab.id === EXPLORE_PATTERNS_TAB_ID;
       const isFieldStatsTab = registryTab.id === EXPLORE_FIELD_STATS_TAB_ID;
@@ -114,7 +142,30 @@ export const ExploreTabs = () => {
       }
       return registeredFlavor;
     });
-  }, [flavorId, registryTabs, query, metricsPageMode]);
+
+    if (!isNonTimeSeries) return tabs;
+
+    // Non-time-series mode: when the results have no usable time field (a dataset without one, or
+    // a source such as a lookup lacking the dataset's time field), drop the tabs built around a
+    // timestamp: Logs (time column, histogram, time-sorted documents) and Patterns. Visualization
+    // and the rest render from the result schema, so they stay. The Statistics surface (a
+    // schema-driven table) takes over as the results table and is relabeled "Query Results" only
+    // in this mode.
+    const nonTimeSeriesTabs = tabs
+      .filter((tab) => tab.id !== EXPLORE_LOGS_TAB_ID && tab.id !== EXPLORE_PATTERNS_TAB_ID)
+      .map((tab) =>
+        tab.id === EXPLORE_STATISTICS_TAB_ID
+          ? {
+              ...tab,
+              label: i18n.translate('explore.queryResultsTab.label', {
+                defaultMessage: 'Query Results',
+              }),
+            }
+          : tab
+      );
+    // Never leave the tab bar empty: fall back to the normal list.
+    return nonTimeSeriesTabs.length > 0 ? nonTimeSeriesTabs : tabs;
+  }, [flavorId, registryTabs, query, metricsPageMode, isNonTimeSeries]);
 
   const activeRegistryTab = useMemo(() => {
     return filteredTabs.find((tab) => tab.id === activeTabId) || filteredTabs[0];
@@ -124,26 +175,42 @@ export const ExploreTabs = () => {
     return null;
   }
 
+  const isActiveTabQueryLoading = () => {
+    let cacheKey: string;
+    try {
+      cacheKey = (activeRegistryTab.prepareQuery || defaultPrepareQueryString)(query);
+    } catch {
+      return false;
+    }
+    const tabStatus = cacheKey ? queryStatusMap[cacheKey] : undefined;
+    if (tabStatus?.status !== QueryExecutionStatus.LOADING) return false;
+    if (!results[cacheKey]) return true;
+    // A streamed aggregation publishes snapshots before its first row; until one arrives the tab
+    // would render its empty state. The Logs tab draws its own state for a stream with no rows.
+    const { streaming } = tabStatus;
+    return (
+      activeRegistryTab.id !== EXPLORE_LOGS_TAB_ID &&
+      Boolean(streaming?.isPolling) &&
+      !streaming?.rowsFetched
+    );
+  };
+
   const renderTabPanel = () => {
     const isMetricsExploreTab = activeRegistryTab.id === EXPLORE_METRICS_EXPLORE_TAB_ID;
 
     if (status === QueryExecutionStatus.UNINITIALIZED && !isMetricsExploreTab) {
       return (
         <DiscoverUninitialized
-          onRefresh={() => {
-            if (services) {
-              dispatch(
-                // @ts-expect-error TS2345 TODO(ts-error): fixme
-                executeTabQuery({
-                  services,
-                  cacheKey: defaultPrepareQueryString(query),
-                  queryString: defaultPrepareQueryString(query),
-                })
-              );
-            }
-          }}
+          onRefresh={explicitRunEmptyState.onRefresh}
+          requiresExplicitRun={explicitRunEmptyState.requiresExplicitRun}
         />
       );
+    }
+
+    // Each tab runs its own query, which can still be loading after the overall status has
+    // settled. Until it returns, the tab has nothing to show, so it would render as empty.
+    if (!isMetricsExploreTab && isActiveTabQueryLoading()) {
+      return <LoadingSpinner />;
     }
 
     if (status === QueryExecutionStatus.NO_RESULTS && !isMetricsExploreTab) {
@@ -158,9 +225,23 @@ export const ExploreTabs = () => {
     }
 
     return (
-      <ErrorGuard registryTab={activeRegistryTab}>
-        <activeRegistryTab.component />
-      </ErrorGuard>
+      <>
+        {isSelectionStale && (
+          <EuiCallOut
+            size="s"
+            iconType="clock"
+            className="exploreTabs__staleSelectionCallout"
+            data-test-subj="exploreStaleSelectionCallout"
+            title={i18n.translate('explore.tabs.staleSelectionCallout', {
+              defaultMessage:
+                'Results are from the previous selection. Run the query to update them.',
+            })}
+          />
+        )}
+        <ErrorGuard registryTab={activeRegistryTab}>
+          <activeRegistryTab.component />
+        </ErrorGuard>
+      </>
     );
   };
 
@@ -187,10 +268,10 @@ export const ExploreTabs = () => {
             ))}
           </EuiTabs>
         </EuiFlexItem>
-        <EuiFlexItem>
-          <div id={EXPLORE_ACTION_BAR_SLOT_ID} />
-        </EuiFlexItem>
       </EuiFlexGroup>
+      {/* The results summary and table actions get their own row beneath the tab strip so they
+          read as controls for the table below rather than as part of the tab navigation. */}
+      <div id={EXPLORE_ACTION_BAR_SLOT_ID} className="exploreTabs__actionBar" />
       <div role="tabpanel" className="exploreTabs__tabPanel">
         {renderTabPanel()}
       </div>

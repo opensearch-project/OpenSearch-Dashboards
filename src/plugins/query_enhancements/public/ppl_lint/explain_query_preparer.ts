@@ -5,6 +5,7 @@
 
 import type { PrepareExplainQuery } from '@osd/monaco';
 import { DataPublicPluginStart, IIndexPattern, Query, UI_SETTINGS } from '../../../data/public';
+import { isPPLMultiDatasetQuery, prependPPLDatasetSource } from '../../../data/common';
 import { IUiSettingsClient } from '../../../../core/public';
 import { isPPLSearchQuery } from '../../common';
 import { PPLFilterUtils } from '../search/filters';
@@ -26,53 +27,17 @@ interface PreparerServices {
 }
 
 /**
- * Backtick-wrap an unquoted source clause for INDEXES / INDEX_PATTERN datasets,
- * mirroring the `hasSource` branch of explore's `addPPLSourceClause`
- * (get_query_with_source.ts — the canonical copy; kept in sync by hand because
- * query_enhancements cannot depend on the explore plugin). Only the pre-pipe
- * prefix is rewritten, so field comparisons like `| where source=prod` are
- * untouched. Without this, an already-sourced query would explain unquoted
- * while the host executes it backtick-wrapped (sql#4444/#4445).
+ * Prepend `source = <dataset>` to a query that does not already name its data, with the same rules
+ * as explore's `addPPLSourceClause` (both call `prependPPLDatasetSource`), so a leading-pipe query
+ * (`| where ...`) explains against a real source and an already-sourced, `multisearch`, `union`,
+ * `describe` or `show` query explains as the host runs it. INDEXES / INDEX_PATTERN datasets get
+ * backtick-quoted sources (sql#4444/#4445), matching the host.
  */
-function backtickWrapSource(queryString: string): string {
-  const pipeIndex = queryString.indexOf('|');
-  const prefix = pipeIndex === -1 ? queryString : queryString.slice(0, pipeIndex);
-  const suffix = pipeIndex === -1 ? '' : queryString.slice(pipeIndex);
-  const updatedPrefix = prefix.replace(
-    /(\bsource\s*=\s*)(`[^`]+`|[^\s|,]+(?:\s*,\s*[^\s|,]+)*,?)/i,
-    (_match, srcPrefix, sourceValue) => {
-      if (sourceValue.includes('`')) return _match;
-      // Unquoted — normalize commas and wrap in backticks
-      const normalizedSource = sourceValue.replace(/\s*,\s*/g, ',');
-      return `${srcPrefix}\`${normalizedSource}\``;
-    }
-  );
-  return updatedPrefix + suffix;
-}
-
-/**
- * Prepend `source = <dataset>` to a query that does not already have a source,
- * mirroring the editor-seed / `getInitialQueryString` behavior so a leading-pipe
- * query (`| where ...`) explains against a real source. `describe`/`show` are
- * returned unchanged. INDEXES / INDEX_PATTERN dataset titles are backtick-wrapped
- * (sql#4444/#4445), matching the host source clause — including an existing
- * unquoted source clause, which the host also rewrites before executing.
- */
-function prependSource(raw: string, dataset: Query['dataset']): string {
-  const lower = raw.toLowerCase();
-  const hasSource = /^[^|]*\bsource\s*=/.test(lower);
-  const hasDescribe = /^\s*describe\s+/.test(lower);
-  const hasShow = /^\s*show\s+/.test(lower);
-  const isIndexDataset =
-    dataset !== undefined && INDEX_PATTERN_DATASET_TYPES.includes(dataset.type);
-  if (hasSource) {
-    return isIndexDataset ? backtickWrapSource(raw) : raw;
-  }
-  if (hasDescribe || hasShow || !dataset?.title) {
-    return raw;
-  }
-  const title = isIndexDataset ? `\`${dataset.title}\`` : dataset.title;
-  return raw.trim() === '' ? `source = ${title}` : `source = ${title} ${raw}`;
+function prependSource(rawQuery: string, dataset: Query['dataset']): string {
+  return prependPPLDatasetSource(rawQuery, {
+    title: dataset?.title || undefined,
+    quoteIdentifiers: dataset !== undefined && INDEX_PATTERN_DATASET_TYPES.includes(dataset.type),
+  });
 }
 
 /**
@@ -104,8 +69,10 @@ export function createExplainQueryPreparer(services: PreparerServices): PrepareE
     const dataset = currentQuery.dataset;
     const withSource = prependSource(raw, dataset);
 
-    // Non-search queries (describe/show) never get filters, mirroring buildQuery.
-    if (!isPPLSearchQuery({ ...currentQuery, query: withSource })) {
+    // Non-search queries (describe/show) never get filters, mirroring buildQuery. multisearch and
+    // union get only the time filter, in each of their datasets.
+    const isSearch = isPPLSearchQuery({ ...currentQuery, query: withSource });
+    if (!isSearch && !isPPLMultiDatasetQuery(withSource)) {
       return { query: withSource, cacheKey: withSource, injectedWhereCount: 0 };
     }
 
@@ -114,7 +81,7 @@ export function createExplainQueryPreparer(services: PreparerServices): PrepareE
     // Dashboard filters — only in a filter-manager app (e.g. dashboards).
     const appId = getAppId();
     let stableQuery = withSource;
-    if (appId && FILTER_MANAGER_SUPPORTED_APP_NAMES.includes(appId)) {
+    if (isSearch && appId && FILTER_MANAGER_SUPPORTED_APP_NAMES.includes(appId)) {
       const filters = data.query.filterManager.getFilters();
       const indexPattern: IIndexPattern | undefined = dataset?.title
         ? data.indexPatterns.getByTitle(dataset.title, true)

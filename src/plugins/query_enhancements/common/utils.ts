@@ -7,7 +7,13 @@ import { Query } from 'src/plugins/data/common';
 import { from, timer } from 'rxjs';
 import { filter, mergeMap, take, takeWhile } from 'rxjs/operators';
 import { stringify } from '@osd/std';
-import { DEFAULT_DATA, getHighlightRequest } from '../../data/common';
+import moment from 'moment';
+import {
+  DEFAULT_DATA,
+  getHighlightRequest,
+  getPPLFirstCommand,
+  OSD_FIELD_TYPES,
+} from '../../data/common';
 import {
   EnhancedFetchContext,
   QueryAggConfig,
@@ -16,30 +22,17 @@ import {
 } from './types';
 import { API } from './constants';
 
-export const formatDate = (dateString: string) => {
-  const date = new Date(dateString);
-  return (
-    date.getFullYear() +
-    '-' +
-    ('0' + (date.getMonth() + 1)).slice(-2) +
-    '-' +
-    ('0' + date.getDate()).slice(-2) +
-    ' ' +
-    ('0' + date.getHours()).slice(-2) +
-    ':' +
-    ('0' + date.getMinutes()).slice(-2) +
-    ':' +
-    ('0' + date.getSeconds()).slice(-2) +
-    '.' +
-    ('00' + date.getMilliseconds()).slice(-3)
-  );
-};
-
 export const getFields = (rawResponse: any) => {
   return rawResponse.data.schema?.map((field: any, index: any) => ({
     ...field,
     values: rawResponse.data.datarows?.map((row: any) => row[index]),
   }));
+};
+
+// Date fields need special formatting in order for discover table formatter to render in the correct time zone
+export const formatFieldValue = (value: string | null | undefined, type: OSD_FIELD_TYPES) => {
+  if (type !== OSD_FIELD_TYPES.DATE || value == null) return value;
+  return moment.utc(value).format('YYYY-MM-DDTHH:mm:ss.SSSZ');
 };
 
 export const removeKeyword = (queryString: string | undefined) => {
@@ -86,8 +79,10 @@ export const fetch = (context: EnhancedFetchContext, query: Query, aggConfig?: Q
     aggConfig,
     pollQueryResultsParams: context.body?.pollQueryResultsParams,
     timeRange: context.body?.timeRange,
+    ...(context.body?.options && { options: context.body.options }),
     ...(highlight && { highlight }),
     ...(context.body?.queryId && { queryId: context.body.queryId }),
+    ...(context.body?.fetchSize && { fetchSize: context.body.fetchSize }),
   });
 
   return from(
@@ -233,7 +228,7 @@ export const isPPLSearchQuery = (
     return false;
   }
 
-  const string = query.query.toLowerCase().replace(/\s/g, '');
-
-  return string.startsWith('source=') || string.startsWith('searchsource=');
+  // Every form of the search command: `source=x`, `index=x`, `search source=x` and
+  // `search <expression> source=x`, after any leading comments.
+  return getPPLFirstCommand(query.query) === 'search';
 };

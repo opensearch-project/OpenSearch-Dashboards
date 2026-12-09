@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { buildPPL, builderReducer, compileWhereFilter, sortableColumns } from './build_ppl';
+import {
+  buildPPL,
+  builderReducer,
+  compileWhereFilter,
+  createBuilderReducer,
+  sortableColumns,
+} from './build_ppl';
 import { Aggregation, PPLBuilderState, WhereFilter, emptyState } from './types';
 
 const state = (over: Partial<PPLBuilderState>): PPLBuilderState => ({ ...emptyState(), ...over });
@@ -506,6 +512,22 @@ describe('builderReducer', () => {
     expect(next.sort).toEqual({ column: 'service', desc: true });
   });
 
+  it('clears a sort on a removed metric whose column the language names without parens', () => {
+    // A language naming its metric columns `<fn>_<n>`, e.g. `count_1`.
+    const reducer = createBuilderReducer((metric) => `${metric.fn}_1`);
+    let next = reducer(emptyState(), { type: 'ADD_AGGREGATION' });
+    next = reducer(next, { type: 'SET_GROUPBY_FIELDS', fields: ['service'] });
+    next = reducer(next, { type: 'SET_SORT', sort: { column: 'count_1', desc: true } });
+    next = reducer(next, { type: 'REMOVE_AGGREGATION', index: 0 });
+    expect(next.sort).toBeUndefined();
+
+    // A sort on a group-by field stays.
+    next = reducer(next, { type: 'ADD_AGGREGATION' });
+    next = reducer(next, { type: 'SET_SORT', sort: { column: 'service', desc: false } });
+    next = reducer(next, { type: 'REMOVE_AGGREGATION', index: 0 });
+    expect(next.sort).toEqual({ column: 'service', desc: false });
+  });
+
   it('adds a filter defaulting to an empty `is`', () => {
     const next = builderReducer(emptyState(), { type: 'ADD_FILTER' });
     expect(next.filters).toHaveLength(1);
@@ -547,5 +569,68 @@ describe('builderReducer', () => {
     next = builderReducer(next, { type: 'REMOVE_FILTER', index: 0 });
     expect(next.filters).toHaveLength(1);
     expect(next.filters[0].field).toBe('b');
+  });
+});
+
+describe('a filter any one of several conditions on different fields satisfies', () => {
+  it('joins them with OR, keeping a list or a range whole', () => {
+    expect(
+      compileWhereFilter({
+        id: 'f',
+        field: 'level',
+        operator: 'is_one_of',
+        values: ['ERROR', 'Error'],
+        orWith: [{ field: 'sev', operator: 'is_between', values: ['17', ''] }],
+      })
+    ).toBe("(`level` = 'ERROR' OR `level` = 'Error') OR `sev` >= 17");
+  });
+
+  it('is incomplete when one of the conditions is', () => {
+    expect(
+      compileWhereFilter({
+        id: 'f',
+        field: 'level',
+        operator: 'is',
+        values: ['x'],
+        orWith: [{ field: '', operator: 'is', values: ['y'] }],
+      })
+    ).toBeNull();
+  });
+});
+
+describe('a filter on alternate field names', () => {
+  const filter = (operator: any, values: string[], alternates = ['b.name']) => ({
+    id: 'f',
+    field: 'a.name',
+    operator,
+    values,
+    alternates,
+  });
+
+  it('holds when it holds for any name', () => {
+    expect(compileWhereFilter(filter('is_between', ['400', '500']))).toBe(
+      '(`a.name` >= 400 AND `a.name` < 500) OR (`b.name` >= 400 AND `b.name` < 500)'
+    );
+    expect(compileWhereFilter(filter('exists', []))).toBe(
+      'ISNOTNULL(`a.name`) OR ISNOTNULL(`b.name`)'
+    );
+    expect(compileWhereFilter(filter('is', ['x']))).toBe("`a.name` = 'x' OR `b.name` = 'x'");
+  });
+
+  it('holds for none of the names when it excludes', () => {
+    expect(compileWhereFilter(filter('not_exists', []))).toBe(
+      'ISNULL(`a.name`) AND ISNULL(`b.name`)'
+    );
+    expect(compileWhereFilter(filter('is_not', ['x']))).toBe("`a.name` != 'x' AND `b.name` != 'x'");
+  });
+
+  it('keeps a list as a unit inside the group', () => {
+    expect(compileWhereFilter(filter('is_one_of', ['x', 'y']))).toBe(
+      "(`a.name` = 'x' OR `a.name` = 'y') OR (`b.name` = 'x' OR `b.name` = 'y')"
+    );
+  });
+
+  it('is nothing until every name can be written', () => {
+    expect(compileWhereFilter(filter('is', []))).toBeNull();
   });
 });

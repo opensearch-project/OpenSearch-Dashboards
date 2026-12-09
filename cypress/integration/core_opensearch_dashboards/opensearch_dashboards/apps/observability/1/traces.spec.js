@@ -139,7 +139,234 @@ const traceTestSuite = () => {
       cy.getElementByTestId('exploreTabs')
         .find('.euiTab__content', 'Visualization')
         .should('exist');
-      cy.getElementByTestId('exploreTabs').find('.euiTab__content').should('have.length', 2);
+      // Statistics is where an aggregation (e.g. from the query builder) is shown.
+      cy.getElementByTestId('exploreTabs')
+        .contains('.euiTab__content', 'Statistics')
+        .should('exist');
+      cy.getElementByTestId('exploreTabs').find('.euiTab__content').should('have.length', 3);
+    });
+
+    describe('query builder', () => {
+      const switchToBuilder = () => {
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilder').should('be.visible');
+      };
+
+      it('toggles between Code and Builder', () => {
+        cy.getElementByTestId('exploreQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('exploreQueryPanelEditor').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('exploreQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+      });
+
+      it('adds a Where filter and runs it', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddFilter').click();
+        cy.getElementByTestId('pplBuilderFilterFieldOption-status.code')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderFilterValue-0').should('be.visible').type('2');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.osd.verifyResultsCount(2);
+      });
+
+      it('turns root spans only on and off, apart from the span kind', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderScope-server').click();
+        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        // The controls stand for the filters, so they are not shown again as chips.
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent("`parentSpanId` = ''");
+        verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        cy.getElementByTestId('pplBuilderScope-all').click();
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('exploreQueryPanelEditor')
+          .find('.view-line')
+          .should('not.contain.text', 'parentSpanId');
+      });
+
+      it('offers a scope for each span kind', () => {
+        switchToBuilder();
+        ['server', 'client', 'producer', 'consumer', 'internal'].forEach((kind) =>
+          cy.getElementByTestId(`pplBuilderScope-${kind}`).should('exist')
+        );
+        cy.getElementByTestId('pplBuilderScope-server').click();
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent("`kind` = 'SPAN_KIND_SERVER'");
+      });
+
+      it('picks a status in the Status row and runs it', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Error');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.osd.verifyResultsCount(2);
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2');
+      });
+
+      // Picks the first value a pinned dropdown offers, and returns its text.
+      const pickFirstPinnedValue = (id) => {
+        cy.getElementByTestId(`pplBuilderPinnedButton-${id}`).click();
+        return cy
+          .get(`[data-test-subj^="pplBuilderPinnedOption-${id}-"]`)
+          .first()
+          .should('be.visible')
+          .then(($option) => {
+            const text = $option.text().trim();
+            cy.wrap($option).click();
+            cy.get('body').type('{esc}');
+            return cy.wrap(text);
+          });
+      };
+
+      const expectSomeResults = () =>
+        cy
+          .getElementByTestId('discoverQueryRowsCount')
+          .scrollIntoView()
+          .should('be.visible')
+          .invoke('text')
+          .should('match', /^[1-9]/);
+
+      it('picks a service from the values in the data and runs it', () => {
+        switchToBuilder();
+        pickFirstPinnedValue('service').then((service) => {
+          cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+          cy.getElementByTestId('exploreQueryExecutionButton').click();
+          expectSomeResults();
+          cy.getElementByTestId('pplBuilderModeToggle-code').click();
+          verifyMonacoEditorContent(`\`resource.attributes.service.name\` = '${service}'`);
+        });
+      });
+
+      it('picks a span name from the values in the data and runs it', () => {
+        switchToBuilder();
+        pickFirstPinnedValue('spanName').then((name) => {
+          cy.getElementByTestId('exploreQueryExecutionButton').click();
+          expectSomeResults();
+          cy.getElementByTestId('pplBuilderModeToggle-code').click();
+          verifyMonacoEditorContent(`\`name\` = '${name}'`);
+        });
+      });
+
+      it('has Service, Span name and Status in one row', () => {
+        switchToBuilder();
+        ['service', 'spanName', 'status'].forEach((id) =>
+          cy.getElementByTestId(`pplBuilderPinned-${id}`).should('be.visible')
+        );
+      });
+
+      it('puts Where below the buttons, so they stay put as filters are added', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').then(($button) => {
+          const before = $button[0].getBoundingClientRect().top;
+          cy.getElementByTestId('pplBuilderQuickFilters').click();
+          cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+          cy.getElementByTestId('pplBuilderQuickFilterOption-throttled').click();
+          cy.get('body').type('{esc}');
+          cy.getElementByTestId('pplBuilderWhere').should('be.visible');
+          cy.getElementByTestId('pplBuilderQuickFilters').then(($after) => {
+            expect($after[0].getBoundingClientRect().top).to.equal(before);
+          });
+          // Where is the row under the buttons.
+          cy.getElementByTestId('pplBuilderWhere').then(($where) => {
+            expect($where[0].getBoundingClientRect().top).to.be.greaterThan(before);
+          });
+        });
+      });
+
+      it('has Failed requests count an error status as well as an HTTP 5xx, and Errors and faults a 4xx too', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2 OR');
+        verifyMonacoEditorContent('>= 500');
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedRequests').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-httpErrors').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('`status.code` = 2 OR');
+        verifyMonacoEditorContent('>= 400');
+      });
+
+      it('takes a quick filter out when it is picked again', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        // It is an ordinary filter on the HTTP status: 500 up to, not including, 600.
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('>= 500');
+        verifyMonacoEditorContent('< 600');
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+      });
+
+      it('offers latency metrics and groups them by service', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-p95Latency')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderAddGroupBy').click();
+        cy.getElementByTestId('pplBuilderFieldOption-resource.attributes.service.name')
+          .should('be.visible')
+          .click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('| eval duration_ms = durationInNanos / 1000000.0');
+        verifyMonacoEditorContent(
+          '| stats percentile(duration_ms, 95) as p95_latency_ms by resource.attributes.service.name'
+        );
+      });
+
+      it('routes an aggregation to Statistics and keeps the span charts', () => {
+        // A plain span query shows the request / error / latency charts.
+        cy.getElementByTestId('dscChartWrapper').should('exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderAgg-0').should('be.visible');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        verifyMonacoEditorContent('| stats count()');
+        switchToBuilder();
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+
+        cy.getElementByTestId('exploreTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Statistics');
+        // Statistics holds the aggregate: a count column with a number in it.
+        cy.getElementByTestId('exploreTabs').should('be.visible');
+        cy.contains('count()').should('be.visible');
+        // The charts still describe the spans the aggregation is over.
+        cy.getElementByTestId('dscChartWrapper').should('exist');
+
+        // Dropping the aggregation brings the Spans tab and its charts back.
+        cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.getElementByTestId('exploreTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Spans');
+        cy.getElementByTestId('dscChartWrapper').should('exist');
+      });
     });
 
     it('faceted fields should be present and working', () => {
@@ -271,11 +498,10 @@ const traceTestSuite = () => {
           // Check for timeline column header
           cy.get('[data-test-subj="dataGridHeaderCell-timeline"]').should('be.visible');
 
-          // Check for duration column header
-          cy.get('[data-test-subj="dataGridHeaderCell-durationInNanos"]').should(
-            'contain.text',
-            'Duration'
-          );
+          // Duration now renders inline at each bar's trailing edge, so there is
+          // no separate Duration column; assert the inline duration is present.
+          cy.get('[data-test-subj="dataGridHeaderCell-durationInNanos"]').should('not.exist');
+          cy.get('[data-test-subj="timeline-bar-duration"]').should('exist');
 
           // Check for service names in span cells (first column)
           cy.get('.euiDataGridRowCell--firstColumn').should(
@@ -581,8 +807,8 @@ const traceTestSuite = () => {
           .contains('Error')
           .click();
 
-        // Verify filter badge appears
-        cy.get('[data-test-subj^="filter-badge-"]').should('be.visible');
+        // Verify the applied status filter shows as a pill
+        cy.getElementByTestId('span-status-filter-chip').should('be.visible');
 
         // Verify clear filters button appears
         cy.getElementByTestId('clear-all-filters-button').should('be.visible');
@@ -590,8 +816,8 @@ const traceTestSuite = () => {
         // Clear filters
         cy.getElementByTestId('clear-all-filters-button').click();
 
-        // Verify filter badge disappears
-        cy.get('[data-test-subj^="filter-badge-"]').should('not.exist');
+        // Verify the status pill disappears
+        cy.getElementByTestId('span-status-filter-chip').should('not.exist');
       });
     });
 

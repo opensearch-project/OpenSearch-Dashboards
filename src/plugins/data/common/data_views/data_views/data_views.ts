@@ -25,10 +25,19 @@ import { FieldFormatMap } from '../../index_patterns/types';
 import { FieldFormatsStartCommon } from '../../field_formats';
 import { SavedObjectNotFound } from '../../../../opensearch_dashboards_utils/common';
 import { DataViewMissingIndices } from '../lib';
+import {
+  isPayloadTooLargeError,
+  getPayloadTooLargeToast,
+  getFieldChanges,
+} from '../../index_patterns/lib';
 import { findByTitle } from '../utils';
 import { DuplicateDataViewError, MissingDataViewError } from '../errors';
 
 const MAX_ATTEMPTS_TO_RESOLVE_CONFLICTS = 3;
+
+const copyProperty = <K extends keyof DataView>(target: DataView, source: DataView, key: K) => {
+  target[key] = source[key];
+};
 const savedObjectType = 'index-pattern';
 
 export interface DataViewSavedObjectAttrs {
@@ -384,17 +393,57 @@ export class DataViewsService {
       const scripted = dataView.getScriptedFields().map((field) => field.spec);
       dataView.fields.replaceAll([...fields, ...scripted]);
     } catch (err) {
-      if (err instanceof DataViewMissingIndices) {
-        this.onNotification({ title: (err as any).message, color: 'danger', iconType: 'alert' });
-      }
-
-      this.onError(err, {
-        title: i18n.translate('data.dataViews.fetchFieldErrorTitle', {
-          defaultMessage: 'Error fetching fields for data view {title} (ID: {id})',
-          values: { id: dataView.id, title: dataView.title },
-        }),
-      });
+      this.onRefreshFieldsError(err, dataView);
     }
+  };
+
+  refreshFieldsAndSave = async (dataView: DataView) => {
+    // Only a saved data view can be refreshed on the server; without an id the request would
+    // silently target a different URL.
+    if (!dataView.id) {
+      throw new Error('Cannot refresh the fields of a data view that has not been saved');
+    }
+    try {
+      const { fields, version, attributes } = await this.apiClient.refreshFields(dataView.id, {
+        metaFields: await this.config.get(UI_SETTINGS.META_FIELDS),
+      });
+      // The server refreshed the latest saved copy, which can include changes made elsewhere
+      // since this one was loaded. Take those too: adopting only the new version would let the
+      // next save overwrite them without a conflict.
+      const spec = this.savedObjectToSpec({
+        id: dataView.id,
+        type: savedObjectType,
+        version,
+        attributes: { ...attributes, fields },
+        references: [],
+      });
+      const savedDataView = await this.create(spec, true);
+      const savedBody = savedDataView.getAsSavedObjectBody();
+      (Object.keys(savedBody) as Array<keyof typeof savedBody>).forEach((key) => {
+        if (key !== 'fields') {
+          copyProperty(dataView, savedDataView, key);
+        }
+      });
+      // Update the field list in place; code holding it would otherwise keep stale fields.
+      dataView.fields.replaceAll(Object.values(spec.fields ?? {}));
+      dataView.version = version;
+      dataView.resetOriginalSavedObjectBody();
+    } catch (err) {
+      this.onRefreshFieldsError(err, dataView);
+    }
+  };
+
+  private onRefreshFieldsError = (err: Error, dataView: DataView) => {
+    if (err instanceof DataViewMissingIndices) {
+      this.onNotification({ title: (err as any).message, color: 'danger', iconType: 'alert' });
+    }
+
+    this.onError(err, {
+      title: i18n.translate('data.dataViews.fetchFieldErrorTitle', {
+        defaultMessage: 'Error fetching fields for data view {title} (ID: {id})',
+        values: { id: dataView.id, title: dataView.title },
+      }),
+    });
   };
 
   /**
@@ -428,7 +477,15 @@ export class DataViewsService {
    * Converts data view saved object to data view spec
    * @param savedObject
    */
-  savedObjectToSpec = (savedObject: SavedObject<DataViewAttributes>): DataViewSpec => {
+  savedObjectToSpec = (
+    // `fields` can also be an already parsed list, as stored by external tooling or returned by
+    // the refresh route.
+    savedObject: SavedObject<
+      Omit<DataViewAttributes, 'fields'> & {
+        fields?: DataViewAttributes['fields'] | DataViewFieldSpec[];
+      }
+    >
+  ): DataViewSpec => {
     const {
       id,
       version,
@@ -633,11 +690,21 @@ export class DataViewsService {
    * @param override Overwrite if existing data view exists
    * @param skipFetchFields
    */
-  async createAndSave(spec: DataViewSpec, override = false, skipFetchFields = false) {
-    const dataView = await this.create(spec, skipFetchFields);
-    await this.createSavedObject(dataView, override);
-    await this.setDefault(dataView.id as string);
-    return dataView;
+  async createAndSave(
+    spec: DataViewSpec,
+    override = false,
+    skipFetchFields = false,
+    reuseExisting = false
+  ) {
+    const dataView = await this.create(spec, true);
+    // createSavedObject returns the existing view when reuseExisting hits a duplicate.
+    const savedDataView =
+      (await this.createSavedObject(dataView, override, reuseExisting)) ?? dataView;
+    if (!skipFetchFields && savedDataView === dataView) {
+      await this.refreshFieldsAndSave(dataView);
+    }
+    await this.setDefault(savedDataView.id as string);
+    return savedDataView;
   }
 
   /**
@@ -646,7 +713,7 @@ export class DataViewsService {
    * @param override Overwrite if existing data view exists
    */
 
-  async createSavedObject(dataView: DataView, override = false) {
+  async createSavedObject(dataView: DataView, override = false, reuseExisting = false) {
     const dupe = await findByTitle(
       this.savedObjectsClient,
       dataView.title,
@@ -655,6 +722,10 @@ export class DataViewsService {
     if (dupe) {
       if (override) {
         await this.delete(dupe.id);
+      } else if (reuseExisting) {
+        // Idempotent path: an equivalent data view (same title + data source) already exists,
+        // so reuse it instead of erroring. Used by selector flows that re-select a dataset.
+        return this.get(dupe.id);
       } else {
         throw new DuplicateDataViewError(`Duplicate data view: ${dataView.title}`);
       }
@@ -669,6 +740,8 @@ export class DataViewsService {
         references,
       });
       dataView.id = response.id;
+      // What was just created is the baseline for the first update's changes.
+      dataView.resetOriginalSavedObjectBody(body);
       this.patterns.saveToCache(dataView.id, dataView);
       return dataView;
     } catch (err) {
@@ -680,9 +753,28 @@ export class DataViewsService {
           err.body?.message?.includes('document already exists') ||
           err.body?.message?.includes('version conflict'))
       ) {
+        // If a concurrent create won the race, honor reuseExisting by returning the now-existing
+        // view instead of throwing (mirrors the findByTitle pre-check reuse path).
+        if (reuseExisting) {
+          const existing = await findByTitle(
+            this.savedObjectsClient,
+            dataView.title,
+            dataView.dataSourceRef?.id
+          );
+          if (existing) {
+            return this.get(existing.id);
+          }
+        }
         throw new DuplicateDataViewError(`Duplicate data view: ${dataView.title}`);
       }
+      this.notifyIfPayloadTooLarge(err, dataView);
       throw err;
+    }
+  }
+
+  private notifyIfPayloadTooLarge(err: any, dataView: DataView) {
+    if (isPayloadTooLargeError(err)) {
+      this.onNotification(getPayloadTooLargeToast(dataView.title, dataView.fields?.length ?? 0));
     }
   }
 
@@ -708,11 +800,36 @@ export class DataViewsService {
       }
     });
 
-    return this.savedObjectsClient
-      .update(savedObjectType, dataView.id, body, { version: dataView.version })
+    // Send only the changed attributes: the update is partial, so the rest keep their saved
+    // values. A cleared (undefined) attribute is still dropped from the request, as before.
+    const bodyAttributes: Record<string, unknown> = body;
+    const changedAttributes: Record<string, unknown> = {};
+    originalChangedKeys.forEach((key) => {
+      if (key !== 'fields') {
+        changedAttributes[key] = bodyAttributes[key];
+      }
+    });
+    // The field list is one attribute, so a partial update would replace all of it. Only its
+    // scripted-field and popularity changes are sent, and the server applies them to the saved
+    // list; other differences are discovered metadata that only a field refresh writes.
+    const fieldChanges = originalChangedKeys.includes('fields')
+      ? getFieldChanges(originalBody.fields, body.fields)
+      : undefined;
+    const save: Promise<{ version?: string }> = fieldChanges
+      ? this.apiClient.updateFields(dataView.id, {
+          version: dataView.version,
+          attributes: changedAttributes,
+          ...fieldChanges,
+        })
+      : this.savedObjectsClient.update(savedObjectType, dataView.id, changedAttributes, {
+          version: dataView.version,
+        });
+
+    return save
       .then((resp) => {
-        dataView.id = resp.id;
         dataView.version = resp.version;
+        // What this request sent is now saved; later edits stay pending for the next save.
+        dataView.resetOriginalSavedObjectBody(body);
       })
       .catch(async (err) => {
         if (err?.res?.status === 409 && saveAttempts++ < MAX_ATTEMPTS_TO_RESOLVE_CONFLICTS) {
@@ -761,6 +878,9 @@ export class DataViewsService {
           dataView.version = samePattern.version;
           this.patterns.clearCache(dataView.id!);
           return this.updateSavedObject(dataView, saveAttempts, ignoreErrors);
+        }
+        if (!ignoreErrors) {
+          this.notifyIfPayloadTooLarge(err, dataView);
         }
         throw err;
       });
@@ -843,7 +963,13 @@ export class DataViewsService {
       return {
         id: dataSourceRef.id,
         title: dataSourceRef.name || dataSourceRef.id,
-        type: dataSourceRef.type || DEFAULT_DATA.SOURCE_TYPES.OPENSEARCH,
+        // dataSourceRef.type may be the registered saved-object type ('data-source') rather than
+        // an engine type, so only use it as the engine type when it isn't that SO type; otherwise
+        // default to OpenSearch (the real engine type comes from the data-source SO on success).
+        type:
+          dataSourceRef.type && dataSourceRef.type !== 'data-source'
+            ? dataSourceRef.type
+            : DEFAULT_DATA.SOURCE_TYPES.OPENSEARCH,
         version: dataSourceRef.version || '',
       };
     }

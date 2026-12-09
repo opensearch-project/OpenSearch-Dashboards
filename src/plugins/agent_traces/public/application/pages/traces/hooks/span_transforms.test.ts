@@ -99,22 +99,109 @@ describe('span_transforms', () => {
       expect(span.output).toBe('—');
     });
 
-    it('falls back through input attribute hierarchy', () => {
-      const hitWithPrompt: any = {
-        attributes: {
-          gen_ai: { prompt: 'test prompt' },
-        },
-      };
-      const span = traceHitToAgentSpan(hitWithPrompt, 0);
-      expect(span.input).toBe('test prompt');
+    it('keeps a real 0 token count', () => {
+      const span = traceHitToAgentSpan(
+        {
+          attributes: { gen_ai: { usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } },
+        } as any,
+        0
+      );
+      expect(span.genAiInputTokens).toBe(0);
+      expect(span.genAiOutputTokens).toBe(0);
+      expect(span.genAiTotalTokens).toBe(0);
+    });
 
-      const hitWithInputValue: any = {
+    it('reads token counts as numbers, and empty or non-numeric ones as missing', () => {
+      const span = traceHitToAgentSpan(
+        {
+          attributes: {
+            gen_ai: { usage: { input_tokens: '12', output_tokens: '', total_tokens: 'n/a' } },
+          },
+        } as any,
+        0
+      );
+      expect(span.genAiInputTokens).toBe(12);
+      expect(span.genAiOutputTokens).toBeNull();
+      expect(span.genAiTotalTokens).toBeNull();
+    });
+
+    it('ignores message fields outside the current OTel GenAI schema', () => {
+      const hitWithLegacyFields: any = {
         attributes: {
-          input: { value: 'input value' },
+          'gen_ai.prompt.name': 'analyze-code',
+          'gen_ai.prompt.version': '1.0.0',
+          'gen_ai.completion': 'legacy completion',
+          'input.value': 'non-OTel input',
+          'output.value': 'non-OTel output',
         },
       };
-      const span2 = traceHitToAgentSpan(hitWithInputValue, 0);
-      expect(span2.input).toBe('input value');
+
+      const span = traceHitToAgentSpan(hitWithLegacyFields, 0);
+
+      expect(span.input).toBe('—');
+      expect(span.output).toBe('—');
+    });
+
+    it('treats empty message objects from PPL responses as missing content', () => {
+      const hitWithEmptyMessages: any = {
+        attributes: {
+          gen_ai: {
+            input: { messages: {} },
+            output: { messages: {} },
+          },
+        },
+      };
+
+      const span = traceHitToAgentSpan(hitWithEmptyMessages, 0);
+
+      expect(span.input).toBe('—');
+      expect(span.output).toBe('—');
+    });
+
+    it('preserves empty message arrays as valid structured values', () => {
+      const hitWithEmptyMessageArrays: any = {
+        attributes: {
+          gen_ai: {
+            input: { messages: [] },
+            output: { messages: [] },
+          },
+        },
+      };
+
+      const span = traceHitToAgentSpan(hitWithEmptyMessageArrays, 0);
+
+      expect(span.input).toBe('[]');
+      expect(span.output).toBe('[]');
+    });
+
+    it('serializes structured message values before rendering', () => {
+      const hitWithStructuredMessages: any = {
+        attributes: {
+          gen_ai: {
+            input: {
+              messages: [
+                {
+                  role: 'user',
+                  parts: [{ type: 'text', content: 'hello' }],
+                },
+              ],
+            },
+            output: {
+              messages: [
+                {
+                  role: 'assistant',
+                  parts: [{ type: 'text', content: 'hi' }],
+                },
+              ],
+            },
+          },
+        },
+      };
+
+      const span = traceHitToAgentSpan(hitWithStructuredMessages, 0);
+
+      expect(span.input).toBe('[{"role":"user","parts":[{"type":"text","content":"hello"}]}]');
+      expect(span.output).toBe('[{"role":"assistant","parts":[{"type":"text","content":"hi"}]}]');
     });
 
     it('handles flat dotted attribute keys', () => {

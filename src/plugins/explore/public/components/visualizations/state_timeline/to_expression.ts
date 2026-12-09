@@ -12,6 +12,7 @@ import {
   groupByMergedLabel,
   createStateTimeLineSpec,
   getStateTimeLineLegendNameDomain,
+  stateTimelineTooltipFormatter,
 } from './state_timeline_utils';
 import { pipe, createBaseConfig, buildAxisConfigs, assembleSpec } from '../utils/echarts_spec';
 import { LegendItem } from '../utils/legend';
@@ -103,7 +104,8 @@ export const createNumericalStateTimeline = (
     [AxisRole.Y]: VisColumn;
     [AxisRole.COLOR]: VisColumn;
   },
-  allData?: Array<Record<string, any>>
+  allData?: Array<Record<string, any>>,
+  seriesDisplayNames?: Record<string, string>
 ): { spec: any; legendItems: LegendItem[] } => {
   const axisConfig = getAxisConfig(styleOptions);
   const xCol = axisColumnMappings[AxisRole.X];
@@ -141,6 +143,9 @@ export const createNumericalStateTimeline = (
     createBaseConfig({
       addTrigger: false,
       legend: { show: false },
+      tooltipFormatter: stateTimelineTooltipFormatter({
+        groupField: yCol.column,
+      }),
     }),
     buildAxisConfigs,
     createStateTimeLineSpec({
@@ -154,6 +159,7 @@ export const createNumericalStateTimeline = (
     styles: styleOptions,
     axisConfig,
     axisColumnMappings,
+    seriesDisplayNames,
   });
 
   return { spec: result.spec, legendItems: result.legendItems ?? [] };
@@ -194,6 +200,9 @@ export const createCategoricalStateTimeline = (
     createBaseConfig({
       addTrigger: false,
       legend: { show: false },
+      tooltipFormatter: stateTimelineTooltipFormatter({
+        groupField: yCol.column,
+      }),
     }),
     buildAxisConfigs,
     createStateTimeLineSpec({
@@ -216,7 +225,8 @@ export const createSingleCategoricalStateTimeline = (
   transformedData: Array<Record<string, any>>,
   styleOptions: StateTimeLineChartStyle,
   axisColumnMappings: { [AxisRole.X]: VisColumn; [AxisRole.COLOR]: VisColumn },
-  allData?: Array<Record<string, any>>
+  allData?: Array<Record<string, any>>,
+  seriesDisplayNames?: Record<string, string>
 ): { spec: any; legendItems: LegendItem[] } => {
   const axisConfig = getAxisConfig(styleOptions);
   const xCol = axisColumnMappings[AxisRole.X];
@@ -242,6 +252,9 @@ export const createSingleCategoricalStateTimeline = (
     createBaseConfig({
       addTrigger: false,
       legend: { show: false },
+      tooltipFormatter: stateTimelineTooltipFormatter({
+        groupField: undefined,
+      }),
     }),
     buildAxisConfigs,
     createStateTimeLineSpec({
@@ -255,6 +268,7 @@ export const createSingleCategoricalStateTimeline = (
     styles: styleOptions,
     axisConfig,
     axisColumnMappings,
+    seriesDisplayNames,
   });
 
   return { spec: result.spec, legendItems: result.legendItems ?? [] };
@@ -300,6 +314,9 @@ export const createSingleNumericalStateTimeline = (
     createBaseConfig({
       addTrigger: false,
       legend: { show: false },
+      tooltipFormatter: stateTimelineTooltipFormatter({
+        groupField: undefined,
+      }),
     }),
     buildAxisConfigs,
     createStateTimeLineSpec({

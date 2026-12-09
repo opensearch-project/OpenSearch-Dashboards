@@ -4,13 +4,34 @@
  */
 
 import {
+  fetch,
+  formatFieldValue,
   isPPLAggregationQuery,
   isPPLSearchQuery,
   queryEndsWithHead,
   throwFacetError,
-  formatDate,
 } from './utils';
+import { EnhancedFetchContext } from './types';
 import { Query } from 'src/plugins/data/common';
+import { OSD_FIELD_TYPES } from '../../data/common';
+
+describe('formatFieldValue', () => {
+  it('formats date values as UTC ISO strings', () => {
+    expect(formatFieldValue('2026-10-01 12:34:56.789', OSD_FIELD_TYPES.DATE)).toBe(
+      '2026-10-01T12:34:56.789+00:00'
+    );
+  });
+
+  it.each([null, undefined])('returns %p date values unchanged', (value) => {
+    expect(formatFieldValue(value, OSD_FIELD_TYPES.DATE)).toBe(value);
+  });
+
+  it('returns non-date values unchanged', () => {
+    expect(formatFieldValue('2026-10-01 12:34:56.789', OSD_FIELD_TYPES.STRING)).toBe(
+      '2026-10-01 12:34:56.789'
+    );
+  });
+});
 
 describe('throwFacetError', () => {
   it('should throw an error with message from response.data.body.message', () => {
@@ -116,62 +137,6 @@ describe('throwFacetError', () => {
       expect(err.name).toBeUndefined();
       expect(err.status).toBeUndefined();
     }
-  });
-});
-
-describe('formatDate', () => {
-  it('should format date string with milliseconds', () => {
-    const dateString = '2025-07-30T20:30:31.567Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-07-30 20:30:31.567');
-  });
-
-  it('should format date string with zero milliseconds', () => {
-    const dateString = '2025-07-30T20:30:31.000Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-07-30 20:30:31.000');
-  });
-
-  it('should format date string with single digit milliseconds', () => {
-    const dateString = '2025-07-30T20:30:31.005Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-07-30 20:30:31.005');
-  });
-
-  it('should format date string with double digit milliseconds', () => {
-    const dateString = '2025-07-30T20:30:31.050Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-07-30 20:30:31.050');
-  });
-
-  it('should format date string with maximum milliseconds', () => {
-    const dateString = '2025-07-30T20:30:31.999Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-07-30 20:30:31.999');
-  });
-
-  it('should handle different date formats', () => {
-    const dateString = '2025-01-01T00:00:00.123Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-01-01 00:00:00.123');
-  });
-
-  it('should pad single digit months and days', () => {
-    const dateString = '2025-01-05T09:08:07.456Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-01-05 09:08:07.456');
-  });
-
-  it('should handle leap year dates', () => {
-    const dateString = '2024-02-29T12:34:56.789Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2024-02-29 12:34:56.789');
-  });
-
-  it('should handle end of year dates', () => {
-    const dateString = '2025-12-31T23:59:59.999Z';
-    const result = formatDate(dateString);
-    expect(result).toBe('2025-12-31 23:59:59.999');
   });
 });
 
@@ -362,5 +327,68 @@ describe('isPPLSearchQuery', () => {
 
     query.query = 'search source = test | stats count';
     expect(isPPLSearchQuery(query)).toBe(true);
+  });
+
+  it.each([
+    'index=test | head 1',
+    "search level='ERROR' source=test | head 1",
+    '/* note */ source=test',
+    '\n  source = test',
+  ])('should return true for other forms of the search command: %s', (text) => {
+    expect(isPPLSearchQuery({ language: 'PPL', query: text })).toBe(true);
+  });
+
+  it.each([
+    'multisearch [search source=a] [search source=b]',
+    'union a, b',
+    'describe test',
+    '| where a = 1',
+    "search level='source=x'",
+  ])('should return false for queries that do not open with a search command: %s', (text) => {
+    expect(isPPLSearchQuery({ language: 'PPL', query: text })).toBe(false);
+  });
+});
+
+describe('fetch', () => {
+  const createContext = (body?: EnhancedFetchContext['body']) => ({
+    http: { fetch: jest.fn().mockResolvedValue({}) } as any,
+    path: '/api/enhancements/search/promql',
+    body,
+  });
+
+  const query: Query = { language: 'PROMQL', query: 'up' };
+
+  it('forwards search options when provided', () => {
+    const context = createContext({ options: { maxDataPoints: 500 } });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body).options).toEqual({
+      maxDataPoints: 500,
+    });
+  });
+
+  it('omits options when the context has none', () => {
+    const context = createContext({ timeRange: { from: 'now-1h', to: 'now' } });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body)).not.toHaveProperty('options');
+  });
+
+  it('forwards fetchSize when the context has one', () => {
+    const context = createContext({ fetchSize: 1000 });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body).fetchSize).toBe(1000);
+  });
+
+  it('omits fetchSize when the context has none', () => {
+    const context = createContext({ timeRange: { from: 'now-1h', to: 'now' } });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body)).not.toHaveProperty('fetchSize');
   });
 });

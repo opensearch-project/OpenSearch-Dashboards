@@ -5,8 +5,16 @@
 
 import './data_table.scss';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { EuiSmallButtonEmpty, EuiCallOut, EuiProgress } from '@elastic/eui';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  EuiFlexGroup,
+  EuiFlexItem,
+  EuiIcon,
+  EuiPanel,
+  EuiProgress,
+  EuiSmallButtonEmpty,
+  EuiText,
+} from '@elastic/eui';
 import { FormattedMessage } from '@osd/i18n/react';
 import { IndexPattern, DataView as Dataset } from 'src/plugins/data/public';
 import { TableHeader } from './table_header/table_header';
@@ -16,8 +24,13 @@ import {
   OpenSearchSearchHit,
 } from '../../types/doc_views_types';
 import { TableRow } from './table_row/table_row';
+import { EXPANDED_ROW_DETAILS_CELL_TEST_SUBJ } from './table_row/expanded_table_row/expanded_table_row';
 import { LegacyDisplayedColumn } from '../../helpers/data_table_helper';
 import { Pagination } from './pagination/pagination';
+import { useIncrementalRender } from '../../helpers/use_incremental_render';
+import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
+import { ExploreServices } from '../../types';
+import { toListTimePattern } from './list_time_format';
 
 export interface DataTableProps {
   columns: LegacyDisplayedColumn[];
@@ -35,6 +48,15 @@ export interface DataTableProps {
   scrollToTop?: () => void;
   expandedTableHeader?: string;
   wrapCellText?: boolean;
+  /**
+   * A value whose change can resize every row, such as Show as JSON format. When it changes, the
+   * row being read moves to the top of the table, under the column header, through
+   * scrollContainerBy. It is compared by identity, so pass a memoised value. It is not a React
+   * key, so no row remounts.
+   */
+  rowLayoutKey?: unknown;
+  /** Scrolls the element the table scrolls in by this many pixels. */
+  scrollContainerBy?: (pixels: number) => void;
 }
 
 // ToDo: These would need to be read from an upcoming config panel
@@ -42,6 +64,22 @@ const PAGINATED_PAGE_SIZE = 50;
 const INFINITE_SCROLLED_PAGE_SIZE = 10;
 // How far to queue unrendered rows ahead of time during infinite scrolling
 const DESIRED_ROWS_LOOKAHEAD = 5 * INFINITE_SCROLLED_PAGE_SIZE;
+
+// The row the reader is on, the first one still showing below the column header. A sliver of a
+// pixel or less does not count, since moving a row to the top on an earlier change can leave one
+// behind. An expanded row, the one ExpandedTableRow draws with its details cell, counts as the row
+// it expands, so that row stays in view above its details.
+const rowBeingRead = (thead: HTMLElement | null, tbody: HTMLElement | null) => {
+  if (!thead || !tbody) return undefined;
+  const cutoff = thead.getBoundingClientRect().bottom + 1;
+  const row = Array.from(tbody.children).find(
+    (candidate) => candidate.getBoundingClientRect().bottom > cutoff
+  );
+  const detailsCell = row?.querySelector(
+    `:scope > [data-test-subj="${EXPANDED_ROW_DETAILS_CELL_TEST_SUBJ}"]`
+  );
+  return (detailsCell && row?.previousElementSibling) || row;
+};
 
 const DataTableUI = ({
   columns,
@@ -59,106 +97,65 @@ const DataTableUI = ({
   scrollToTop,
   expandedTableHeader,
   wrapCellText,
+  rowLayoutKey,
+  scrollContainerBy,
 }: DataTableProps) => {
   const columnNames = columns.map((column) => column.name);
+  const { services } = useOpenSearchDashboards<ExploreServices>();
+  // The list shows the time field to the second (see list_time_format.ts);
+  // computed once for the table rather than per row.
+  const timeColumnPattern = useMemo(
+    () => toListTimePattern(services?.uiSettings?.get('dateFormat')),
+    [services?.uiSettings]
+  );
 
   /* INFINITE_SCROLLED_PAGE_SIZE:
    * Infinitely scrolling, a page of 10 rows is shown and then 4 pages are lazy-loaded for a total of 5 pages.
    *   * The lazy-loading is mindful of the performance by monitoring the fps of the browser.
-   *   *`renderedRowCount` and `desiredRowCount` are only used in this method.
+   *   * A sentinel element attached to the bottom of the table loads the next batch when scrolled into view.
    *
    * PAGINATED_PAGE_SIZE
    * Paginated, the view is broken into pages of 50 rows.
-   *   * `displayedRows` and `currentRowCounts` are only used in this method.
+   *   * The displayed rows are derived from `rows` and the active page.
    */
-  const [renderedRowCount, setRenderedRowCount] = useState(INFINITE_SCROLLED_PAGE_SIZE);
-  const [desiredRowCount, setDesiredRowCount] = useState(
-    Math.min(rows.length, DESIRED_ROWS_LOOKAHEAD)
-  );
-  const [displayedRows, setDisplayedRows] = useState(rows.slice(0, PAGINATED_PAGE_SIZE));
-  const [currentRowCounts, setCurrentRowCounts] = useState({
-    startRow: 0,
-    endRow: rows.length < PAGINATED_PAGE_SIZE ? rows.length : PAGINATED_PAGE_SIZE,
+  const { count: renderedRowCount, sentinelRef } = useIncrementalRender({
+    total: rows.length,
+    pageSize: INFINITE_SCROLLED_PAGE_SIZE,
+    lookahead: DESIRED_ROWS_LOOKAHEAD,
+    enabled: !showPagination,
   });
 
-  const observerRef = useRef<IntersectionObserver | null>(null);
-  // `sentinelElement` is attached to the bottom of the table to observe when the table is scrolled all the way.
-  const [sentinelElement, setSentinelElement] = useState<HTMLDivElement>();
-  const sentinelRef = useCallback((node: HTMLDivElement | null) => {
-    if (node !== null) {
-      setSentinelElement(node);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (sentinelElement && !showPagination) {
-      observerRef.current = new IntersectionObserver(
-        (entries) => {
-          if (entries[0].isIntersecting) {
-            // Load another batch of rows, some immediately and some lazily
-            setRenderedRowCount((prevRowCount) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
-            setDesiredRowCount((prevRowCount) => prevRowCount + DESIRED_ROWS_LOOKAHEAD);
-          }
-        },
-        {
-          // Important that 0 < threshold < 1, since there OSD application div has a transparent
-          // fade at the bottom which causes the sentinel element to sometimes not be 100% visible
-          threshold: 0.1,
-        }
-      );
-
-      observerRef.current.observe(sentinelElement);
-    }
-
-    return () => {
-      if (observerRef.current && sentinelElement) {
-        observerRef.current.unobserve(sentinelElement);
-      }
-    };
-  }, [sentinelElement, showPagination]);
-
-  // Page management when using a paginated table
-  const [activePage, setActivePage] = useState(0);
+  // Page management when using a paginated table. The page is remembered together with the rows
+  // it was chosen for, so new results start again from the first page.
+  const [pageSelection, setPageSelection] = useState({ rows, page: 0 });
+  const activePage = pageSelection.rows === rows ? pageSelection.page : 0;
   const pageCount = Math.ceil(rows.length / PAGINATED_PAGE_SIZE);
+  const startRow = activePage * PAGINATED_PAGE_SIZE;
+  const endRow = Math.min(rows.length, startRow + PAGINATED_PAGE_SIZE);
+  const displayedRows = rows.slice(startRow, endRow);
   const goToPage = (pageNumber: number) => {
-    const startRow = pageNumber * PAGINATED_PAGE_SIZE;
-    const endRow =
-      rows.length < pageNumber * PAGINATED_PAGE_SIZE + PAGINATED_PAGE_SIZE
-        ? rows.length
-        : pageNumber * PAGINATED_PAGE_SIZE + PAGINATED_PAGE_SIZE;
-    setCurrentRowCounts({
-      startRow,
-      endRow,
-    });
-    setDisplayedRows(rows.slice(startRow, endRow));
-    setActivePage(pageNumber);
+    setPageSelection({ rows, page: pageNumber });
   };
 
-  // Lazy-loader of rows
-  const lazyLoadRequestFrameRef = useRef<number>(0);
-  const lazyLoadLastTimeRef = useRef<number>(0);
-
-  // When doing infinite scrolling, the `rows` prop gets regularly updated from the outside: we only
-  // render the additional rows when we know the load isn't too high. To prevent overloading the
-  // renderer, we throttle by current framerate and only render if the frames are fast enough, then
-  // we increase the rendered row count and trigger a re-render.
-  React.useEffect(() => {
-    if (!showPagination) {
-      const loadMoreRows = (time: number) => {
-        if (renderedRowCount < desiredRowCount) {
-          // Load more rows only if fps > 30, when calls are less than 33ms apart
-          if (time - lazyLoadLastTimeRef.current < 33) {
-            setRenderedRowCount((prevRowCount) => prevRowCount + INFINITE_SCROLLED_PAGE_SIZE);
-          }
-          lazyLoadLastTimeRef.current = time;
-          lazyLoadRequestFrameRef.current = requestAnimationFrame(loadMoreRows);
-        }
-      };
-      lazyLoadRequestFrameRef.current = requestAnimationFrame(loadMoreRows);
-    }
-
-    return () => cancelAnimationFrame(lazyLoadRequestFrameRef.current);
-  }, [showPagination, renderedRowCount, desiredRowCount]);
+  // A new rowLayoutKey can change the height of every row, so the row being read is found before
+  // the rows redraw and moved to the top of the table after, before the browser paints. It is
+  // found during render, since that is the last point this component can still see the old layout.
+  const theadRef = useRef<HTMLTableSectionElement>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
+  const previousRowLayoutKeyRef = useRef(rowLayoutKey);
+  const rowToMoveToTopRef = useRef<Element>();
+  if (previousRowLayoutKeyRef.current !== rowLayoutKey) {
+    previousRowLayoutKeyRef.current = rowLayoutKey;
+    rowToMoveToTopRef.current = rowBeingRead(theadRef.current, tbodyRef.current);
+  }
+  useLayoutEffect(() => {
+    const row = rowToMoveToTopRef.current;
+    rowToMoveToTopRef.current = undefined;
+    if (!row?.isConnected || !theadRef.current) return;
+    scrollContainerBy?.(
+      row.getBoundingClientRect().top - theadRef.current.getBoundingClientRect().bottom
+    );
+  }, [rowLayoutKey, scrollContainerBy]);
 
   return (
     <div className="explore-table-container">
@@ -167,8 +164,8 @@ const DataTableUI = ({
           pageCount={pageCount}
           activePage={activePage}
           goToPage={goToPage}
-          startItem={currentRowCounts.startRow + 1}
-          endItem={currentRowCounts.endRow}
+          startItem={startRow + 1}
+          endItem={endRow}
           totalItems={hits}
           sampleSize={sampleSize}
         />
@@ -177,10 +174,10 @@ const DataTableUI = ({
         data-test-subj="docTable"
         className={`explore-table table${wrapCellText ? ' explore-table--wrap' : ''}`}
       >
-        <thead>
+        <thead ref={theadRef}>
           <TableHeader displayedColumns={columns} onRemoveColumn={onRemoveColumn} />
         </thead>
-        <tbody>
+        <tbody ref={tbodyRef}>
           {(showPagination ? displayedRows : rows.slice(0, renderedRowCount)).map(
             (row, index: number) => {
               return (
@@ -198,6 +195,7 @@ const DataTableUI = ({
                   docViewsRegistry={docViewsRegistry}
                   expandedTableHeader={expandedTableHeader}
                   wrapCellText={wrapCellText}
+                  timeColumnPattern={timeColumnPattern}
                 />
               );
             }
@@ -219,26 +217,46 @@ const DataTableUI = ({
         </div>
       )}
       {!showPagination && rows.length === sampleSize && (
-        <EuiCallOut className="exploreTable__footer" data-test-subj="discoverDocTableFooter">
-          <FormattedMessage
-            id="explore.howToSeeOtherMatchingDocumentsDescription"
-            defaultMessage="These are the first {sampleSize} documents matching
+        // A quiet gray info note at the end of the results, not a blue callout
+        // banner: it tells the user how many rows are loaded, it isn't an alert.
+        <EuiPanel
+          color="subdued"
+          hasBorder={false}
+          hasShadow={false}
+          paddingSize="s"
+          borderRadius="m"
+          className="exploreTable__footer"
+          data-test-subj="discoverDocTableFooter"
+        >
+          <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false} wrap>
+            <EuiFlexItem grow={false}>
+              <EuiIcon type="iInCircle" color="subdued" aria-hidden="true" />
+            </EuiFlexItem>
+            <EuiFlexItem grow={false}>
+              <EuiText size="s" color="subdued">
+                <FormattedMessage
+                  id="explore.howToSeeOtherMatchingDocumentsDescription"
+                  defaultMessage="These are the first {sampleSize} documents matching
               your search, refine your search to see others."
-            values={{ sampleSize }}
-          />
-
-          <EuiSmallButtonEmpty onClick={scrollToTop}>
-            <FormattedMessage id="explore.backToTopLinkText" defaultMessage="Back to top." />
-          </EuiSmallButtonEmpty>
-        </EuiCallOut>
+                  values={{ sampleSize }}
+                />
+              </EuiText>
+            </EuiFlexItem>
+            <EuiFlexItem grow={false}>
+              <EuiSmallButtonEmpty onClick={scrollToTop} flush="left">
+                <FormattedMessage id="explore.backToTopLinkText" defaultMessage="Back to top." />
+              </EuiSmallButtonEmpty>
+            </EuiFlexItem>
+          </EuiFlexGroup>
+        </EuiPanel>
       )}
       {showPagination ? (
         <Pagination
           pageCount={pageCount}
           activePage={activePage}
           goToPage={goToPage}
-          startItem={currentRowCounts.startRow + 1}
-          endItem={currentRowCounts.endRow}
+          startItem={startRow + 1}
+          endItem={endRow}
           totalItems={hits}
           sampleSize={sampleSize}
         />

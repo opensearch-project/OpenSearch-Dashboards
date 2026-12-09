@@ -1,0 +1,2 @@
+fix:
+- [Code Editor] Register language providers once when React discards a render ([#13337](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13337))

@@ -26,6 +26,7 @@ import {
   QueryAssistParameters,
   QueryAssistResponse,
 } from '../../../../../query_enhancements/common/query_assist';
+import { PromQLQueryOptions } from '../../../../../query_enhancements/common';
 
 import { getPromptModeIsAvailable } from '../../../application/utils/get_prompt_mode_is_available';
 import { generatePromQLWithAgUi } from '../../../application/utils/query_assist/promql_generator';
@@ -43,6 +44,7 @@ import {
   QUERY_EDITOR_STATE_KEY,
   ActiveBottomPanelTab,
 } from '../types';
+import { getSourceTypeRegistry } from '../../../services/source_type_registry';
 
 // AbortControllers for active queries, keyed by query string
 // Currently only one query executing at a time
@@ -67,6 +69,7 @@ export interface QueryState {
   query: string;
   language: string;
   dataset?: Dataset;
+  queryOptions?: PromQLQueryOptions;
 }
 
 export interface QueryEditorState {
@@ -137,6 +140,8 @@ export class QueryBuilder {
   private getServices: () => ExploreServices;
   private interpolationService?: IVariableInterpolationService;
   public lastExecutedInterpolatedQuery?: string;
+  // The query state of the last run (a page load runs the saved query): what the chart shows.
+  private lastRunQueryState?: QueryState;
   private onDatasetChangedCallback?: () => void;
 
   constructor(getServices: () => ExploreServices) {
@@ -163,6 +168,9 @@ export class QueryBuilder {
       SupportLanguageType.ppl;
 
     const preferredDataset = queryStateFromUrl?.dataset ?? options?.savedQueryState?.dataset;
+
+    const queryOptions =
+      queryStateFromUrl?.queryOptions ?? options?.savedQueryState?.queryOptions ?? {};
 
     // Retrieve the preloaded query state based on the language type for a new explore object,
     // or validate whether the URL dataset is compatible with the language type before proceeding.
@@ -200,6 +208,10 @@ export class QueryBuilder {
     const finalQueryState = {
       ...preloadedQueryState,
       query: finalQuery,
+      // Metrics languages (PromQL, or a registered Metrics source's own) keep their options.
+      ...(getSourceTypeRegistry().isMetricsLanguage(languageType) && queryOptions
+        ? { queryOptions }
+        : {}),
     };
 
     this.updateQueryState(finalQueryState);
@@ -288,8 +300,12 @@ export class QueryBuilder {
           const isDatasetChanged = !isEqual(currentQuery?.dataset, newQuery?.dataset);
           const isLanguageChanged = !isEqual(currentQuery?.language, newQuery?.language);
 
+          const cleanQuery = getSourceTypeRegistry().isMetricsLanguage(newQuery?.language)
+            ? newQuery
+            : { ...newQuery, queryOptions: undefined };
+
           // sync query state with global queryStringManager
-          this.getServices().data.query.queryString.setQuery(newQuery);
+          this.getServices().data.query.queryString.setQuery(cleanQuery);
 
           // sync dataset change
           // check isLanguageChanged and isInitialized for the initial sync
@@ -536,6 +552,15 @@ export class QueryBuilder {
     this.queryState$.next(updatedQuery);
   }
 
+  // Only for updating PromQL step/legend options
+  updateQueryOptions(partial: Partial<PromQLQueryOptions>) {
+    const queryOptions = {
+      ...this.queryState$.value.queryOptions,
+      ...partial,
+    };
+    this.updateQueryState({ queryOptions });
+  }
+
   async waitForDatasetReady(): Promise<DatasetViewState> {
     return firstValueFrom(this.datasetView$.pipe(filter((dv) => !dv.isLoading)));
   }
@@ -555,6 +580,7 @@ export class QueryBuilder {
       return;
     }
     const currentQuery = this.queryState$.value;
+    this.lastRunQueryState = currentQuery;
     // prepare querystring for execution, add clause when query is '' for PPL
     let queryString = this.prepareQueryStringToCacheKey(currentQuery);
 
@@ -608,6 +634,10 @@ export class QueryBuilder {
     return this.queryEditorState$.value;
   }
 
+  getLastRunQueryState(): QueryState | undefined {
+    return this.lastRunQueryState;
+  }
+
   dispose(): void {
     this.subscriptions.forEach((sub) => sub.unsubscribe());
     this.subscriptions = [];
@@ -637,6 +667,7 @@ export class QueryBuilder {
     });
     this.variableNames$ = new BehaviorSubject<string[]>([]);
     this.editorRef.current = null;
+    this.lastRunQueryState = undefined;
     this.isInitialized = false;
   }
 }

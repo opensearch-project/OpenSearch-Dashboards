@@ -24,8 +24,6 @@ import {
   ExploreFlavor,
   EXPLORE_DEFAULT_LANGUAGE,
 } from '../../../../../common';
-import { getPromptModeIsAvailable } from '../../get_prompt_mode_is_available';
-import { getSummaryAgentIsAvailable } from '../../get_summary_agent_is_available';
 import { DEFAULT_EDITOR_MODE } from '../constants';
 
 /**
@@ -77,6 +75,7 @@ export const loadReduxState = async (services: ExploreServices): Promise<RootSta
       urlDataset = {
         id: queryState.dataset.id,
         title: queryState.dataset.title,
+        displayName: queryState.dataset.displayName,
         type: queryState.dataset.type,
         language: queryState.dataset.language,
         timeFieldName: queryState.dataset.timeFieldName,
@@ -109,9 +108,12 @@ export const loadReduxState = async (services: ExploreServices): Promise<RootSta
     }
 
     // Only run preload functions for missing sections
-    const finalUIState = appState?.ui || getPreloadedUIState(services);
+    // URL sections may be partial (e.g. a deep link setting only `ui.metricsPageMode`), so they are
+    // merged over the defaults rather than replacing them: an empty `tab` would otherwise leave
+    // `tab.patterns` undefined and crash the patterns selectors.
+    const finalUIState = { ...getPreloadedUIState(services), ...(appState?.ui ?? {}) };
     const finalResultsState = appState?.results || getPreloadedResultsState(services);
-    const finalTabState = appState?.tab || getPreloadedTabState(services);
+    const finalTabState = mergeTabState(getPreloadedTabState(services), appState?.tab);
 
     // Handle legacy state with special logic for columns
     let finalLegacyState = appState?.legacy;
@@ -246,13 +248,19 @@ const resolveDataset = async (
         ? CORE_SIGNAL_TYPES.METRICS
         : undefined;
 
-  // Get existing dataset from QueryStringManager or use preferred dataset
+  // Prefer URL/application query state before resolving the configured default.
   const queryStringQuery = services.data?.query?.queryString?.getQuery();
-  const defaultQuery =
-    flavorFromAppId === ExploreFlavor.Metrics
-      ? undefined
-      : services.data?.query?.queryString?.getDefaultQuery();
-  const existingDataset = preferredDataset || queryStringQuery?.dataset || defaultQuery?.dataset;
+  let existingDataset = preferredDataset || queryStringQuery?.dataset;
+
+  if (!existingDataset && flavorFromAppId !== ExploreFlavor.Metrics) {
+    try {
+      // Explore explicitly opts in to the configured default only when URL and current query state
+      // did not select a dataset. QueryStringManager no longer resolves this implicitly.
+      existingDataset = await services.data.query.getDefaultDataset();
+    } catch {
+      // A default-dataset lookup failure should still allow the first compatible dataset fallback.
+    }
+  }
 
   // If we have an existing dataset, validate SignalType compatibility
   if (existingDataset) {
@@ -305,6 +313,7 @@ const getPreloadedQueryState = async (
       minimalDataset = {
         id: selectedDataset.id,
         title: selectedDataset.title,
+        displayName: selectedDataset.displayName,
         type: selectedDataset.type,
         language: selectedDataset.language,
         timeFieldName: selectedDataset.timeFieldName,
@@ -344,6 +353,7 @@ const getPreloadedUIState = (services: ExploreServices): UIState => {
   return {
     activeTabId: '',
     showHistogram: true,
+    hideEmptyFields: false,
   };
 };
 
@@ -354,18 +364,6 @@ const getPreloadedQueryEditorState = async (
   services: ExploreServices,
   queryState?: QueryState
 ): Promise<QueryEditorSliceState> => {
-  let promptModeIsAvailable = false;
-  let summaryAgentIsAvailable = false;
-  if (queryState?.dataset) {
-    const results = await Promise.allSettled([
-      getPromptModeIsAvailable(services),
-      getSummaryAgentIsAvailable(services, queryState.dataset.dataSource?.id ?? ''),
-    ]);
-
-    promptModeIsAvailable = results[0].status === 'fulfilled' ? Boolean(results[0].value) : false;
-    summaryAgentIsAvailable = results[1].status === 'fulfilled' ? Boolean(results[1].value) : false;
-  }
-
   // @ts-expect-error TS2741 TODO(ts-error): fixme
   return {
     queryStatusMap: {},
@@ -375,11 +373,12 @@ const getPreloadedQueryEditorState = async (
       startTime: undefined,
       error: undefined,
     },
-    promptModeIsAvailable,
+    // The AI availability probes run in the background after the store is created.
+    promptModeIsAvailable: false,
     promptToQueryIsLoading: false,
     editorMode: DEFAULT_EDITOR_MODE,
     lastExecutedTranslatedQuery: '',
-    summaryAgentIsAvailable,
+    summaryAgentIsAvailable: false,
     lastExecutedPrompt: '',
     queryExecutionButtonStatus: 'REFRESH',
     isQueryEditorDirty: false,
@@ -396,6 +395,17 @@ const getPreloadedResultsState = (services: ExploreServices): ResultsState => {
 /**
  * Get preloaded tab state
  */
+/**
+ * Tab state from the URL merged over the defaults, one level deep, so a partial or empty `tab`
+ * section keeps every default sub-state (`logs`, `patterns`).
+ */
+const mergeTabState = (defaults: TabState, fromUrl?: Partial<TabState>): TabState => ({
+  ...defaults,
+  ...(fromUrl ?? {}),
+  logs: { ...defaults.logs, ...(fromUrl?.logs ?? {}) },
+  patterns: { ...defaults.patterns, ...(fromUrl?.patterns ?? {}) },
+});
+
 const getPreloadedTabState = (services: ExploreServices): TabState => {
   return {
     logs: {},

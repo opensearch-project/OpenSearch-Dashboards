@@ -6,11 +6,12 @@
 import { groupBy } from 'lodash';
 import { Threshold, ValueMapping } from '../types';
 import { StateTimeLineChartStyle } from './state_timeline_config';
-import { BaseChartStyle, EChartsSpecState, PipelineFn } from '../utils/echarts_spec';
+import { PipelineFn, BaseChartStyle } from '../utils/echarts_spec';
 import { resolveColor } from '../theme/color_utils';
 import { TransformFn } from '../utils/data_transformation';
 import { getColors } from '../theme/default_colors';
 import { createSeriesLegendItem, getLegendColor, LegendItem } from '../utils/legend';
+import { TooltipFormatFn } from '../utils/tooltip';
 
 const addThresholdTime = (currentTime: string, threshold: string): number | undefined => {
   const date = new Date(currentTime.replace(' ', 'T'));
@@ -509,7 +510,7 @@ export const createStateTimeLineSpec =
     legendNameDomain?: string[];
   }): PipelineFn<T> =>
   (state) => {
-    const { transformedData, yAxisConfig } = state;
+    const { transformedData, yAxisConfig, seriesDisplayNames } = state;
     const newState = { ...state };
 
     // Transform data into serval datasets based on color mapping
@@ -528,13 +529,23 @@ export const createStateTimeLineSpec =
       newState.yAxisConfig = newyAxisConfig;
     }
 
+    if (groupField && seriesDisplayNames && Object.keys(seriesDisplayNames).length > 0) {
+      const newyAxisConfig = { ...yAxisConfig };
+      newyAxisConfig.axisLabel = {
+        ...newyAxisConfig.axisLabel,
+        formatter: (value: string) => seriesDisplayNames?.[value] ?? value,
+      };
+      newState.yAxisConfig = newyAxisConfig;
+    }
+
     const palette = getColors().categories;
     const sortedNames = legendNameDomain ?? getStateTimeLineLegendNameDomain(transformedData);
     const legendItems: LegendItem[] = [];
     const allSeries = mergeLabelCombo.map((mapping, index: number) => {
       const name = mapping.displayText || mapping.label;
       const color = decideSeriesStyle(mapping) || getLegendColor(name, palette, sortedNames);
-      legendItems.push(createSeriesLegendItem(name, color));
+      const displayLabel = seriesDisplayNames?.[mapping.label] ?? name;
+      legendItems.push(createSeriesLegendItem(displayLabel, color, name));
       return {
         name,
         type: 'custom',
@@ -548,7 +559,6 @@ export const createStateTimeLineSpec =
         encode: {
           x: ['start', 'end'],
           ...(groupField && { y: groupField }),
-          tooltip: ['start', 'end', 'duration', 'mergedCount'],
         },
       };
     });
@@ -557,4 +567,49 @@ export const createStateTimeLineSpec =
     newState.legendItems = legendItems;
 
     return newState;
+  };
+
+export const stateTimelineTooltipFormatter =
+  ({ groupField }: { groupField?: string }): TooltipFormatFn =>
+  ({ getDisplayName, renderTooltipContent: renderContent }) =>
+  (params: any) => {
+    const dimensionNames: string[] = params.dimensionNames ?? [];
+    const valueOf = (field: string) => params.value?.[dimensionNames.indexOf(field)];
+
+    const commonRows = [
+      { label: 'start', value: valueOf('start') },
+      { label: 'end', value: valueOf('end') },
+      { label: 'duration', value: valueOf('duration') },
+      { label: 'count', value: valueOf('mergedCount') },
+    ];
+
+    if (groupField) {
+      const groupValue = valueOf(groupField);
+
+      return renderContent({
+        rows: [
+          {
+            label: getDisplayName(groupValue),
+            value: '',
+          },
+          {
+            marker: params.marker,
+            label: params.seriesName,
+            value: '',
+          },
+          ...commonRows,
+        ],
+      });
+    }
+
+    return renderContent({
+      rows: [
+        {
+          marker: params.marker,
+          label: getDisplayName(params.seriesName),
+          value: '',
+        },
+        ...commonRows,
+      ],
+    });
   };

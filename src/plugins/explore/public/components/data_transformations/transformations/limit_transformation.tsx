@@ -7,7 +7,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { EuiFormRow } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import { TransformationInstance, TransformationDefinition } from '../index';
-import { OpenSearchSearchHit } from '../../../types/doc_views_types';
+import { TransformationConfigSchema } from '../types';
+import { createAppliedResult } from '../transformation_utils';
 import { DebouncedFieldNumber } from '../../visualizations/style_panel/utils';
 
 interface LimitConfig {
@@ -43,9 +44,8 @@ export function createLimitTransformation(): TransformationInstance<LimitConfig>
     definition_id: 'limit',
     config: { limit: 10 },
     hide: false,
-    transformationMethod: (data: OpenSearchSearchHit[], config: LimitConfig) => {
-      if (config.limit === undefined) return data;
-      return data.slice(0, config.limit);
+    transformationMethod: (data, config: LimitConfig) => {
+      return createAppliedResult(config.limit === undefined ? data : data.slice(0, config.limit));
     },
     Editor: LimitEditor,
   };
@@ -60,4 +60,13 @@ export const limitTransformationDefinition: TransformationDefinition<LimitConfig
   }),
   iconType: 'filter',
   createInstance: createLimitTransformation,
+};
+
+export const limitConfigSchema: TransformationConfigSchema = {
+  limit: {
+    description: 'Maximum number of rows to keep. Omit or set to undefined to keep all rows.',
+    kind: 'number',
+    defaultValue: 10,
+    required: false,
+  },
 };

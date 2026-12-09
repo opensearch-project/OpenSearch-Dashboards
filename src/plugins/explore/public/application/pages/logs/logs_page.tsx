@@ -26,16 +26,15 @@ import { useAnalyzePanelState } from '../../../components/query_panel/query_pane
 import {
   PPLAnalyzePanel,
   getPPLAnalyzeResult$,
-  runPPLAnalyzeInBackground,
   cancelPPLAnalyze,
   clearPPLAnalyzeResult,
   setPPLAnalyzeOpen,
 } from '../../../../../data/public';
+import { runPPLAnalyzeWithSource } from '../../utils/languages';
 import { useInitialQueryExecution } from '../../utils/hooks/use_initial_query_execution';
 import { useUrlStateSync } from '../../utils/hooks/use_url_state_sync';
 import { useTimefilterSubscription } from '../../utils/hooks/use_timefilter_subscription';
 import { useHeaderVariants } from '../../utils/hooks/use_header_variants';
-import { NewExperienceBanner } from '../../../components/experience_banners/new_experience_banner';
 import { BottomContainer } from '../../../components/container/bottom_container';
 import { ResizableQueryContainer } from '../../../components/container/resizable_query_container';
 import { TopNav } from '../../../components/top_nav/top_nav';
@@ -48,6 +47,7 @@ import {
 import { setActiveTab } from '../../utils/state_management/slices';
 import { selectDataset } from '../../utils/state_management/selectors';
 import { LogsQueryPanel } from './logs_query_panel';
+import { LOGS_PROFILE } from './ppl_builder/profile';
 import { useBuilderOnlyMode } from './use_builder_only_mode';
 
 /**
@@ -141,7 +141,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
 
   const handleToggleAnalyze = useCallback(() => {
     if (!isOpen) {
-      runPPLAnalyzeInBackground({
+      runPPLAnalyzeWithSource({
         query: queryState,
         http: services.http,
         timefilter: services.data.query.timefilter.timefilter,
@@ -164,7 +164,6 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
         <EuiPage className="explore-layout" paddingSize="none" grow={false}>
           <EuiPageBody className="explore-layout__page-body">
             <TopNav setHeaderActionMenu={setHeaderActionMenu} savedExplore={savedExplore} />
-            <NewExperienceBanner />
 
             <ResizableQueryContainer
               queryPanel={
@@ -176,6 +175,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                     hasAnalyzeResult={isPPLAnalyzeEnabled ? hasResult : undefined}
                     onModeChange={setIsBuilderCodeMode}
                     builderOnlyMode={builderOnlyMode}
+                    builderProfile={LOGS_PROFILE}
                   />
                 ) : (
                   <QueryPanel

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { BehaviorSubject } from 'rxjs';
 import dateMath from '@elastic/datemath';
 import { VisualizationRender, CommonVisualizationRender } from './visualization_render';
@@ -19,8 +19,8 @@ const mockRender = jest.fn(() => <div data-test-subj="echartsRender">Echarts Ren
 const mockFindRuleByAxesMapping = jest.fn();
 const mockSplitContainer = jest.fn(({ groups, renderChart }) => (
   <div data-test-subj="splitContainer">
-    {groups.map((group: string) => (
-      <div key={group}>{renderChart(group)}</div>
+    {groups.map((group: { original: string; displayName: string }) => (
+      <div key={group.original}>{renderChart(group.original)}</div>
     ))}
   </div>
 ));
@@ -174,6 +174,43 @@ describe('VisualizationRender', () => {
     );
 
     expect(screen.getByTestId('tableVisualization')).toBeInTheDocument();
+  });
+
+  describe('table data link variables', () => {
+    const lastTableVisVariables = () => {
+      const { TableVis } = jest.requireMock('./table/table_vis');
+      const calls = (TableVis as jest.Mock).mock.calls;
+      return calls[calls.length - 1][0].variables;
+    };
+
+    it('passes the latest dashboard variables to the table visualization', () => {
+      const variables$ = new BehaviorSubject([{ name: 'env', value: 'prod' }]);
+      render(
+        <VisualizationRender
+          data$={new BehaviorSubject<VisData | undefined>(mockVisData)}
+          config$={new BehaviorSubject<RenderChartConfig | undefined>(mockTableConfig)}
+          showRawTable$={new BehaviorSubject<boolean>(false)}
+          variables$={variables$}
+        />
+      );
+
+      const next = [{ name: 'env', value: 'stage' }];
+      act(() => variables$.next(next));
+
+      expect(lastTableVisVariables()).toBe(next);
+    });
+
+    it('passes no variables without a variables$ stream', () => {
+      render(
+        <VisualizationRender
+          data$={new BehaviorSubject<VisData | undefined>(mockVisData)}
+          config$={new BehaviorSubject<RenderChartConfig | undefined>(mockTableConfig)}
+          showRawTable$={new BehaviorSubject<boolean>(false)}
+        />
+      );
+
+      expect(lastTableVisVariables()).toEqual([]);
+    });
   });
 
   it('renders EchartsRender when there is a selection mapping', () => {
@@ -432,6 +469,136 @@ describe('VisualizationRender', () => {
     );
   });
 
+  describe('series display names', () => {
+    const splitConfig: RenderChartConfig = {
+      type: 'pie',
+      styles: {},
+      axesMapping: { size: 'count', color: 'field1' },
+      splitField: 'split',
+      showSplitLabel: true,
+    };
+
+    it('renders split groups with their display name while keying off the original value', () => {
+      const splitRender = jest.fn((_props: any) => (
+        <div data-test-subj="splitChart">Split Chart</div>
+      ));
+      mockFindRuleByAxesMapping.mockReturnValue({ render: splitRender });
+
+      render(
+        <CommonVisualizationRender
+          visualizationData={{
+            ...mockSplitVisData,
+            seriesDisplayNames: { one: 'Group One', two: 'Group Two' },
+          }}
+          visConfig={splitConfig}
+          showRawTable={false}
+        />
+      );
+
+      expect(mockSplitContainer.mock.calls[0][0].groups).toEqual([
+        { original: 'one', displayName: 'Group One' },
+        { original: 'two', displayName: 'Group Two' },
+      ]);
+
+      // The display name is what the chart shows as its title...
+      expect(splitRender.mock.calls[0][0].renderContext.seriesName).toBe('Group One');
+      expect(splitRender.mock.calls[1][0].renderContext.seriesName).toBe('Group Two');
+      // ...while the data is still filtered by the original split value.
+      expect(splitRender.mock.calls[0][0].data).toEqual([
+        { field1: 'A', split: 'one', count: 10 },
+        { field1: 'C', split: 'one', count: 20 },
+      ]);
+      expect(splitRender.mock.calls[1][0].data).toEqual([
+        { field1: 'B', split: 'two', count: 30 },
+        { field1: 'C', split: 'two', count: 40 },
+      ]);
+    });
+
+    it('falls back to the original value for split groups without a display name', () => {
+      const splitRender = jest.fn((_props: any) => (
+        <div data-test-subj="splitChart">Split Chart</div>
+      ));
+      mockFindRuleByAxesMapping.mockReturnValue({ render: splitRender });
+
+      render(
+        <CommonVisualizationRender
+          visualizationData={{
+            ...mockSplitVisData,
+            seriesDisplayNames: { one: 'Group One' },
+          }}
+          visConfig={splitConfig}
+          showRawTable={false}
+        />
+      );
+
+      expect(mockSplitContainer.mock.calls[0][0].groups).toEqual([
+        { original: 'one', displayName: 'Group One' },
+        { original: 'two', displayName: 'two' },
+      ]);
+      expect(splitRender.mock.calls[0][0].renderContext.seriesName).toBe('Group One');
+      expect(splitRender.mock.calls[1][0].renderContext.seriesName).toBe('two');
+    });
+
+    it('uses the split value when no display names are available', () => {
+      const splitRender = jest.fn((_props: any) => (
+        <div data-test-subj="splitChart">Split Chart</div>
+      ));
+      mockFindRuleByAxesMapping.mockReturnValue({ render: splitRender });
+
+      render(
+        <CommonVisualizationRender
+          visualizationData={mockSplitVisData}
+          visConfig={splitConfig}
+          showRawTable={false}
+        />
+      );
+
+      expect(mockSplitContainer.mock.calls[0][0].groups).toEqual([
+        { original: 'one', displayName: 'one' },
+        { original: 'two', displayName: 'two' },
+      ]);
+      expect(splitRender.mock.calls[0][0].renderContext.seriesName).toBe('one');
+      expect(splitRender.mock.calls[1][0].renderContext.seriesName).toBe('two');
+    });
+
+    it('forwards the display name map to every split chart', () => {
+      const splitRender = jest.fn((_props: any) => (
+        <div data-test-subj="splitChart">Split Chart</div>
+      ));
+      mockFindRuleByAxesMapping.mockReturnValue({ render: splitRender });
+      const seriesDisplayNames = { one: 'Group One', two: 'Group Two' };
+
+      render(
+        <CommonVisualizationRender
+          visualizationData={{ ...mockSplitVisData, seriesDisplayNames }}
+          visConfig={splitConfig}
+          showRawTable={false}
+        />
+      );
+
+      expect(splitRender.mock.calls[0][0].seriesDisplayNames).toEqual(seriesDisplayNames);
+      expect(splitRender.mock.calls[1][0].seriesDisplayNames).toEqual(seriesDisplayNames);
+    });
+
+    it('does not set a series name when the chart is not split', () => {
+      const chartRender = jest.fn((_props: any) => <div data-test-subj="chart">Chart</div>);
+      mockFindRuleByAxesMapping.mockReturnValue({ render: chartRender });
+
+      render(
+        <CommonVisualizationRender
+          visualizationData={{
+            ...mockVisData,
+            seriesDisplayNames: { value1: 'Display One' },
+          }}
+          visConfig={mockChartConfig}
+          showRawTable={false}
+        />
+      );
+
+      expect(chartRender.mock.calls[0][0].renderContext.seriesName).toBeUndefined();
+    });
+  });
+
   it('does not use compact split panel height for non-metric charts', () => {
     const splitConfig: RenderChartConfig = {
       type: 'bar',
@@ -453,6 +620,57 @@ describe('VisualizationRender', () => {
     expect(mockSplitContainer.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         verticalItemMinHeight: undefined,
+      })
+    );
+  });
+
+  it.each(['gauge', 'pie'] as ChartType[])(
+    'uses compact horizontal split item width for %s charts',
+    (chartType) => {
+      const config: RenderChartConfig = {
+        type: chartType,
+        styles: {},
+        axesMapping: { value: 'count' },
+        splitField: 'field1',
+        splitLayout: 'horizontal',
+      };
+
+      const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
+      const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(config);
+      const showRawTable$ = new BehaviorSubject<boolean>(false);
+
+      render(
+        <VisualizationRender data$={data$} config$={visConfig$} showRawTable$={showRawTable$} />
+      );
+
+      expect(mockSplitContainer.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          horizontalItemMinWidth: 180,
+        })
+      );
+    }
+  );
+
+  it('uses the default horizontal split item width for other charts', () => {
+    const config: RenderChartConfig = {
+      type: 'line',
+      styles: {},
+      axesMapping: { value: 'count' },
+      splitField: 'field1',
+      splitLayout: 'horizontal',
+    };
+
+    const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
+    const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(config);
+    const showRawTable$ = new BehaviorSubject<boolean>(false);
+
+    render(
+      <VisualizationRender data$={data$} config$={visConfig$} showRawTable$={showRawTable$} />
+    );
+
+    expect(mockSplitContainer.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        horizontalItemMinWidth: undefined,
       })
     );
   });

@@ -5,8 +5,10 @@
 
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TableCell, ITableCellProps } from './table_cell';
+import { JsonTreeSettingsContext } from '../../json_tree/json_tree';
 import { useDatasetContext } from '../../../application/context';
 import { useTraceFlyoutContext } from '../../../application/pages/traces/trace_flyout/trace_flyout_context';
+import { StringFormat, TruncateFormat } from '../../../../../data/common';
 
 jest.mock('../../../application/context', () => ({
   useDatasetContext: jest.fn(),
@@ -91,6 +93,23 @@ describe('TableCell', () => {
 
   it('renders filter buttons when onFilter is provided', () => {
     render(<TableCell {...defaultProps} />);
+
+    expect(screen.getByTestId('filterForValue')).toBeInTheDocument();
+    expect(screen.getByTestId('filterOutValue')).toBeInTheDocument();
+  });
+
+  it('does not render value filter buttons when disableValueFilter is true', () => {
+    // Set for time/date fields: exact-equality on a high-precision timestamp is misleading
+    // (raw UTC value differs from the timezone-formatted display) and effectively never matches.
+    render(<TableCell {...defaultProps} disableValueFilter={true} />);
+
+    expect(screen.queryByTestId('filterForValue')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('filterOutValue')).not.toBeInTheDocument();
+  });
+
+  it('still renders value filter buttons for a time field when disableValueFilter is not set', () => {
+    // isTimeField only drives styling/flyout; the value-filter gate is disableValueFilter.
+    render(<TableCell {...defaultProps} isTimeField={true} disableValueFilter={false} />);
 
     expect(screen.getByTestId('filterForValue')).toBeInTheDocument();
     expect(screen.getByTestId('filterOutValue')).toBeInTheDocument();
@@ -550,6 +569,348 @@ describe('TableCell', () => {
 
       const logActionMenu = screen.getByTestId('logActionMenu');
       expect(logActionMenu).toBeInTheDocument();
+    });
+  });
+
+  describe('JSON values', () => {
+    const jsonValue = '{"level":"error","code":42}';
+    const renderWithJsonFormatOn = (ui: React.ReactElement, expandAllJson = false) =>
+      render(ui, {
+        wrapper: ({ children }) => (
+          <JsonTreeSettingsContext.Provider value={{ showJsonFormat: true, expandAllJson }}>
+            {children}
+          </JsonTreeSettingsContext.Provider>
+        ),
+      });
+
+    it('draws the tree when Show as JSON format is turned on while the cell is on screen', () => {
+      const withFormat = (showJsonFormat: boolean) => (
+        <JsonTreeSettingsContext.Provider value={{ showJsonFormat, expandAllJson: false }}>
+          <TableCell {...defaultProps} fieldMapping={jsonValue} />
+        </JsonTreeSettingsContext.Provider>
+      );
+      const { container, rerender } = render(withFormat(false));
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+
+      rerender(withFormat(true));
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    it('keeps the formatted value while Show as JSON format is off', () => {
+      const { container } = render(<TableCell {...defaultProps} fieldMapping={jsonValue} />);
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('keeps the formatted value when Expand all is left on but Show as JSON format is off', () => {
+      const { container } = render(
+        <JsonTreeSettingsContext.Provider value={{ showJsonFormat: false, expandAllJson: true }}>
+          <TableCell {...defaultProps} fieldMapping={jsonValue} />
+        </JsonTreeSettingsContext.Provider>
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('opens each level of a tree of up to 15 levels while Expand all is on', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={'{"a":{"b":{"c":1}}}'} />,
+        true
+      );
+      expect(Array.from(container.querySelectorAll('details'), (d) => d.open)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+
+    it('renders a JSON string value as a tree from the raw value', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          sanitizedCellValue="formatted text that is not shown"
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField')).toHaveClass('exploreJsonTree');
+      expect(screen.getByText('"error"')).toBeInTheDocument();
+      expect(screen.queryByText('formatted text that is not shown')).not.toBeInTheDocument();
+    });
+
+    it('marks the search terms the formatter highlighted', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          sanitizedCellValue={'{"level":"<mark>error</mark>","code":42}'}
+        />
+      );
+
+      expect(
+        Array.from(container.querySelectorAll('.exploreJsonTree mark'), (m) => m.textContent)
+      ).toEqual(['error']);
+    });
+
+    it('marks new search terms when the same value comes back', () => {
+      const { container, rerender } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          sanitizedCellValue={'{"level":"<mark>error</mark>","code":42}'}
+        />
+      );
+      rerender(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          sanitizedCellValue={'{"level":"error","code":<mark>42</mark>}'}
+        />
+      );
+
+      expect(
+        Array.from(container.querySelectorAll('.exploreJsonTree mark'), (m) => m.textContent)
+      ).toEqual(['42']);
+    });
+
+    it('starts over when the cell gets a new value', () => {
+      const { rerender } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} />
+      );
+      fireEvent.click(screen.getByText('Show as raw text'));
+      expect(screen.getByText('Show as formatted JSON')).toBeInTheDocument();
+
+      rerender(<TableCell {...defaultProps} fieldMapping='{"level":"warn"}' />);
+
+      expect(screen.getByText('"warn"')).toBeInTheDocument();
+      expect(screen.getByText('Show as raw text')).toBeInTheDocument();
+    });
+
+    it('shows the raw value in the raw view', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} />
+      );
+      fireEvent.click(screen.getByText('Show as raw text'));
+      expect(container.querySelector('.exploreJsonTree__raw')?.textContent).toBe(jsonValue);
+    });
+
+    it('keeps the formatted value for the time field', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} isTimeField={true} />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('keeps the formatted value on the traces page', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} isOnTracesPage={true} />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('keeps the formatted value for a string that is not JSON', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping="plain log line" />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('draws the tree while the dataset is still loading', () => {
+      mockUseDatasetContext.mockReturnValue({ dataset: undefined, isLoading: true, error: null });
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    // Per-field formats as a real IndexPattern holds them, where getFormatterForField returns the
+    // field's own format first and the String format otherwise.
+    const withFieldFormatMap = (fieldFormatMap: Record<string, unknown>) => ({
+      ...mockDataset,
+      fieldFormatMap,
+      fields: { getByName: (name: string) => ({ name, type: 'string' }) },
+      getFormatterForField: (field: { name: string }) =>
+        fieldFormatMap[field.name] ?? new StringFormat(),
+    });
+
+    it('draws the tree for a per-field String format with no transform', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withFieldFormatMap({ 'test-column': new StringFormat() })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    it('keeps the formatted value for a field with a per-field format', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withFieldFormatMap({ 'test-column': new TruncateFormat({ fieldLength: 20 }) })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('draws the tree when the per-field format entry has no format', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withFieldFormatMap({ 'test-column': undefined })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    it('draws the tree when only another field has a per-field format', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withFieldFormatMap({ other: new TruncateFormat({ fieldLength: 20 }) })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    // The formatter a field gets from format:defaultTypeMap, with no per-field format.
+    // getFormatterForField answers by the field's type, as the real one does, so a field looked up
+    // as another type gets no String format.
+    const withDefaultFormat = (
+      id: string,
+      { transform = false, listed = true }: { transform?: unknown; listed?: boolean } = {}
+    ) => ({
+      ...mockDataset,
+      fields: { getByName: (name: string) => (listed ? { name, type: 'string' } : undefined) },
+      getFormatterForField: (field: { type: string }) => ({
+        type: { id: field.type === 'string' ? id : 'number' },
+        param: (name: string) => (name === 'transform' ? transform : undefined),
+      }),
+    });
+
+    it('keeps the formatted value when the default format for strings is not String', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withDefaultFormat('truncate')}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+      expect(screen.getByTestId('osdDocTableCellDataField').innerHTML).toBe(
+        '<strong>test value</strong>'
+      );
+    });
+
+    it('keeps the formatted value when the default String format transforms the text', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withDefaultFormat('string', { transform: 'upper' })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
+    });
+
+    it('draws the tree while the field uses the String format with no transform', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withDefaultFormat('string')}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['draws the tree for the real String format', new StringFormat(), true],
+      [
+        'draws the tree for a String format the editor reset to None, which saves "false"',
+        new StringFormat({ transform: 'false' }),
+        true,
+      ],
+      [
+        'keeps the text for the real String format with a transform',
+        new StringFormat({ transform: 'upper' }),
+        false,
+      ],
+      [
+        'keeps the text for the real Truncated string format',
+        new TruncateFormat({ fieldLength: 20 }),
+        false,
+      ],
+    ])('%s', (_, format, drawsTree) => {
+      const dataset = {
+        ...mockDataset,
+        fields: { getByName: (name: string) => ({ name, type: 'string' }) },
+        getFormatterForField: () => format,
+      };
+      const { container } = renderWithJsonFormatOn(
+        <TableCell {...defaultProps} fieldMapping={jsonValue} dataset={dataset} />
+      );
+
+      expect(Boolean(container.querySelector('.exploreJsonTree'))).toBe(drawsTree);
+    });
+
+    it('draws the tree for a field the dataset does not list while strings default to String', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withDefaultFormat('string', { listed: false })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).toBeInTheDocument();
+    });
+
+    it('keeps the formatted value for a field the dataset does not list when strings default to another format', () => {
+      const { container } = renderWithJsonFormatOn(
+        <TableCell
+          {...defaultProps}
+          fieldMapping={jsonValue}
+          dataset={withDefaultFormat('truncate', { listed: false })}
+        />
+      );
+
+      expect(container.querySelector('.exploreJsonTree')).not.toBeInTheDocument();
     });
   });
 });

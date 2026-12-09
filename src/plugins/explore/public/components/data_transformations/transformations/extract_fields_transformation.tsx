@@ -7,12 +7,19 @@ import { useCallback, useMemo } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { EuiButtonGroup, EuiFlexGroup, EuiFlexItem, EuiFormRow } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
-import { get } from 'lodash';
 import { TransformationInstance, TransformationDefinition, FieldSchema } from '../index';
+import { TransformationConfigSchema } from '../types';
 import { FieldSelector } from '../field_selector';
-import { VisFieldType } from '../../visualizations/types';
-import { OpenSearchSearchHit } from '../../../types/doc_views_types';
 import { DebouncedFieldText } from '../../visualizations/style_panel/utils';
+import {
+  createAppliedResult,
+  createInvalidConfigResult,
+  createMissingFieldsResult,
+  getRowFieldValue,
+  isDateField,
+  isNumericalField,
+  rowHasField,
+} from '../transformation_utils';
 
 type ParseFormat = 'json' | 'object';
 
@@ -63,10 +70,7 @@ const ExtractFieldsEditor = ({
   );
 
   const possibleFields = useMemo(
-    () =>
-      availableFields.filter(
-        (f) => f.visFieldType !== VisFieldType.Numerical && f.visFieldType !== VisFieldType.Date
-      ),
+    () => availableFields.filter((field) => !isNumericalField(field) && !isDateField(field)),
     [availableFields]
   );
 
@@ -144,11 +148,21 @@ export function createExtractFieldsTransformation(): TransformationInstance<Extr
       prefix: '',
     },
     hide: false,
-    transformationMethod: (data: OpenSearchSearchHit[], config: ExtractFieldsConfig) => {
-      if (!isConfigComplete(config)) return data;
+    transformationMethod: (data, config: ExtractFieldsConfig) => {
+      if (!isConfigComplete(config)) {
+        return createInvalidConfigResult(data, 'Extract Fields configuration is incomplete.');
+      }
+      let applicableRows = 0;
+      let hasMissingRows = false;
 
-      return data.map((row) => {
-        const raw = get(row, `_source.${config.field}`);
+      const transformed = data.map((row) => {
+        if (!rowHasField(row, config.field!)) {
+          hasMissingRows = true;
+          return row;
+        }
+        applicableRows++;
+
+        const raw = getRowFieldValue(row, config.field!);
         if (raw == null) return row;
 
         const extracted =
@@ -156,18 +170,17 @@ export function createExtractFieldsTransformation(): TransformationInstance<Extr
             ? extractFromJSON(String(raw), config.prefix)
             : extractFromObject(raw, config.prefix);
 
-        return {
-          ...row,
-          _source: { ...(row._source as Record<string, unknown>), ...extracted },
-        };
+        return { ...row, ...extracted };
       });
-    },
-    validateConfig: (config: ExtractFieldsConfig, availableFields: Array<{ name?: string }>) => {
-      const fieldNames = new Set(availableFields.map((f) => f.name));
-      if (config.field && !fieldNames.has(config.field)) {
-        return { ...config, field: undefined };
+
+      if (!hasMissingRows && data.length > 0) {
+        return createAppliedResult(transformed);
       }
-      return config;
+      return createMissingFieldsResult(
+        applicableRows > 0 ? transformed : data,
+        [config.field!],
+        applicableRows > 0 ? 'partially_applied' : 'skipped'
+      );
     },
     Editor: ExtractFieldsEditor,
   };
@@ -186,3 +199,35 @@ export const extractFieldsTransformationDefinition: TransformationDefinition<Ext
     iconType: 'unlink',
     createInstance: createExtractFieldsTransformation,
   };
+
+export const extractFieldsConfigSchema: TransformationConfigSchema = {
+  field: {
+    description:
+      'The column to extract from. Must be a categorical (non-numerical, non-date) column ' +
+      'whose value is either a nested object or a JSON-encoded string.',
+    kind: 'field_name',
+    defaultValue: undefined,
+    required: true,
+  },
+  format: {
+    description:
+      'How the field value is structured. ' +
+      'Use "object" when the value is already a JS object; ' +
+      'use "json" when it is a JSON-encoded string that needs parsing.',
+    kind: 'enum',
+    defaultValue: 'object',
+    required: true,
+    enumOptions: [
+      { value: 'object', label: 'Nested object' },
+      { value: 'json', label: 'JSON string' },
+    ],
+  },
+  prefix: {
+    description:
+      'Optional string prepended to each extracted column name to avoid name collisions ' +
+      '(e.g. "loc_" turns "lat" into "loc_lat"). Leave empty for no prefix.',
+    kind: 'string',
+    defaultValue: '',
+    required: false,
+  },
+};

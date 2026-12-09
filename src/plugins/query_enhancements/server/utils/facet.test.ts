@@ -11,12 +11,14 @@ describe('Facet', () => {
   let facetWithShimEnabled: Facet;
   let facetWithCompression: Facet;
   let mockClient: jest.Mock;
+  let mockAsScoped: jest.Mock;
   let mockLogger: jest.Mocked<Logger>;
   let mockContext: any;
   let mockRequest: any;
 
   beforeEach(() => {
     mockClient = jest.fn();
+    mockAsScoped = jest.fn().mockReturnValue({ callAsCurrentUser: mockClient });
     mockLogger = {
       error: jest.fn(),
       info: jest.fn(),
@@ -25,7 +27,7 @@ describe('Facet', () => {
     } as unknown as jest.Mocked<Logger>;
 
     const props: FacetProps = {
-      client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+      client: { asScoped: mockAsScoped },
       logger: mockLogger,
       endpoint: 'test-endpoint',
     };
@@ -45,6 +47,7 @@ describe('Facet', () => {
     };
 
     mockRequest = {
+      rawRequest: { headers: { authorization: 'Basic test' } },
       body: {
         query: {
           query: 'test query',
@@ -66,6 +69,15 @@ describe('Facet', () => {
   });
 
   describe('describeQuery', () => {
+    it('scopes the default client to the original HTTP request', async () => {
+      mockRequest.body.query.dataset = {};
+      mockClient.mockResolvedValue({ result: 'success' });
+
+      await facet.describeQuery(mockContext, mockRequest);
+
+      expect(mockAsScoped).toHaveBeenCalledWith(mockRequest.rawRequest);
+    });
+
     it('should handle request with complete dataset information', async () => {
       mockClient.mockResolvedValue({ result: 'success' });
 
@@ -100,6 +112,88 @@ describe('Facet', () => {
         },
         format: 'jdbc',
       });
+    });
+
+    it('forwards the time range so the engine can prune indices that cannot match it', async () => {
+      // Endpoint matters: the bounds only ride along on the PPL action (see TIME_BOUNDS_ENDPOINTS).
+      const pplFacet = new Facet({
+        client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+        logger: mockLogger,
+        endpoint: 'enhancements.pplQuery',
+      });
+      mockClient.mockResolvedValue({ result: 'success' });
+      mockRequest.body.query.time_field = '@timestamp';
+      mockRequest.body.query.start_time = '2026-01-01 00:00:00.000';
+      mockRequest.body.query.end_time = '2026-01-01 00:30:00.000';
+
+      await pplFacet.describeQuery(mockContext, mockRequest);
+
+      expect(mockClient).toHaveBeenCalledWith('enhancements.pplQuery', {
+        body: {
+          query: 'test query',
+          datasource: 'test-name',
+          sessionId: 'test-session',
+          lang: 'sql',
+          time_field: '@timestamp',
+          start_time: '2026-01-01 00:00:00.000',
+          end_time: '2026-01-01 00:30:00.000',
+        },
+        format: 'jdbc',
+      });
+    });
+
+    it('omits the time range for the SQL action, whose parser allowlists body fields', async () => {
+      // An unexpected field makes _plugins/_sql fall back to the legacy V1 engine with no error, so
+      // the hint must not ride along there either.
+      const sqlFacet = new Facet({
+        client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+        logger: mockLogger,
+        endpoint: 'enhancements.sqlQuery',
+      });
+      mockClient.mockResolvedValue({ result: 'success' });
+      mockRequest.body.query.time_field = '@timestamp';
+      mockRequest.body.query.start_time = '2026-01-01 00:00:00.000';
+      mockRequest.body.query.end_time = '2026-01-01 00:30:00.000';
+
+      await sqlFacet.describeQuery(mockContext, mockRequest);
+
+      expect(mockClient.mock.calls[0][1].body).not.toHaveProperty('start_time');
+    });
+
+    it('omits the bounds when the time field is missing, rather than letting the engine guess', async () => {
+      // The engine defaults an absent time_field to @timestamp, so sending bounds without it would
+      // prune on a field the dataset does not use -- a wrong answer, not a missed optimization.
+      const pplFacet = new Facet({
+        client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+        logger: mockLogger,
+        endpoint: 'enhancements.pplQuery',
+      });
+      mockClient.mockResolvedValue({ result: 'success' });
+      mockRequest.body.query.start_time = '2026-01-01 00:00:00.000';
+      mockRequest.body.query.end_time = '2026-01-01 00:30:00.000';
+
+      await pplFacet.describeQuery(mockContext, mockRequest);
+
+      expect(mockClient.mock.calls[0][1].body).not.toHaveProperty('start_time');
+      expect(mockClient.mock.calls[0][1].body).not.toHaveProperty('end_time');
+    });
+
+    it('omits the time range for an endpoint whose body parser rejects unknown fields', async () => {
+      // This body builder is shared with the async direct-query endpoint, which fails the query on
+      // an unexpected field ("Unknown field: ..."), so the hint must not ride along there.
+      const asyncFacet = new Facet({
+        client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+        logger: mockLogger,
+        endpoint: 'enhancements.runDirectQuery',
+      });
+      mockClient.mockResolvedValue({ result: 'success' });
+      mockRequest.body.query.time_field = '@timestamp';
+      mockRequest.body.query.start_time = '2026-01-01 00:00:00.000';
+      mockRequest.body.query.end_time = '2026-01-01 00:30:00.000';
+
+      await asyncFacet.describeQuery(mockContext, mockRequest);
+
+      expect(mockClient.mock.calls[0][1].body).not.toHaveProperty('start_time');
     });
 
     it('should not include fetch_size when fetchSize is not provided', async () => {
@@ -233,7 +327,7 @@ describe('Facet', () => {
 
     it('should add accept-encoding header for fetchJobs when requestCompression is true', async () => {
       const facetWithCompressionAndJobs = new Facet({
-        client: { asScoped: jest.fn().mockReturnValue({ callAsCurrentUser: mockClient }) },
+        client: { asScoped: mockAsScoped },
         logger: mockLogger,
         endpoint: 'test-endpoint',
         useJobs: true,
@@ -241,6 +335,7 @@ describe('Facet', () => {
       });
 
       mockRequest.params = { queryId: 'test-query-id' };
+      mockRequest.body.query.dataset = {};
       mockClient.mockResolvedValue({ result: 'success' });
 
       const result = await facetWithCompressionAndJobs.describeQuery(mockContext, mockRequest);
@@ -250,6 +345,7 @@ describe('Facet', () => {
         queryId: 'test-query-id',
         headers: { 'accept-encoding': 'gzip, deflate' },
       });
+      expect(mockAsScoped).toHaveBeenCalledWith(mockRequest.rawRequest);
     });
   });
 

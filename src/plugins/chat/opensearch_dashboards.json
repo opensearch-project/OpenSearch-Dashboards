@@ -8,8 +8,9 @@
     "navigation",
     "opensearchDashboardsReact",
     "contextProvider",
-    "charts"
+    "charts",
+    "starterSuggestions"
   ],
-  "optionalPlugins": ["dataSource"],
+  "optionalPlugins": ["dataSource", "workspace"],
   "requiredBundles": ["dataSourceManagement"]
 }

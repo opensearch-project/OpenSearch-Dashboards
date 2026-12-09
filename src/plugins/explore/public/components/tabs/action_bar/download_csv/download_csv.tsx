@@ -4,8 +4,7 @@
  */
 
 import { useState } from 'react';
-import { EuiButtonEmpty, EuiPopover } from '@elastic/eui';
-import { FormattedMessage } from '@osd/i18n/react';
+import { EuiButtonIcon, EuiPopover, EuiToolTip } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import { DiscoverDownloadCsvPopoverContent } from './download_csv_popover_content';
 import { useDiscoverDownloadCsv } from './use_download_csv';
@@ -20,9 +19,19 @@ export interface DiscoverDownloadCsvProps {
   hits?: number;
   rows: OpenSearchSearchHit[];
   indexPattern: IndexPattern;
+  shouldShowMaxExport?: boolean;
+  visibleRowsCount?: number;
+  isStreaming?: boolean;
 }
 
-export const DiscoverDownloadCsv = ({ indexPattern, hits, rows }: DiscoverDownloadCsvProps) => {
+export const DiscoverDownloadCsv = ({
+  indexPattern,
+  hits,
+  rows,
+  shouldShowMaxExport = true,
+  visibleRowsCount,
+  isStreaming = false,
+}: DiscoverDownloadCsvProps) => {
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { onSuccess, onError, onLoading } = useDiscoverDownloadCsvToasts();
@@ -39,7 +48,7 @@ export const DiscoverDownloadCsv = ({ indexPattern, hits, rows }: DiscoverDownlo
   const closePopover = () => setIsPopoverOpen(false);
 
   const handleDownloadCsvShortcut = () => {
-    if (!isLoading) {
+    if (!isLoading && !isStreaming) {
       openPopover();
     }
   };
@@ -64,20 +73,31 @@ export const DiscoverDownloadCsv = ({ indexPattern, hits, rows }: DiscoverDownlo
     await downloadCsvForOption(option);
   };
 
+  const buttonLabel = i18n.translate('explore.discover.downloadCsvButtonText', {
+    defaultMessage: 'Export',
+  });
+  const tooltip = isStreaming
+    ? i18n.translate('explore.discover.downloadCsvStreamingTooltip', {
+        defaultMessage: 'Export is available when the query finishes',
+      })
+    : buttonLabel;
+
   // Disable trap foucus, since it can break dismiss
   return (
     <EuiPopover
       button={
-        <EuiButtonEmpty
-          size="s"
-          data-test-subj="dscDownloadCsvButton"
-          disabled={isLoading}
-          iconType="arrowDown"
-          iconSide="right"
-          onClick={openPopover}
-        >
-          <FormattedMessage id="explore.discover.downloadCsvButtonText" defaultMessage="Export" />
-        </EuiButtonEmpty>
+        // Icon-only with a hover tooltip carrying the name (Variant A, UXSO #3).
+        <EuiToolTip content={tooltip} delay="long">
+          <EuiButtonIcon
+            size="s"
+            data-test-subj="dscDownloadCsvButton"
+            isDisabled={isLoading || isStreaming}
+            iconType="download"
+            color="text"
+            aria-label={buttonLabel}
+            onClick={openPopover}
+          />
+        </EuiToolTip>
       }
       isOpen={isPopoverOpen}
       closePopover={closePopover}
@@ -85,8 +105,9 @@ export const DiscoverDownloadCsv = ({ indexPattern, hits, rows }: DiscoverDownlo
       ownFocus={false}
     >
       <DiscoverDownloadCsvPopoverContent
-        rowsCount={rows?.length || 0}
+        rowsCount={visibleRowsCount ?? rows?.length ?? 0}
         hitsCount={hits || 0}
+        shouldShowMaxExport={shouldShowMaxExport}
         downloadForOption={handleDownloadCsvForOption}
       />
     </EuiPopover>

@@ -14,12 +14,16 @@ import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react
 import { UI_SETTINGS } from '../../../../data/public';
 import { DocViewFilterFn } from '../../types/doc_views_types';
 import { DataTable } from './data_table';
+import { QueryWarningsCallout } from './query_warnings_callout';
 import { getDocViewsRegistry } from '../../application/legacy/discover/opensearch_dashboards_services';
 import { ExploreServices } from '../../types';
 import {
+  selectExpandAllJson,
   selectSavedSearch,
+  selectShowJsonFormat,
   selectWrapCellText,
 } from '../../application/utils/state_management/selectors';
+import { JsonTreeSettingsContext } from '../json_tree/json_tree';
 import { RootState } from '../../application/utils/state_management/store';
 import { defaultPrepareQueryString } from '../../application/utils/state_management/actions/query_actions';
 import { resultsCache } from '../../application/utils/state_management/slices';
@@ -36,6 +40,12 @@ const ExploreDataTableComponent = () => {
   const { onAddFilter } = useChangeQueryEditor();
   const savedSearch = useSelector(selectSavedSearch);
   const wrapCellText = useSelector(selectWrapCellText);
+  const showJsonFormat = useSelector(selectShowJsonFormat);
+  const expandAllJson = useSelector(selectExpandAllJson);
+  const jsonTreeSettings = useMemo(
+    () => ({ showJsonFormat, expandAllJson }),
+    [showJsonFormat, expandAllJson]
+  );
   const { dataset } = useDatasetContext();
 
   // Get rows for the DataTable (hook handles column processing)
@@ -46,6 +56,7 @@ const ExploreDataTableComponent = () => {
   const metadata = useSelector((state: RootState) => state.results[cacheKey]);
   const rawResults = metadata ? (resultsCache.get(cacheKey) ?? null) : null;
   const rows = rawResults?.hits?.hits || [];
+  const warnings = metadata?.warnings ?? [];
 
   const flavorId = useFlavorId();
   const expandedTableHeader = useMemo(() => {
@@ -67,6 +78,12 @@ const ExploreDataTableComponent = () => {
   const scrollToTop = useCallback(() => {
     if (containerRef.current) {
       containerRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const scrollContainerBy = useCallback((pixels: number) => {
+    if (containerRef.current) {
+      containerRef.current.scrollTop += pixels;
     }
   }, []);
 
@@ -97,6 +114,7 @@ const ExploreDataTableComponent = () => {
       className="explore-table-container eui-xScrollWithShadows"
       ref={containerRef}
     >
+      <QueryWarningsCallout warnings={warnings} />
       <EuiFlexGroup
         direction="column"
         gutterSize="xs"
@@ -104,20 +122,24 @@ const ExploreDataTableComponent = () => {
         className="explore-table-flex-group"
       >
         <EuiFlexItem grow={true}>
-          <DataTable
-            columns={tableColumns}
-            dataset={dataset!}
-            rows={rows}
-            docViewsRegistry={docViewsRegistry}
-            sampleSize={uiSettings.get(SAMPLE_SIZE_SETTING)}
-            isShortDots={uiSettings.get(UI_SETTINGS.SHORT_DOTS_ENABLE)}
-            onFilter={onAddFilter as DocViewFilterFn}
-            scrollToTop={scrollToTop}
-            onAddColumn={onAddColumn}
-            onRemoveColumn={onRemoveColumn}
-            expandedTableHeader={expandedTableHeader}
-            wrapCellText={wrapCellText}
-          />
+          <JsonTreeSettingsContext.Provider value={jsonTreeSettings}>
+            <DataTable
+              columns={tableColumns}
+              dataset={dataset!}
+              rows={rows}
+              docViewsRegistry={docViewsRegistry}
+              sampleSize={uiSettings.get(SAMPLE_SIZE_SETTING)}
+              isShortDots={uiSettings.get(UI_SETTINGS.SHORT_DOTS_ENABLE)}
+              onFilter={onAddFilter as DocViewFilterFn}
+              scrollToTop={scrollToTop}
+              onAddColumn={onAddColumn}
+              onRemoveColumn={onRemoveColumn}
+              expandedTableHeader={expandedTableHeader}
+              wrapCellText={wrapCellText}
+              rowLayoutKey={jsonTreeSettings}
+              scrollContainerBy={scrollContainerBy}
+            />
+          </JsonTreeSettingsContext.Provider>
         </EuiFlexItem>
       </EuiFlexGroup>
     </div>

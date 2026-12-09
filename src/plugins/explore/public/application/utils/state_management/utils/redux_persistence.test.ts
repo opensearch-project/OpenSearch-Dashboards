@@ -16,10 +16,19 @@ import { ColorSchemas } from '../../../../components/visualizations/types';
 import { EditorMode, QueryExecutionStatus } from '../types';
 import { CORE_SIGNAL_TYPES } from '../../../../../../data/common';
 import { of } from 'rxjs';
+import { getPromptModeIsAvailable } from '../../get_prompt_mode_is_available';
+import { getSummaryAgentIsAvailable } from '../../get_summary_agent_is_available';
+
+jest.mock('../../get_prompt_mode_is_available', () => ({
+  getPromptModeIsAvailable: jest.fn(() => new Promise(() => {})),
+}));
+
+jest.mock('../../get_summary_agent_is_available', () => ({
+  getSummaryAgentIsAvailable: jest.fn(() => new Promise(() => {})),
+}));
 
 jest.mock('../../../../components/visualizations/metric/metric_vis_config', () => ({
   defaultMetricChartStyles: {
-    showTitle: true,
     title: '',
     fontSize: 60,
     useColor: false,
@@ -43,6 +52,7 @@ describe('redux_persistence', () => {
       },
       data: {
         query: {
+          getDefaultDataset: jest.fn().mockResolvedValue(undefined),
           queryString: {
             setQuery: jest.fn(),
             addToQueryHistory: jest.fn(),
@@ -204,7 +214,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -235,7 +244,8 @@ describe('redux_persistence', () => {
       const result = await loadReduxState(mockServices);
 
       expect(result.query).toEqual(mockQueryState);
-      expect(result.ui).toEqual(mockAppState.ui);
+      // URL values are kept; sections the URL omits are filled with defaults.
+      expect(result.ui).toMatchObject(mockAppState.ui);
       expect(mockServices.data.query.queryString.setQuery).toHaveBeenCalledWith(mockQueryState);
     });
 
@@ -266,6 +276,35 @@ describe('redux_persistence', () => {
       expect(result.ui.activeTabId).toBe(''); // Should use preloaded UI state
     });
 
+    it('should merge a partial URL app state over the defaults instead of replacing them', async () => {
+      const mockQueryState = {
+        query: 'up',
+        language: 'PROMQL',
+        dataset: { id: 'prom', title: 'prom', type: 'PROMETHEUS' },
+      };
+      // e.g. a deep link that sets only the metrics page mode: `_a=(ui:(metricsPageMode:query),tab:())`
+      (mockServices.osdUrlStateStorage!.get as jest.Mock)
+        .mockReturnValueOnce(mockQueryState)
+        .mockReturnValueOnce({ ui: { metricsPageMode: 'query' }, tab: {} });
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.tab.patterns).toEqual({ patternsField: undefined, usingRegexPatterns: false });
+      expect(result.tab.logs).toEqual({});
+      expect(result.ui.metricsPageMode).toBe('query');
+      expect(result.ui.activeTabId).toBe('');
+    });
+
+    it('should keep tab values from the URL over the defaults', async () => {
+      (mockServices.osdUrlStateStorage!.get as jest.Mock)
+        .mockReturnValueOnce({ query: '', language: 'PPL', dataset: undefined })
+        .mockReturnValueOnce({ tab: { patterns: { patternsField: 'message' } } });
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.tab.patterns).toEqual({ patternsField: 'message', usingRegexPatterns: false });
+    });
+
     it('should handle errors and fallback to preloaded state', async () => {
       const servicesWithError = {
         ...mockServices,
@@ -287,6 +326,44 @@ describe('redux_persistence', () => {
     });
   });
 
+  describe('AI availability probes', () => {
+    const dataset = {
+      id: 'logs-dataset',
+      title: 'logs-*',
+      type: 'INDEX_PATTERN',
+      dataSource: { id: 'ds-1' },
+    };
+
+    beforeEach(() => {
+      (mockServices.data.query.queryString.getQuery as jest.Mock).mockReturnValue({ dataset });
+    });
+
+    it('getPreloadedState resolves with the flags off without waiting for the probes', async () => {
+      const result = await getPreloadedState(mockServices);
+
+      expect(result.query.dataset?.id).toBe('logs-dataset');
+      expect(result.queryEditor.promptModeIsAvailable).toBe(false);
+      expect(result.queryEditor.summaryAgentIsAvailable).toBe(false);
+      expect(result.queryEditor.editorMode).toBe(EditorMode.Query);
+      expect(getPromptModeIsAvailable).not.toHaveBeenCalled();
+      expect(getSummaryAgentIsAvailable).not.toHaveBeenCalled();
+    });
+
+    it('loadReduxState resolves from URL state without waiting for the probes', async () => {
+      (mockServices.osdUrlStateStorage!.get as jest.Mock).mockImplementation((key: string) =>
+        key === '_q' ? { query: 'source=logs', language: 'PPL', dataset } : null
+      );
+
+      const result = await loadReduxState(mockServices);
+
+      expect(result.query.dataset?.id).toBe('logs-dataset');
+      expect(result.queryEditor.promptModeIsAvailable).toBe(false);
+      expect(result.queryEditor.summaryAgentIsAvailable).toBe(false);
+      expect(getPromptModeIsAvailable).not.toHaveBeenCalled();
+      expect(getSummaryAgentIsAvailable).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getPreloadedState', () => {
     it('should return complete preloaded state with correct UI defaults', async () => {
       const result = await getPreloadedState(mockServices);
@@ -295,6 +372,7 @@ describe('redux_persistence', () => {
       expect(result.ui).toEqual({
         activeTabId: '',
         showHistogram: true,
+        hideEmptyFields: false,
       });
       expect(result.query.language).toBe(EXPLORE_DEFAULT_LANGUAGE);
       expect(result.query.query).toBe(''); // Should be empty string
@@ -407,7 +485,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -452,7 +529,6 @@ describe('redux_persistence', () => {
           logs: {},
           visualizations: {
             styleOptions: {
-              showTitle: true,
               title: '',
               fontSize: 60,
               useColor: false,
@@ -557,6 +633,71 @@ describe('redux_persistence', () => {
         buildServicesWithDatasetSignalType('explore/logs', CORE_SIGNAL_TYPES.TRACES)
       );
       expect(result.query.dataset).toBeUndefined();
+    });
+  });
+
+  describe('configured default dataset fallback', () => {
+    const createTracesServices = (defaultDataset: object) => {
+      const fetch = jest.fn(() => Promise.resolve({ children: [{ id: 'first-traces-dataset' }] }));
+      const services = {
+        ...mockServices,
+        core: { application: { currentAppId$: of('explore/traces') } },
+        data: {
+          ...mockServices.data,
+          query: {
+            ...mockServices.data.query,
+            getDefaultDataset: jest.fn().mockResolvedValue(defaultDataset),
+            queryString: {
+              ...mockServices.data.query.queryString,
+              getQuery: jest.fn(() => ({ dataset: undefined })),
+              getDatasetService: jest.fn(() => ({
+                getType: jest.fn(() => ({
+                  fetch,
+                  toDataset: jest.fn(() => ({
+                    id: 'first-traces-dataset',
+                    title: 'First traces dataset',
+                    type: 'INDEX_PATTERN',
+                    signalType: CORE_SIGNAL_TYPES.TRACES,
+                  })),
+                })),
+              })),
+            },
+          },
+        },
+      } as any;
+
+      return { services, fetch };
+    };
+
+    it('should prefer a compatible configured default over the first available dataset', async () => {
+      const defaultDataset = {
+        id: 'default-traces-dataset',
+        title: 'Default traces dataset',
+        type: 'INDEX_PATTERN',
+        signalType: CORE_SIGNAL_TYPES.TRACES,
+      };
+      const { services, fetch } = createTracesServices(defaultDataset);
+
+      const result = await getPreloadedState(services);
+
+      expect(result.query.dataset?.id).toBe(defaultDataset.id);
+      expect(services.data.query.getDefaultDataset).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('should fall back when the configured default is incompatible', async () => {
+      const defaultDataset = {
+        id: 'default-logs-dataset',
+        title: 'Default logs dataset',
+        type: 'INDEX_PATTERN',
+        signalType: CORE_SIGNAL_TYPES.LOGS,
+      };
+      const { services, fetch } = createTracesServices(defaultDataset);
+
+      const result = await getPreloadedState(services);
+
+      expect(result.query.dataset?.id).toBe('first-traces-dataset');
+      expect(fetch).toHaveBeenCalledTimes(1);
     });
   });
 

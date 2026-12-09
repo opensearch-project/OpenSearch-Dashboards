@@ -11,6 +11,7 @@ import {
   Sort,
   TimeBucket,
   WhereFilter,
+  WhereOperator,
   emptyState,
   nextAggId,
   nextFilterId,
@@ -51,7 +52,25 @@ function updateAt<T>(arr: T[], index: number, patch: (current: T) => T | null): 
   return copy;
 }
 
+// The result column an aggregation produces; the sort row offers these.
+export type AggregationColumnNamer = (agg: Aggregation) => string | null;
+
+// A reducer for a language whose aggregation columns `aggregationColumn` names, so that removing a
+// metric also drops a sort on its column.
+export function createBuilderReducer(aggregationColumn: AggregationColumnNamer) {
+  return (state: PPLBuilderState, action: BuilderAction): PPLBuilderState =>
+    reduceBuilder(state, action, aggregationColumn);
+}
+
 export function builderReducer(state: PPLBuilderState, action: BuilderAction): PPLBuilderState {
+  return reduceBuilder(state, action, compileAggregation);
+}
+
+function reduceBuilder(
+  state: PPLBuilderState,
+  action: BuilderAction,
+  aggregationColumn: AggregationColumnNamer
+): PPLBuilderState {
   switch (action.type) {
     case 'SET_SEARCH_EXPRESSION':
       return { ...state, searchExpression: action.searchExpression };
@@ -89,7 +108,7 @@ export function builderReducer(state: PPLBuilderState, action: BuilderAction): P
         aggregations: state.aggregations.filter((_, i) => i !== action.index),
       };
       // Drop a sort chip left pointing at a removed metric; raw-field sorts stay valid.
-      if (isOrphanedAggregateSort(next)) {
+      if (isOrphanedAggregateSort(next, aggregationColumn, state)) {
         const { sort: _sort, ...rest } = next;
         return rest;
       }
@@ -169,7 +188,18 @@ function applyFunctions(fieldExpr: string, functions?: ScalarCall[]): string {
   return expr;
 }
 
+/** The aggregation as written in `stats`, with its result column's name when it has one. */
 export function compileAggregation(agg: Aggregation): string | null {
+  const call = compileAggregationCall(agg);
+  return call && agg.alias ? `${call} as ${agg.alias}` : call;
+}
+
+/** The name of the column an aggregation produces: its alias, else the call. */
+export function aggregationColumnName(agg: Aggregation): string | null {
+  return agg.alias || compileAggregationCall(agg);
+}
+
+function compileAggregationCall(agg: Aggregation): string | null {
   if (agg.fn === 'count') {
     return 'count()';
   }
@@ -193,9 +223,12 @@ function compileGroupBy(groupBy: GroupBy): string {
   return parts.join(', ');
 }
 
-export function sortableColumns(state: PPLBuilderState): string[] {
+export function sortableColumns(
+  state: PPLBuilderState,
+  aggregationColumn: AggregationColumnNamer = aggregationColumnName
+): string[] {
   if (state.aggregations.length === 0) return [];
-  const metrics = state.aggregations.map(compileAggregation).filter((c): c is string => c !== null);
+  const metrics = state.aggregations.map(aggregationColumn).filter((c): c is string => c !== null);
   return [...metrics, ...state.groupBy.fields.filter(Boolean)];
 }
 
@@ -205,10 +238,20 @@ function isAggregateColumn(column: string): boolean {
 }
 
 // True when the sort points at an aggregate metric the query no longer produces;
-// emitting it would make the backend reject an unknown field.
-function isOrphanedAggregateSort(state: PPLBuilderState): boolean {
+// emitting it would make the backend reject an unknown field. A metric column is one that looks
+// like PPL's (parens), or, given the state before an edit, one of that state's metric columns, so
+// a language whose columns are plain names (`count_1`) is covered too.
+function isOrphanedAggregateSort(
+  state: PPLBuilderState,
+  aggregationColumn: AggregationColumnNamer = aggregationColumnName,
+  previous?: PPLBuilderState
+): boolean {
   const { sort } = state;
-  return !!sort && isAggregateColumn(sort.column) && !sortableColumns(state).includes(sort.column);
+  if (!sort) return false;
+  const wasMetric =
+    isAggregateColumn(sort.column) ||
+    (!!previous && previous.aggregations.map(aggregationColumn).includes(sort.column));
+  return wasMetric && !sortableColumns(state, aggregationColumn).includes(sort.column);
 }
 
 function quoteSortColumn(column: string): string {
@@ -250,7 +293,47 @@ function whereValue(value: string, fieldType?: string): string {
   return `'${trimmed.replace(/'/g, "''")}'`;
 }
 
+const NEGATIVE_OPERATORS: WhereOperator[] = [
+  'is_not',
+  'is_not_one_of',
+  'is_not_between',
+  'not_exists',
+];
+
+/** Whether the condition excludes rows, so it must hold for every name rather than any one. */
+export const isNegativeOperator = (operator: WhereOperator) =>
+  NEGATIVE_OPERATORS.includes(operator);
+
 export function compileWhereFilter(
+  filter: WhereFilter,
+  getFieldType?: FieldTypeResolver
+): string | null {
+  if (filter.orWith?.length) {
+    const own = compileWhereFilter({ ...filter, orWith: undefined }, getFieldType);
+    const others = filter.orWith.map((condition) =>
+      compileSingleFieldFilter({ id: filter.id, ...condition }, getFieldType)
+    );
+    if (own === null || others.some((predicate) => predicate === null)) return null;
+    // Each side stays a unit, so a range or a list inside it is not split by the OR.
+    return [own, ...(others as string[])]
+      .map((predicate) => (/ (AND|OR) /i.test(predicate) ? `(${predicate})` : predicate))
+      .join(' OR ');
+  }
+  const names = [filter.field, ...(filter.alternates ?? [])];
+  if (names.length === 1) return compileSingleFieldFilter(filter, getFieldType);
+
+  const predicates = names.map((name) =>
+    compileSingleFieldFilter({ ...filter, field: name, alternates: undefined }, getFieldType)
+  );
+  if (predicates.some((predicate) => predicate === null)) return null;
+  const joiner = isNegativeOperator(filter.operator) ? ' AND ' : ' OR ';
+  // A predicate that is itself a range or a list must stay a unit inside the group.
+  return (predicates as string[])
+    .map((predicate) => (/ (AND|OR) /i.test(predicate) ? `(${predicate})` : predicate))
+    .join(joiner);
+}
+
+function compileSingleFieldFilter(
   filter: WhereFilter,
   getFieldType?: FieldTypeResolver
 ): string | null {
@@ -315,6 +398,19 @@ export function buildPPL(state: PPLBuilderState, getFieldType?: FieldTypeResolve
     // Uppercase WHERE matches PPLFilterUtils' shared filter-add path; parse_ppl is
     // case-insensitive so this still round-trips.
     if (predicate) parts.push(`WHERE ${predicate}`);
+  }
+
+  // Fields an aggregation computes from others, evaluated once before it.
+  const derived = new Map<string, string>();
+  state.aggregations.forEach((agg) => {
+    if (agg.derive && !derived.has(agg.derive.name)) {
+      derived.set(agg.derive.name, agg.derive.expression);
+    }
+  });
+  if (derived.size > 0) {
+    parts.push(
+      `eval ${[...derived].map(([name, expression]) => `${name} = ${expression}`).join(', ')}`
+    );
   }
 
   if (state.aggregations.length > 0) {

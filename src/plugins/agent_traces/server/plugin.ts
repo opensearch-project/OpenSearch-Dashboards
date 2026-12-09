@@ -32,6 +32,7 @@ export class AgentTracesPlugin implements Plugin<AgentTracesPluginSetup, AgentTr
     core.capabilities.registerProvider(() => ({
       agentTraces: {
         agentTracesEnabled: false,
+        queryBuilderEnabled: false,
       },
     }));
 
@@ -53,6 +54,7 @@ export class AgentTracesPlugin implements Plugin<AgentTracesPluginSetup, AgentTr
           agentTraces: {
             ...(capabilities.agentTraces || {}),
             agentTracesEnabled: config.agentTraces?.enabled ?? false,
+            queryBuilderEnabled: config.agentTracesQueryBuilder?.enabled ?? false,
           },
         };
       } catch (error) {

@@ -428,6 +428,62 @@ describe('pplSearchStrategyProvider', () => {
     expect(mockDescribeQuery.mock.calls[1][1].body.fetchSize).toBe(2000);
   });
 
+  describe('requested fetchSize', () => {
+    const search = async (body: Record<string, unknown>) => {
+      const mockDescribeQuery = jest.fn().mockResolvedValue({
+        success: true,
+        data: {
+          schema: [{ name: 'field1', type: 'long' }],
+          datarows: [[1]],
+        },
+        took: 100,
+      });
+      jest
+        .spyOn(facet, 'Facet')
+        .mockImplementation(() => ({ describeQuery: mockDescribeQuery }) as unknown as facet.Facet);
+      (utils.getFields as jest.Mock).mockReturnValue([{ name: 'field1', type: 'long' }]);
+
+      const strategy = pplSearchStrategyProvider(config$, logger, client, usage);
+      await strategy.search(
+        mockRequestHandlerContext,
+        { body } as unknown as IOpenSearchDashboardsSearchRequest<unknown>,
+        {}
+      );
+      return mockDescribeQuery;
+    };
+
+    it('honors a requested fetchSize over discover:sampleSize', async () => {
+      const mockDescribeQuery = await search({
+        query: { query: 'source = table', dataset: { id: 'test-dataset' } },
+        fetchSize: 1000,
+      });
+
+      expect(mockDescribeQuery.mock.calls[0][1].body.fetchSize).toBe(1000);
+    });
+
+    it('drops a requested fetchSize when the query ends with head', async () => {
+      const mockDescribeQuery = await search({
+        query: { query: 'source = table | head 5', dataset: { id: 'test-dataset' } },
+        fetchSize: 1000,
+      });
+
+      expect(mockDescribeQuery.mock.calls[0][1].body.fetchSize).toBeUndefined();
+    });
+
+    it('keeps the requested fetchSize out of the histogram queries', async () => {
+      const mockDescribeQuery = await search({
+        query: { query: 'source = table', dataset: { id: 'test-dataset' } },
+        aggConfig: {
+          qs: { '1': 'source = table | stats count() by span(`@timestamp`, 1h)' },
+        },
+        fetchSize: 1000,
+      });
+
+      expect(mockDescribeQuery.mock.calls[0][1].body.fetchSize).toBe(1000);
+      expect(mockDescribeQuery.mock.calls[1][1].body.fetchSize).toBe(2000);
+    });
+  });
+
   it('should attach highlights to dataFrame meta when rawResponse contains _highlight column', async () => {
     const mockHighlights = [{ title: ['<em>OpenSearch</em>'] }, { title: ['<em>Dashboards</em>'] }];
     const mockResponse = {
@@ -504,6 +560,70 @@ describe('pplSearchStrategyProvider', () => {
 
     // @ts-expect-error TS2339 TODO(ts-error): fixme
     expect(result.body.meta?.highlights).toBeUndefined();
+  });
+
+  it('should attach warnings to dataFrame meta when rawResponse contains warnings', async () => {
+    const mockWarnings = [
+      {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 1 of 2 shards did not return data.',
+        detail: 'Rows and aggregate values from the shards that did not respond are missing.',
+      },
+    ];
+    const mockResponse = {
+      success: true,
+      data: {
+        schema: [{ name: 'field1', type: 'long' }],
+        datarows: [[1]],
+        warnings: mockWarnings,
+      },
+      took: 100,
+    };
+    const mockFacet = {
+      describeQuery: jest.fn().mockResolvedValue(mockResponse),
+    } as unknown as facet.Facet;
+    jest.spyOn(facet, 'Facet').mockImplementation(() => mockFacet);
+    (utils.getFields as jest.Mock).mockReturnValue([{ name: 'field1', type: 'long' }]);
+
+    const strategy = pplSearchStrategyProvider(config$, logger, client, usage);
+    const result = await strategy.search(
+      mockRequestHandlerContext,
+      {
+        body: { query: { query: 'source = table', dataset: { id: 'test-dataset' } } },
+      } as unknown as IOpenSearchDashboardsSearchRequest<unknown>,
+      {}
+    );
+
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    expect(result.body.meta.warnings).toEqual(mockWarnings);
+  });
+
+  it('should not have warnings in meta when rawResponse has no warnings', async () => {
+    const mockResponse = {
+      success: true,
+      data: {
+        schema: [{ name: 'field1', type: 'long' }],
+        datarows: [[1]],
+      },
+      took: 100,
+    };
+    const mockFacet = {
+      describeQuery: jest.fn().mockResolvedValue(mockResponse),
+    } as unknown as facet.Facet;
+    jest.spyOn(facet, 'Facet').mockImplementation(() => mockFacet);
+    (utils.getFields as jest.Mock).mockReturnValue([{ name: 'field1', type: 'long' }]);
+
+    const strategy = pplSearchStrategyProvider(config$, logger, client, usage);
+    const result = await strategy.search(
+      mockRequestHandlerContext,
+      {
+        body: { query: { query: 'source = table', dataset: { id: 'test-dataset' } } },
+      } as unknown as IOpenSearchDashboardsSearchRequest<unknown>,
+      {}
+    );
+
+    // @ts-expect-error TS2339 TODO(ts-error): fixme
+    expect(result.body.meta?.warnings).toBeUndefined();
   });
 
   it('should handle empty search response', async () => {

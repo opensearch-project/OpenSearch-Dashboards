@@ -54,3 +54,187 @@
     outline: none;
   }
 }
+
+.plqFnPopover__item--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.plqFnPopover__disabledWrap {
+  display: block;
+}
+
+.plqPinned__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-width: 72px;
+  max-width: 220px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: $plqSub;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: $plqRadius;
+  cursor: pointer;
+
+  &:hover:not(.plqPinned__button--disabled) {
+    border-color: $plqHoverBorder;
+  }
+
+  &--disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  &--set {
+    font-weight: 600;
+    color: $plqFnText;
+    background: $plqPrimarySoft;
+    border-color: $plqPrimary;
+  }
+}
+
+.plqPinned__control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+}
+
+.plqPinned__clear.euiButtonIcon {
+  // 24px, the smallest target WCAG 2.5.8 asks for.
+  width: 24px;
+  height: 24px;
+}
+
+.plqPinned__text {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+// Every row is one compact 24px line, on Logs, Traces and Agent Traces alike.
+.plqBuilder {
+  padding: 8px 10px;
+
+  // The first label of every row is one width, so the controls start on one line.
+  .plqRow > .plqRow__label,
+  .plqRow > .plqScope > .plqRow__label,
+  .plqRow--pinned > .plqScope:first-child > .plqRow__label {
+    min-width: 88px;
+  }
+
+  // Side by side on one line, only the first label needs to line up with the rows below.
+  .plqRow--scopes > .plqScope + .plqScope > .plqRow__label {
+    min-width: 0;
+  }
+
+  .plqRow + .plqRow {
+    margin-top: 6px;
+  }
+
+  // The groups here (Where, Aggregations, Group by) carry a small caption that rises about 6px into
+  // the row above them, so these rows have 2px more above them than the others.
+  .plqRow + .plqRow--builder,
+  .plqRow + .plqRow--where {
+    margin-top: 8px;
+  }
+
+  // One compact line: 24px for the labels and pinned dropdowns, 28px for the groups and add buttons.
+  .plqRow__label,
+  .plqScope:not(.plqScope--search),
+  .plqPinned__button,
+  .plqPinned__control {
+    height: 24px;
+  }
+
+  .plqRow__label {
+    padding: 0 10px;
+  }
+
+  // The toggle rows hold OUI's compressed button group (30px, as on the Metrics page), so their
+  // labels match it.
+  .plqRow--scopes .plqRow__label,
+  .plqRow--scopes .plqScope {
+    height: 30px;
+  }
+
+  // The dashed add buttons sit in a row with the 28px groups, and match them.
+  .plqGhostAdd.euiButtonEmpty {
+    height: 28px;
+    min-height: 28px;
+  }
+
+  // A group of chips (Where, Aggregations, Group by) is at least 28px and grows with its chips, so
+  // chips that wrap onto a second line stay inside it instead of running into what is below. The
+  // add button inside it is 20px, the height of a chip, not the 28px of the dashed ones outside.
+  .plqGroup {
+    height: auto;
+    min-height: 28px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    row-gap: 2px;
+  }
+
+  .plqGroup .plqGhostAdd.euiButtonEmpty {
+    height: 20px;
+    min-height: 20px;
+  }
+
+  // The add button of the Aggregations group is an icon button, 28px outside a group: 20px here.
+  .plqGroup .plqIconBtn.euiButtonIcon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .plqSearchBoxEditor {
+    padding: 3px 10px;
+
+    &__placeholder {
+      top: 3px;
+    }
+  }
+}
+
+.plqRow--scopes {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.plqScope--search {
+  flex: 1 1 320px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.plqRow--pinned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+
+  // The search box in this row is 28px, taller than the 24px labels and dropdowns beside it, so
+  // the row keeps its height instead of the box spilling into the one below.
+  min-height: 28px;
+}
+
+.plqScope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+
+  &__hint {
+    margin-left: 4px;
+  }
+
+  &__divider {
+    align-self: stretch;
+    border-left: $euiBorderThin;
+    margin: 4px 0;
+  }
+}

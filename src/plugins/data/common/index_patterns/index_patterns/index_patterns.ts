@@ -53,17 +53,31 @@ import {
 import { FieldFormatsStartCommon } from '../../field_formats';
 import { UI_SETTINGS, SavedObject } from '../../../common';
 import { SavedObjectNotFound } from '../../../../opensearch_dashboards_utils/common';
-import { IndexPatternMissingIndices } from '../lib';
+import {
+  IndexPatternMissingIndices,
+  isPayloadTooLargeError,
+  getPayloadTooLargeToast,
+  getFieldChanges,
+} from '../lib';
 import { findByTitle, getDataSourceIdFromIndexPattern, getIndexPatternTitle } from '../utils';
 import { DuplicateIndexPatternError, MissingIndexPatternError } from '../errors';
 
 const indexPatternCache = createIndexPatternCache();
+
+const copyProperty = <K extends keyof IndexPattern>(
+  target: IndexPattern,
+  source: IndexPattern,
+  key: K
+) => {
+  target[key] = source[key];
+};
 const MAX_ATTEMPTS_TO_RESOLVE_CONFLICTS = 3;
 const savedObjectType = 'index-pattern';
 
 export interface IndexPatternSavedObjectAttrs {
   title: string;
   displayName?: string;
+  type?: string;
 }
 
 interface IndexPatternsServiceDeps {
@@ -87,6 +101,7 @@ export class IndexPatternsService {
   private onNotification: OnNotification;
   private onError: OnError;
   private onUnsupportedTimePattern: OnUnsupportedTimePattern;
+  private reconciledMissingTimeField = new Set<string>();
   ensureDefaultIndexPattern: EnsureDefaultIndexPattern;
 
   constructor({
@@ -121,7 +136,7 @@ export class IndexPatternsService {
   private async refreshSavedObjectsCache() {
     this.savedObjectsCache = await this.savedObjectsClient.find<IndexPatternSavedObjectAttrs>({
       type: 'index-pattern',
-      fields: ['title', 'displayName'],
+      fields: ['title', 'displayName', 'type'],
       perPage: 10000,
     });
 
@@ -224,19 +239,39 @@ export class IndexPatternsService {
     }
     if (id) {
       indexPatternCache.clear(id);
+      this.reconciledMissingTimeField.delete(id);
     } else {
       indexPatternCache.clearAll();
+      this.reconciledMissingTimeField.clear();
     }
   };
 
-  getCache = async (options?: { excludeEngineTypes?: readonly string[] }) => {
+  getCache = async (options?: {
+    excludeEngineTypes?: readonly string[];
+    excludeDatasetTypes?: readonly string[];
+  }) => {
     if (!this.savedObjectsCache) {
       await this.refreshSavedObjectsCache();
     }
-    if (!options?.excludeEngineTypes?.length || !this.savedObjectsCache) {
+    if (!this.savedObjectsCache) {
       return this.savedObjectsCache;
     }
-    return this.applyEngineTypeFilter(this.savedObjectsCache, options.excludeEngineTypes);
+
+    let filteredSavedObjects = this.savedObjectsCache;
+    const excludeDatasetTypes = options?.excludeDatasetTypes;
+    if (excludeDatasetTypes?.length) {
+      filteredSavedObjects = filteredSavedObjects.filter(
+        (savedObject) => !excludeDatasetTypes.includes(savedObject.attributes.type ?? '')
+      );
+    }
+    if (options?.excludeEngineTypes?.length) {
+      filteredSavedObjects = await this.applyEngineTypeFilter(
+        filteredSavedObjects,
+        options.excludeEngineTypes
+      );
+    }
+
+    return filteredSavedObjects;
   };
 
   // Excludes saved objects whose backing data source's `dataSourceEngineType` is in
@@ -363,17 +398,57 @@ export class IndexPatternsService {
       const scripted = indexPattern.getScriptedFields().map((field) => field.spec);
       indexPattern.fields.replaceAll([...fields, ...scripted]);
     } catch (err) {
-      if (err instanceof IndexPatternMissingIndices) {
-        this.onNotification({ title: (err as any).message, color: 'danger', iconType: 'alert' });
-      }
-
-      this.onError(err, {
-        title: i18n.translate('data.indexPatterns.fetchFieldErrorTitle', {
-          defaultMessage: 'Error fetching fields for index pattern {title} (ID: {id})',
-          values: { id: indexPattern.id, title: indexPattern.title },
-        }),
-      });
+      this.onRefreshFieldsError(err, indexPattern);
     }
+  };
+
+  refreshFieldsAndSave = async (indexPattern: IndexPattern) => {
+    // Only a saved index pattern can be refreshed on the server; without an id the request would
+    // silently target a different URL.
+    if (!indexPattern.id) {
+      throw new Error('Cannot refresh the fields of an index pattern that has not been saved');
+    }
+    try {
+      const { fields, version, attributes } = await this.apiClient.refreshFields(indexPattern.id, {
+        metaFields: await this.config.get(UI_SETTINGS.META_FIELDS),
+      });
+      // The server refreshed the latest saved copy, which can include changes made elsewhere
+      // since this one was loaded. Take those too: adopting only the new version would let the
+      // next save overwrite them without a conflict.
+      const spec = this.savedObjectToSpec({
+        id: indexPattern.id,
+        type: savedObjectType,
+        version,
+        attributes: { ...attributes, fields },
+        references: [],
+      });
+      const savedPattern = await this.create(spec, true);
+      const savedBody = savedPattern.getAsSavedObjectBody();
+      (Object.keys(savedBody) as Array<keyof typeof savedBody>).forEach((key) => {
+        if (key !== 'fields') {
+          copyProperty(indexPattern, savedPattern, key);
+        }
+      });
+      // Update the field list in place; code holding it would otherwise keep stale fields.
+      indexPattern.fields.replaceAll(Object.values(spec.fields ?? {}));
+      indexPattern.version = version;
+      indexPattern.resetOriginalSavedObjectBody();
+    } catch (err) {
+      this.onRefreshFieldsError(err, indexPattern);
+    }
+  };
+
+  private onRefreshFieldsError = (err: Error, indexPattern: IndexPattern) => {
+    if (err instanceof IndexPatternMissingIndices) {
+      this.onNotification({ title: (err as any).message, color: 'danger', iconType: 'alert' });
+    }
+
+    this.onError(err, {
+      title: i18n.translate('data.indexPatterns.fetchFieldErrorTitle', {
+        defaultMessage: 'Error fetching fields for index pattern {title} (ID: {id})',
+        values: { id: indexPattern.id, title: indexPattern.title },
+      }),
+    });
   };
 
   /**
@@ -412,7 +487,15 @@ export class IndexPatternsService {
    * @param savedObject
    */
 
-  savedObjectToSpec = (savedObject: SavedObject<IndexPatternAttributes>): IndexPatternSpec => {
+  savedObjectToSpec = (
+    // `fields` can also be an already parsed list, as stored by external tooling or returned by
+    // the refresh route.
+    savedObject: SavedObject<
+      Omit<IndexPatternAttributes, 'fields'> & {
+        fields?: IndexPatternAttributes['fields'] | FieldSpec[];
+      }
+    >
+  ): IndexPatternSpec => {
     const {
       id,
       version,
@@ -503,6 +586,7 @@ export class IndexPatternsService {
     });
 
     const indexPattern = await this.create(spec, true);
+    await this.reconcileMissingTimeField(indexPattern);
     indexPatternCache.set(id, indexPattern);
 
     if (indexPattern.isUnsupportedTimePattern()) {
@@ -516,6 +600,54 @@ export class IndexPatternsService {
     indexPattern.resetOriginalSavedObjectBody();
     return indexPattern;
   };
+
+  /**
+   * `fields` is a snapshot of the mappings from when the pattern was last
+   * written, and get() does not re-fetch it, so `timeFieldName` can name a
+   * field the pattern no longer contains. Refresh on that mismatch only --
+   * refreshing every get() would add a field-caps request to every dashboard
+   * load. If the field is still absent afterwards it does not exist upstream,
+   * which nothing downstream can recover from, so report it instead.
+   */
+  private async reconcileMissingTimeField(indexPattern: IndexPattern) {
+    if (!indexPattern.timeFieldName || indexPattern.getTimeField()) {
+      return;
+    }
+
+    await this.refreshFields(indexPattern);
+    if (indexPattern.getTimeField()) {
+      return;
+    }
+
+    // Report once per pattern; several components resolve the same pattern
+    // around first render and the cache is only set once get() returns.
+    if (indexPattern.id) {
+      if (this.reconciledMissingTimeField.has(indexPattern.id)) {
+        return;
+      }
+      this.reconciledMissingTimeField.add(indexPattern.id);
+    }
+
+    const hasDateField = (indexPattern.fields ?? []).some((field) => field.type === 'date');
+
+    this.onNotification({
+      title: i18n.translate('data.indexPatterns.missingTimeFieldTitle', {
+        defaultMessage: 'Time field "{timeFieldName}" is missing from index pattern "{title}"',
+        values: { timeFieldName: indexPattern.timeFieldName, title: indexPattern.title },
+      }),
+      text: hasDateField
+        ? i18n.translate('data.indexPatterns.missingTimeFieldWithCandidates', {
+            defaultMessage:
+              'Time-based features will not work. Edit the index pattern to use one of its date fields.',
+          })
+        : i18n.translate('data.indexPatterns.missingTimeFieldNoCandidates', {
+            defaultMessage:
+              'Time-based features will not work, and the index has no date fields to use instead.',
+          }),
+      color: 'warning',
+      iconType: 'alert',
+    });
+  }
 
   /**
    * Get an index pattern by title if cached
@@ -595,8 +727,11 @@ export class IndexPatternsService {
    */
 
   async createAndSave(spec: IndexPatternSpec, override = false, skipFetchFields = false) {
-    const indexPattern = await this.create(spec, skipFetchFields);
+    const indexPattern = await this.create(spec, true);
     await this.createSavedObject(indexPattern, override);
+    if (!skipFetchFields) {
+      await this.refreshFieldsAndSave(indexPattern);
+    }
     await this.setDefault(indexPattern.id as string);
     return indexPattern;
   }
@@ -624,13 +759,28 @@ export class IndexPatternsService {
     const body = indexPattern.getAsSavedObjectBody();
     const references = indexPattern.getSaveObjectReference();
 
-    const response = await this.savedObjectsClient.create(savedObjectType, body, {
-      id: indexPattern.id,
-      references,
-    });
+    const response = await this.savedObjectsClient
+      .create(savedObjectType, body, {
+        id: indexPattern.id,
+        references,
+      })
+      .catch((err) => {
+        this.notifyIfPayloadTooLarge(err, indexPattern);
+        throw err;
+      });
     indexPattern.id = response.id;
+    // What was just created is the baseline for the first update's changes.
+    indexPattern.resetOriginalSavedObjectBody(body);
     indexPatternCache.set(indexPattern.id, indexPattern);
     return indexPattern;
+  }
+
+  private notifyIfPayloadTooLarge(err: any, indexPattern: IndexPattern) {
+    if (isPayloadTooLargeError(err)) {
+      this.onNotification(
+        getPayloadTooLargeToast(indexPattern.title, indexPattern.fields?.length ?? 0)
+      );
+    }
   }
 
   /**
@@ -658,11 +808,36 @@ export class IndexPatternsService {
       }
     });
 
-    return this.savedObjectsClient
-      .update(savedObjectType, indexPattern.id, body, { version: indexPattern.version })
+    // Send only the changed attributes: the update is partial, so the rest keep their saved
+    // values. A cleared (undefined) attribute is still dropped from the request, as before.
+    const bodyAttributes: Record<string, unknown> = body;
+    const changedAttributes: Record<string, unknown> = {};
+    originalChangedKeys.forEach((key) => {
+      if (key !== 'fields') {
+        changedAttributes[key] = bodyAttributes[key];
+      }
+    });
+    // The field list is one attribute, so a partial update would replace all of it. Only its
+    // scripted-field and popularity changes are sent, and the server applies them to the saved
+    // list; other differences are discovered metadata that only a field refresh writes.
+    const fieldChanges = originalChangedKeys.includes('fields')
+      ? getFieldChanges(originalBody.fields, body.fields)
+      : undefined;
+    const save: Promise<{ version?: string }> = fieldChanges
+      ? this.apiClient.updateFields(indexPattern.id, {
+          version: indexPattern.version,
+          attributes: changedAttributes,
+          ...fieldChanges,
+        })
+      : this.savedObjectsClient.update(savedObjectType, indexPattern.id, changedAttributes, {
+          version: indexPattern.version,
+        });
+
+    return save
       .then((resp) => {
-        indexPattern.id = resp.id;
         indexPattern.version = resp.version;
+        // What this request sent is now saved; later edits stay pending for the next save.
+        indexPattern.resetOriginalSavedObjectBody(body);
       })
       .catch(async (err) => {
         if (err?.res?.status === 409 && saveAttempts++ < MAX_ATTEMPTS_TO_RESOLVE_CONFLICTS) {
@@ -716,6 +891,9 @@ export class IndexPatternsService {
 
           // Try the save again
           return this.updateSavedObject(indexPattern, saveAttempts, ignoreErrors);
+        }
+        if (!ignoreErrors) {
+          this.notifyIfPayloadTooLarge(err, indexPattern);
         }
         throw err;
       });

@@ -15,6 +15,9 @@ import { ISearchResult } from '../slices';
 import { createHistogramConfigs } from '../../../../components/chart/utils';
 import { RootState } from '../store';
 import { calculateTraceInterval } from '../constants';
+import { maskPPLSubqueriesAndStrings } from '../../languages/ppl/mask_ppl_subqueries_and_strings';
+import { HISTOGRAM_RESULT_COLUMNS } from '../../../../services/source_type_registry/histogram_columns';
+import { maskedPPLQueryHasTrait, PPLTraitOptions } from '../../languages/ppl/aggregation_commands';
 
 export interface HistogramConfig {
   histogramConfigs: AggConfigs | undefined;
@@ -45,6 +48,16 @@ function parseTimestampToMs(timestampStr: string): number {
     ? new Date(timestampStr).getTime()
     : new Date(timestampStr + 'Z').getTime();
 }
+
+/**
+ * A histogram bucket's start in epoch milliseconds. Accepts a number or a digit-only string
+ * (epoch milliseconds), or a timestamp string as {@link parseTimestampToMs} reads it.
+ */
+const parseBucketKeyToMs = (value: unknown): number => {
+  if (typeof value === 'number') return value;
+  const text = String(value).trim();
+  return /^\d+$/.test(text) ? Number(text) : parseTimestampToMs(text);
+};
 
 /**
  * Fills in missing timestamps in a time series map with zero values
@@ -104,25 +117,6 @@ export function fillMissingTimestamps(
 }
 
 /**
- * Masks subquery brackets and quoted string literals in a PPL query so that command-detection
- * regexes only match top-level pipes.
- *
- * - Brackets: `[...]` content is replaced with NUL characters. Uses [\s\S]*? to cross newlines.
- * - Quotes: single- and double-quoted strings are replaced with NUL characters so that
- *   `| stats` inside a string literal (e.g. `where msg = '| stats count()'`) is not matched.
- *
- * Shared by queryEndsWithHead and queryHasStats.
- */
-const maskPPLSubqueriesAndStrings = (queryString: string): string => {
-  // First mask quoted strings (handles escaped quotes within)
-  let masked = queryString.replace(/'(?:[^'\\]|\\.)*'/g, (match) => '\0'.repeat(match.length));
-  masked = masked.replace(/"(?:[^"\\]|\\.)*"/g, (match) => '\0'.repeat(match.length));
-  // Then mask bracket subqueries ([\s\S]*? crosses newlines)
-  masked = masked.replace(/\[[\s\S]*?\]/g, (match) => '\0'.repeat(match.length));
-  return masked;
-};
-
-/**
  * Checks if the main query ends with a head command (optionally followed by `from N` or `| where`).
  * Subquery brackets and quoted strings are masked so that head inside them is ignored.
  */
@@ -132,19 +126,108 @@ export const queryEndsWithHead = (queryString: string): boolean => {
 };
 
 /**
- * Checks if a PPL query contains a `stats` command, whose output rows are aggregation
- * buckets rather than documents. Subquery brackets and quoted strings are masked so that
- * `stats` inside them is ignored.
- *
- * Used to detect queries where the hit counter should show bucket count separately from
- * document count. Other aggregating commands (chart, timechart, top, rare, etc.) will be
- * added in a follow-up PR once stripStatsFromQuery is extended to handle them.
+ * Checks whether a PPL query's output rows are aggregation values rather than documents (any command
+ * with the `isAggregation` trait, including `timewrap` and an aggregating `patterns`). Used to
+ * keep async partial results from streaming, since running aggregate values change as the scan
+ * proceeds. `options.patternsDefaultMode` decides whether a `patterns` without `mode=` aggregates.
+ * Subquery brackets and quoted strings are masked so a command inside them is ignored.
  */
-export const queryHasStats = (queryString: string): boolean => {
+export const queryIsAggregation = (queryString: string, options: PPLTraitOptions = {}): boolean =>
+  maskedPPLQueryHasTrait(
+    maskPPLSubqueriesAndStrings(queryString),
+    (traits) => traits.isAggregation,
+    options
+  );
+
+/**
+ * Checks whether a PPL query's rendered rows are buckets that can be counted with a separate
+ * `... | stats count() as bucket_count` probe, so the hit counter shows a `N / M buckets` denominator
+ * instead of plain hits.
+ *
+ * This is a narrower question than {@link queryIsAggregation}: one aggregation whose count can't be
+ * probed (`timewrap`, whose pivot runs after the query plan) disqualifies the whole query, even
+ * though the `timechart` it follows is countable on its own. `table` is not an aggregation (its row
+ * count equals the hit count) and label-mode `patterns` returns documents, so neither counts.
+ * Subquery brackets and quoted strings are masked so a command inside them is ignored.
+ */
+export const queryIsBucketCountable = (
+  queryString: string,
+  options: PPLTraitOptions = {}
+): boolean => {
   const masked = maskPPLSubqueriesAndStrings(queryString);
-  return /\|\s*stats\b/i.test(masked);
+  return (
+    maskedPPLQueryHasTrait(masked, (traits) => traits.isAggregation, options) &&
+    !maskedPPLQueryHasTrait(
+      masked,
+      (traits) => traits.isAggregation && !traits.isBucketCountable,
+      options
+    )
+  );
 };
 
+/** Commands that reshape rows such that the time field may no longer exist downstream. */
+const TIME_FIELD_CONSUMING_COMMANDS = ['stats', 'eventstats', 'top', 'rare', 'rename'];
+const TIME_FIELD_CONSUMING_REGEX = new RegExp(
+  `\\|\\s*(${TIME_FIELD_CONSUMING_COMMANDS.join('|')})\\b`,
+  'i'
+);
+
+/** Splits on top-level pipes, ignoring those inside quoted strings or bracketed subqueries. */
+const splitTopLevelStages = (queryString: string): string[] => {
+  const masked = maskPPLSubqueriesAndStrings(queryString);
+  const stages: string[] = [];
+  let start = 0;
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === '|') {
+      stages.push(queryString.slice(start, i));
+      start = i + 1;
+    }
+  }
+  stages.push(queryString.slice(start));
+  return stages;
+};
+
+/**
+ * Whether a PPL query ends in a `stats` without a `by` clause: its one row is an aggregation the
+ * engine can report while it scans. A `stats ... by` returns its buckets only once each page of
+ * them is complete, so streaming it would show nothing sooner. A lone `count()` is answered as a hit
+ * count with no aggregation to report. This reads syntax only, so it includes some plans the engine
+ * cannot report early, such as one that computes on top of the aggregation.
+ */
+export const queryHasRunningAggregation = (queryString: string): boolean => {
+  const stages = splitTopLevelStages(queryString);
+  if (stages.length < 2) return false;
+  const last = maskPPLSubqueriesAndStrings(stages[stages.length - 1]);
+  return (
+    /^\s*stats\b/i.test(last) &&
+    !/\bby\b/i.test(last) &&
+    !/^\s*stats\s+count\(\s*\*?\s*\)(\s+as\s+\S+)?\s*$/i.test(last)
+  );
+};
+
+/**
+ * Removes `fields` projections so the appended aggregation can still reference the time field.
+ *
+ * `fields` is the only command that can drop the time field while leaving the row set intact, and
+ * removing it is always safe here: a projection restricts the available columns and never introduces
+ * one, so no later stage can break by having more columns available. Row-set commands (`where`,
+ * `head`, `dedup`) are preserved, because the histogram must describe the rows the query actually
+ * matches. `rex`/`eval`/`parse` are preserved too: they only add columns, and removing them could
+ * break a later stage that reads what they produced.
+ */
+const stripFieldsProjections = (queryString: string): string =>
+  splitTopLevelStages(queryString)
+    .filter((stage, index) => index === 0 || !/^\s*fields\b/i.test(stage))
+    .map((stage) => stage.trim())
+    .join(' | ');
+
+/**
+ * Appends the histogram aggregation to a query.
+ *
+ * Returns the query unchanged when no aggregation can be built, which leaves the chart empty rather
+ * than emitting a query that fails: a failed histogram is dispatched non-blocking and its error is
+ * never rendered, so an invalid query would surface as a silently missing chart.
+ */
 export const buildPPLHistogramQuery = (query: string, histogramConfig: HistogramConfig): string => {
   const { aggs, finalInterval, timeFieldName, breakdownField } = histogramConfig;
 
@@ -152,10 +235,18 @@ export const buildPPLHistogramQuery = (query: string, histogramConfig: Histogram
     return query;
   }
 
+  const source = stripFieldsProjections(query);
+
+  // A remaining aggregation or rename may have consumed the time field, and whether it did cannot be
+  // determined from the query text alone.
+  if (TIME_FIELD_CONSUMING_REGEX.test(maskPPLSubqueriesAndStrings(source))) {
+    return query;
+  }
+
   if (breakdownField) {
-    return `${query} | rename ${timeFieldName} as @timestamp | timechart span=${finalInterval} limit=4 count() by ${breakdownField}`;
+    return `${source} | rename ${timeFieldName} as @timestamp | timechart span=${finalInterval} limit=4 count() by ${breakdownField}`;
   } else {
-    return `${query} | stats count() by span(${timeFieldName}, ${finalInterval})`;
+    return `${source} | stats count() by span(${timeFieldName}, ${finalInterval})`;
   }
 };
 
@@ -253,6 +344,67 @@ export const buildSQLHistogramQuery = (
     `FROM (SELECT ${expr} AS time_bucket FROM (${query}) sub_inner) sub ` +
     `GROUP BY time_bucket ORDER BY time_bucket`
   );
+};
+
+const PPL_COUNT_COLUMN_REGEX = /^count(\(\s*\*?\s*\))?$/i;
+const PPL_BUCKET_COLUMN_REGEX = /^span\s*\(/i;
+const NUMERIC_FIELD_TYPES = new Set([
+  'byte',
+  'short',
+  'integer',
+  'long',
+  'unsigned_long',
+  'float',
+  'half_float',
+  'scaled_float',
+  'double',
+  'number',
+]);
+const TIME_FIELD_TYPES = new Set(['date', 'date_nanos', 'timestamp']);
+
+/**
+ * The count and time-bucket columns of a single-series histogram response. OpenSearch PPL returns
+ * `[count(), span(...)]`, but a source's own histogram query (`buildHistogramQuery`) returns
+ * {@link HISTOGRAM_RESULT_COLUMNS} in whatever order its engine uses. Columns are matched by name,
+ * then by type, falling back to OpenSearch's positional order.
+ */
+export const resolvePPLHistogramColumns = (
+  fieldSchema?: Array<{ name?: string; type?: string }>
+): { countField: string; bucketField: string } | undefined => {
+  if (!fieldSchema || fieldSchema.length < 2) return undefined;
+  const nameOf = (idx: number) => fieldSchema[idx]?.name ?? '';
+  const typeOf = (idx: number) => String(fieldSchema[idx]?.type ?? '').toLowerCase();
+
+  // `count` (HISTOGRAM_RESULT_COLUMNS.count), `count()` or `count(*)`.
+  let countIdx = fieldSchema.findIndex((_c, i) => PPL_COUNT_COLUMN_REGEX.test(nameOf(i)));
+  let bucketIdx = fieldSchema.findIndex(
+    (_c, i) =>
+      i !== countIdx &&
+      (nameOf(i) === HISTOGRAM_RESULT_COLUMNS.time ||
+        PPL_BUCKET_COLUMN_REGEX.test(nameOf(i)) ||
+        TIME_FIELD_TYPES.has(typeOf(i)))
+  );
+  if (countIdx === -1) {
+    countIdx = fieldSchema.findIndex(
+      (_c, i) => i !== bucketIdx && NUMERIC_FIELD_TYPES.has(typeOf(i))
+    );
+  }
+  if (fieldSchema.length === 2) {
+    if (countIdx === -1 && bucketIdx !== -1) countIdx = bucketIdx === 0 ? 1 : 0;
+    if (bucketIdx === -1 && countIdx !== -1) bucketIdx = countIdx === 0 ? 1 : 0;
+  }
+  if (countIdx === -1 || bucketIdx === -1 || countIdx === bucketIdx) {
+    // OpenSearch PPL order.
+    countIdx = 0;
+    bucketIdx = 1;
+  }
+  return { countField: nameOf(countIdx), bucketField: nameOf(bucketIdx) };
+};
+
+/** A count as a number: engines may return counts as numeric strings. */
+const toHistogramCount = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
 };
 
 export const processRawResultsForHistogram = (
@@ -404,11 +556,10 @@ export const processRawResultsForHistogram = (
 
     const timestampIdx = fieldSchema.findIndex((col: any) => col.name === '@timestamp');
     const breakdownIdx = fieldSchema.findIndex((col: any) => col.name === breakdownField);
-    // Support both 'count' and 'count()' column names from PPL
-    let countIdx = fieldSchema.findIndex((col: any) => col.name === 'count()');
-    if (countIdx === -1) {
-      countIdx = fieldSchema.findIndex((col: any) => col.name === 'count');
-    }
+    // Support 'count', 'count()' and 'count(*)' column names from PPL
+    const countIdx = fieldSchema.findIndex((col: any) =>
+      PPL_COUNT_COLUMN_REGEX.test(col.name ?? '')
+    );
 
     if (breakdownIdx === -1 || countIdx === -1) {
       return rawResults;
@@ -417,11 +568,10 @@ export const processRawResultsForHistogram = (
     let totalHits = 0;
     rawResults.hits.hits.forEach((hit) => {
       const sourceValues = Object.values(hit._source);
-      const timestampStr = String(sourceValues[timestampIdx]);
       const breakdownValue = String(sourceValues[breakdownIdx]);
       const count = Number(sourceValues[countIdx]) || 0;
 
-      const timestamp = parseTimestampToMs(timestampStr);
+      const timestamp = parseBucketKeyToMs(sourceValues[timestampIdx]);
 
       totalHits += count;
 
@@ -450,20 +600,19 @@ export const processRawResultsForHistogram = (
   } else {
     const responseAggs: any = {};
 
+    const columns = resolvePPLHistogramColumns(rawResults?.fieldSchema as any);
     for (const [key, _aggQueryString] of Object.entries(aggsConfig.qs)) {
       responseAggs[key] = rawResults?.hits.hits.map((hit) => {
-        if (rawResults?.fieldSchema && rawResults.fieldSchema.length >= 2) {
-          const valueField = rawResults.fieldSchema[0].name!;
-          const keyField = rawResults.fieldSchema[1].name!;
+        if (columns) {
           return {
-            key: hit._source[keyField],
-            value: hit._source[valueField],
+            key: hit._source[columns.bucketField],
+            value: toHistogramCount(hit._source[columns.countField]),
           };
         }
         const sourceValues = Object.values(hit._source);
         return {
           key: sourceValues[1],
-          value: sourceValues[0],
+          value: toHistogramCount(sourceValues[0]),
         };
       });
     }
@@ -473,13 +622,13 @@ export const processRawResultsForHistogram = (
     Object.entries(responseAggs).forEach(([id, value]) => {
       if (aggsConfig && aggsConfig.date_histogram) {
         let totalHits = 0;
-        const buckets = value as Array<{ key: string; value: number }>;
+        const buckets = value as Array<{ key: string | number; value: number }>;
         tempResult.aggregations[id] = {
           buckets: buckets.map((bucket) => {
-            const timestamp = parseTimestampToMs(bucket.key);
+            const timestamp = parseBucketKeyToMs(bucket.key);
             totalHits += bucket.value;
             return {
-              key_as_string: bucket.key,
+              key_as_string: String(bucket.key),
               key: timestamp,
               doc_count: bucket.value,
             };

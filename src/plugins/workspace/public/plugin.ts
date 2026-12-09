@@ -69,13 +69,20 @@ import {
   setAnalyticsAllOverviewSection,
 } from './components/use_case_overview/setup_overview';
 import { UserDefaultWorkspace } from './components/workspace_list/default_workspace';
-import { WorkspaceCollaboratorTypesService, UseCaseService } from './services';
+import {
+  DataSourceAssociationFilter,
+  DataSourceAssociationFilters,
+  WorkspaceCollaboratorTypesService,
+  UseCaseService,
+} from './services';
 import { AddCollaboratorsModal } from './components/add_collaborators_modal';
 import { registerDefaultCollaboratorTypes } from './register_default_collaborator_types';
 import { WorkspaceValidationService } from './services/workspace_validation_service';
 import { workspaceSearchPages } from './components/global_search/search_pages_command';
 import { isNavGroupInFeatureConfigs } from '../../../core/public';
 import { searchAssets } from './components/global_search/search_assets_command';
+import { searchRecentlyAccessed } from './components/global_search/search_recently_accessed_command';
+import { searchCreateActions } from './components/global_search/search_create_actions_command';
 
 type WorkspaceAppType = (
   params: AppMountParameters,
@@ -116,6 +123,7 @@ export class WorkspacePlugin implements Plugin<
   private useCase = new UseCaseService();
   private workspaceValidationService = new WorkspaceValidationService();
   private collaboratorTypes = new WorkspaceCollaboratorTypesService();
+  private dataSourceAssociationFilters = new DataSourceAssociationFilters();
   private collaboratorsAppUpdater$ = new BehaviorSubject<AppUpdater>(() => undefined);
 
   private _changeSavedObjectCurrentWorkspace() {
@@ -301,7 +309,11 @@ export class WorkspacePlugin implements Plugin<
       core.http.basePath.getBasePath()
     );
 
-    await this.workspaceValidationService.setup(core, workspaceId);
+    await this.workspaceValidationService.setup(
+      core,
+      workspaceId,
+      this.dataSourceAssociationFilters
+    );
 
     const mountWorkspaceApp = async (params: AppMountParameters, renderApp: WorkspaceAppType) => {
       const [coreStart, { navigation, data }] = await core.getStartServices();
@@ -551,8 +563,8 @@ export class WorkspacePlugin implements Plugin<
     core.chrome.globalSearch.registerSearchCommand({
       id: 'workspacePagesSearch',
       type: 'PAGES',
-      run: async (query: string, callback: () => void) =>
-        workspaceSearchPages(query, this.registeredUseCases$, this.coreStart, callback),
+      run: async (query: string) =>
+        workspaceSearchPages(query, this.registeredUseCases$, this.coreStart),
     });
 
     let resolver: (payload: Awaited<ReturnType<typeof searchAssets>>) => void;
@@ -563,8 +575,8 @@ export class WorkspacePlugin implements Plugin<
     core.chrome.globalSearch.registerSearchCommand({
       id: 'assetsSearch',
       type: 'SAVED_OBJECTS',
-      run: async (query: string, callback, options) => {
-        const [{ workspaces, http }] = await core.getStartServices();
+      run: async (query: string, options) => {
+        const [{ application, workspaces, http }] = await core.getStartServices();
         const currentWorkspaceId = workspaces.currentWorkspaceId$.getValue();
         const visibleWorkspaceIds = workspaces.workspaceList$.getValue().map(({ id }) => id);
 
@@ -576,8 +588,39 @@ export class WorkspacePlugin implements Plugin<
             currentWorkspaceId,
             abortSignal: options?.abortSignal,
             visibleWorkspaceIds,
-            onAssetClick: callback,
+            navigateToUrl: application.navigateToUrl,
           });
+        });
+      },
+    });
+
+    core.chrome.globalSearch.registerSearchCommand({
+      id: 'recentlyAccessedSearch',
+      type: 'RECENTLY_ACCESSED',
+      run: async (query: string) => {
+        const [{ application, chrome, workspaces, http }] = await core.getStartServices();
+
+        return searchRecentlyAccessed({
+          items: chrome.recentlyAccessed.get(),
+          query,
+          currentWorkspaceId: workspaces.currentWorkspaceId$.getValue(),
+          basePath: http.basePath,
+          navigateToUrl: application.navigateToUrl,
+        });
+      },
+    });
+
+    core.chrome.globalSearch.registerSearchCommand({
+      id: 'workspaceCreateActions',
+      type: 'ACTIONS',
+      run: async (query: string) => {
+        const [{ application, workspaces, http }] = await core.getStartServices();
+
+        return searchCreateActions({
+          query,
+          currentWorkspaceId: workspaces.currentWorkspaceId$.getValue(),
+          basePath: http.basePath,
+          navigateToUrl: application.navigateToUrl,
         });
       },
     });
@@ -604,6 +647,9 @@ export class WorkspacePlugin implements Plugin<
       collaboratorTypes: this.collaboratorTypes,
       ui: {
         AddCollaboratorsModal,
+      },
+      registerDataSourceAssociationFilter: (filter: DataSourceAssociationFilter) => {
+        this.dataSourceAssociationFilters.register(filter);
       },
     };
   }

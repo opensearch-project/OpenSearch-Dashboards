@@ -4,9 +4,15 @@
  */
 
 import { mount } from 'enzyme';
+import { Provider } from 'react-redux';
+import configureMockStore from 'redux-mock-store';
 import { findTestSubject } from 'test_utils/helpers';
 import { DocViewTable } from './table';
 import { indexPatterns, IndexPattern } from '../../../../../data/public';
+import { StringFormat, TruncateFormat } from '../../../../../data/common';
+import { JsonTreeSettingsContext } from '../../json_tree/json_tree';
+
+const mockStore = configureMockStore([]);
 
 const indexPattern = {
   fields: {
@@ -174,6 +180,140 @@ describe('DocViewTable at Discover', () => {
         });
       }
     });
+  });
+});
+
+describe('DocViewTable hide empty fields', () => {
+  const hit = {
+    _index: 'logstash-2014.09.09',
+    _type: 'doc',
+    _id: 'id123',
+    _score: 1,
+    _source: {
+      extension: 'html',
+      bytes: 0,
+      message: null,
+      not_mapped: undefined,
+      objectArray: [null],
+    },
+  };
+
+  const mountWithHideEmptyFields = (hideEmptyFields?: boolean) =>
+    mount(
+      <Provider store={mockStore({ ui: { activeTabId: 'logs', hideEmptyFields } })}>
+        <DocViewTable hit={hit} indexPattern={indexPattern} columns={['extension']} />
+      </Provider>
+    );
+
+  it('hides fields the document has no value for when enabled', () => {
+    const component = mountWithHideEmptyFields(true);
+    expect(findTestSubject(component, 'tableDocViewRow-extension').length).toBe(1);
+    expect(findTestSubject(component, 'tableDocViewRow-message').length).toBe(0);
+    expect(findTestSubject(component, 'tableDocViewRow-not_mapped').length).toBe(0);
+    expect(findTestSubject(component, 'tableDocViewRow-objectArray').length).toBe(0);
+  });
+
+  it('keeps falsy-but-present values such as 0 when enabled', () => {
+    const component = mountWithHideEmptyFields(true);
+    expect(findTestSubject(component, 'tableDocViewRow-bytes').length).toBe(1);
+  });
+
+  it('shows every field when disabled', () => {
+    const component = mountWithHideEmptyFields(false);
+    expect(findTestSubject(component, 'tableDocViewRow-message').length).toBe(1);
+    expect(findTestSubject(component, 'tableDocViewRow-objectArray').length).toBe(1);
+  });
+
+  it('defaults to showing empty fields when the setting is missing', () => {
+    const component = mountWithHideEmptyFields(undefined);
+    expect(findTestSubject(component, 'tableDocViewRow-message').length).toBe(1);
+  });
+
+  it('renders every field when there is no redux store', () => {
+    // The standalone `#/doc` route mounts this view outside the explore provider.
+    const component = mount(
+      <DocViewTable hit={hit} indexPattern={indexPattern} columns={['extension']} />
+    );
+    expect(findTestSubject(component, 'tableDocViewRow-extension').length).toBe(1);
+  });
+});
+
+describe('DocViewTable JSON values', () => {
+  const hit = {
+    _index: 'logstash-2014.09.09',
+    _type: 'doc',
+    _id: 'id123',
+    _score: 1,
+    _source: { message: '{"level":"error","code":42}' },
+  };
+
+  const mountWithJsonFormatOn = (pattern: IndexPattern) =>
+    mount(
+      <JsonTreeSettingsContext.Provider value={{ showJsonFormat: true, expandAllJson: false }}>
+        <DocViewTable hit={hit} indexPattern={pattern} columns={['message']} />
+      </JsonTreeSettingsContext.Provider>
+    );
+
+  it('draws a JSON string field as a tree', () => {
+    const component = mountWithJsonFormatOn(indexPattern);
+    expect(component.find('div.exploreJsonTree').length).toBe(1);
+  });
+
+  // Per-field formats as a real IndexPattern holds them, where getFormatterForField returns the
+  // field's own format first and the String format otherwise.
+  const withFieldFormatMap = (fieldFormatMap: Record<string, unknown>) =>
+    ({
+      ...indexPattern,
+      fieldFormatMap,
+      getFormatterForField: (field: { name: string }) =>
+        fieldFormatMap[field.name] ?? new StringFormat(),
+    }) as unknown as IndexPattern;
+
+  it('draws the tree for a per-field String format with no transform', () => {
+    const component = mountWithJsonFormatOn(withFieldFormatMap({ message: new StringFormat() }));
+    expect(component.find('div.exploreJsonTree').length).toBe(1);
+  });
+
+  it('keeps the formatted value for a field with a per-field format', () => {
+    const component = mountWithJsonFormatOn(
+      withFieldFormatMap({ message: new TruncateFormat({ fieldLength: 20 }) })
+    );
+    expect(component.find('div.exploreJsonTree').length).toBe(0);
+    expect(findTestSubject(component, 'tableDocViewRow-message-value').text()).toBe(
+      '{"level":"error","code":42}'
+    );
+  });
+
+  it('draws the tree when only another field has a per-field format', () => {
+    const component = mountWithJsonFormatOn(
+      withFieldFormatMap({ extension: new TruncateFormat({ fieldLength: 20 }) })
+    );
+    expect(component.find('div.exploreJsonTree').length).toBe(1);
+  });
+
+  it('draws the tree when the per-field format entry has no format', () => {
+    const component = mountWithJsonFormatOn(withFieldFormatMap({ message: undefined }));
+    expect(component.find('div.exploreJsonTree').length).toBe(1);
+  });
+
+  // The formatter a field gets from format:defaultTypeMap, with no per-field format.
+  const withDefaultFormat = (id: string) =>
+    ({
+      ...indexPattern,
+      getFormatterForField: () => ({ type: { id }, param: () => false }),
+    }) as unknown as IndexPattern;
+
+  it('keeps the formatted value when the default format for strings is not String', () => {
+    const component = mountWithJsonFormatOn(withDefaultFormat('truncate'));
+    expect(component.find('div.exploreJsonTree').length).toBe(0);
+    expect(findTestSubject(component, 'tableDocViewRow-message-value').text()).toBe(
+      '{"level":"error","code":42}'
+    );
+  });
+
+  it('draws the tree while the default format for strings is String', () => {
+    const component = mountWithJsonFormatOn(withDefaultFormat('string'));
+    expect(component.find('div.exploreJsonTree').length).toBe(1);
   });
 });
 

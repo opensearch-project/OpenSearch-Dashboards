@@ -159,9 +159,19 @@ export const EditIndexPattern = withRouter(
     const refreshFields = () => {
       overlays.openConfirm(confirmMessage, confirmModalOptionsRefresh).then(async (isConfirmed) => {
         if (isConfirmed) {
-          await data.indexPatterns.refreshFields(indexPattern);
-          await data.indexPatterns.updateSavedObject(indexPattern);
+          try {
+            await data.indexPatterns.refreshFieldsAndSave(indexPattern);
+          } catch (err) {
+            notifications.toasts.addError(err, {
+              title: i18n.translate('indexPatternManagement.editIndexPattern.refreshFieldsError', {
+                defaultMessage: 'Unable to refresh the field list.',
+              }),
+            });
+          }
           setFields(indexPattern.getNonScriptedFields());
+          setConflictedFields(
+            indexPattern.fields.getAll().filter((field) => field.type === 'conflict')
+          );
         }
       });
     };

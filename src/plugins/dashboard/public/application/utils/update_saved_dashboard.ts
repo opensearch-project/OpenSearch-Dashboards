@@ -40,7 +40,8 @@ export function updateSavedDashboard(
   savedDashboard: SavedObjectDashboard,
   appState: DashboardAppState,
   timeFilter: TimefilterContract,
-  dashboard: Dashboard
+  // Omitted when filling a new, detached saved dashboard (save as new / clone).
+  dashboard?: Dashboard
 ) {
   savedDashboard.title = appState.title;
   savedDashboard.description = appState.description;
@@ -51,6 +52,13 @@ export function updateSavedDashboard(
     appState.variables && appState.variables.length > 0
       ? JSON.stringify({ variables: appState.variables })
       : undefined;
+
+  // Persist only non-empty SectionLayouts; every other value uses GridLayout.
+  const persistedLayout =
+    appState.layout && appState.layout.type === 'SectionLayout' && appState.layout.items.length > 0
+      ? appState.layout
+      : undefined;
+  savedDashboard.layoutJSON = persistedLayout ? JSON.stringify(persistedLayout) : undefined;
 
   const timeFrom = savedDashboard.timeRestore
     ? FilterUtils.convertTimeToUTCString(timeFilter.getTime().from)
@@ -79,13 +87,14 @@ export function updateSavedDashboard(
   // save the queries
   savedDashboard.searchSource.setField('query', appState.query as Query);
 
-  dashboard.setState({
+  dashboard?.setState({
     title: appState.title,
     description: appState.description,
     timeRestore: appState.timeRestore,
     panels: appState.panels,
     options: appState.options,
     variables: appState.variables,
+    layout: persistedLayout,
     timeFrom,
     timeTo,
     refreshInterval,

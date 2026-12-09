@@ -350,22 +350,9 @@ export const applyPercentageAxis =
     const toPercentageAxes = (axisConfig: any) =>
       Array.isArray(axisConfig) ? axisConfig.map(toPercentageAxis) : toPercentageAxis(axisConfig);
 
-    const toPercentageTooltip = (baseConfig: any) => ({
-      ...baseConfig,
-      tooltip: {
-        ...baseConfig?.tooltip,
-        valueFormatter: (value: unknown) =>
-          Array.isArray(value)
-            ? value.map((item) => formatSeriesValueLabel(item, true)).join(' ')
-            : formatSeriesValueLabel(value, true),
-      },
-    });
-
-    const baseConfig = toPercentageTooltip(state.baseConfig);
-
     return isXNumerical
-      ? { ...state, baseConfig, xAxisConfig: toPercentageAxes(xAxisConfig) }
-      : { ...state, baseConfig, yAxisConfig: toPercentageAxes(yAxisConfig) };
+      ? { ...state, xAxisConfig: toPercentageAxes(xAxisConfig) }
+      : { ...state, yAxisConfig: toPercentageAxes(yAxisConfig) };
   };
 
 /**

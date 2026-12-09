@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useRef, useEffect, useMemo, useCallback, useState } from 'react';
 import {
   EuiIcon,
   EuiText,
@@ -16,21 +16,35 @@ import {
 import { i18n } from '@osd/i18n';
 import { useObservable } from 'react-use';
 import { map } from 'rxjs/operators';
+import deepEqual from 'fast-deep-equal';
+import { CoreStart } from '../../../../core/public';
+import { useOpenSearchDashboards } from '../../../opensearch_dashboards_react/public';
 import { ChatLayoutMode } from '../types';
 import { MessageRow } from './message_row';
 import { TimelineToolCall, ToolCallRow } from './tool_call_row';
 import { ErrorRow } from './error_row';
 import type { Message, AssistantMessage, ToolMessage, ToolCall } from '../../common/types';
 import { TOOL_EXECUTION_ERROR_PREFIX } from '../../common';
+import { isBlankAfterStrip } from '../../common/strip_inline_response';
 import './chat_messages.scss';
 import { ChatSuggestions } from './chat_suggestions';
 import { ToolCallGroup } from './tool_call_group';
-import { AssistantActionService, ToolCallState } from '../../../context_provider/public';
+import {
+  AssistantActionService,
+  ContextProviderStart,
+  ToolCallState,
+} from '../../../context_provider/public';
 import { RecentSessions } from './recent_sessions';
 import {
   ConversationHistoryService,
   SavedConversation,
 } from '../services/conversation_history_service';
+import { useChatContext } from '../contexts/chat_context';
+import {
+  StarterSuggestionItem,
+  StarterSuggestionsPluginStart,
+  StarterSuggestionsResult,
+} from '../../../starter_suggestions/public';
 
 /**
  * Determine tool status.
@@ -73,35 +87,62 @@ function getToolStatus(
   return 'completed';
 }
 
-interface SuggestionItem {
-  icon: string;
-  iconColor?: string;
-  text: string;
-  prompt?: string;
-  action?: () => void;
+const SUGGESTION_TEST_SUBJ_PREFIX = 'chatbotStarterSuggestion';
+/** Stands in for the provider id when the built-in defaults are on screen. */
+const DEFAULT_SUGGESTION_PROVIDER_ID = 'default';
+
+interface SuggestionItem extends StarterSuggestionItem {
   /** When set, this suggestion is only shown if the named tool is registered. */
   requiredTool?: string;
 }
 
+interface VisibleSuggestions {
+  providerId: string;
+  items: SuggestionItem[];
+}
+
+/**
+ * `chatbotStarterSuggestion-{owner}-{cardId}`, where owner is the card's own
+ * testSubjOwner when it sets one and the active provider id otherwise. Only one
+ * provider is active per page, so those two segments identify a card on their
+ * own. Cards without an id fall back to their position.
+ */
+const buildSuggestionTestSubj = (
+  { providerId }: VisibleSuggestions,
+  suggestion: SuggestionItem,
+  index: number
+) =>
+  [
+    SUGGESTION_TEST_SUBJ_PREFIX,
+    suggestion.testSubjOwner ?? providerId,
+    String(suggestion.id ?? index),
+  ].join('-');
+
 const STARTER_SUGGESTIONS: SuggestionItem[] = [
   {
+    id: 'askData',
     icon: 'search',
     iconColor: 'primary',
     text: 'Ask questions about your data',
     prompt: 'What indices do I have?',
+    testSubjOwner: DEFAULT_SUGGESTION_PROVIDER_ID,
   },
   {
+    id: 'investigate',
     icon: 'notebookApp',
     iconColor: 'danger',
     text: '/investigate an issue',
     prompt: '/investigate ',
     requiredTool: 'create_investigation',
+    testSubjOwner: DEFAULT_SUGGESTION_PROVIDER_ID,
   },
   {
+    id: 'explain',
     icon: 'help',
     iconColor: 'warning',
     text: 'Explain a concept',
     prompt: 'Explain [concept or feature] in OpenSearch Dashboards',
+    testSubjOwner: DEFAULT_SUGGESTION_PROVIDER_ID,
   },
 ];
 
@@ -116,9 +157,10 @@ interface ChatMessagesProps {
     toolCallId: string;
     toolResult: any;
   }) => Promise<void>;
-  onApproveConfirmation?: () => void;
+  onApproveConfirmation?: (modifiedArgs?: any) => void;
   onRejectConfirmation?: () => void;
   onFillInput?: (content: string) => void;
+  onAttachScreenshot?: (attach: boolean) => void;
   onRemoveInput?: (content: string) => void;
   inputValue?: string;
   startResponse?: boolean;
@@ -201,6 +243,13 @@ export const convertTimelineToMessageRows = (
     return toolCalls.some((tc) => hasCustomRenderer(tc.function.name));
   };
 
+  // Helper: Check if every tool call renders its card below the assistant message
+  const rendersBelowMessage = (toolCalls?: ToolCall[]): boolean => {
+    if (!toolCalls?.length) return false;
+    const service = AssistantActionService.getInstance();
+    return toolCalls.every((tc) => service.getRenderPlacement(tc.function.name) === 'below');
+  };
+
   // Helper: Find next message that closes a tool call batch
   // (non-assistant message or assistant with content)
   const findBatchEndIndex = (startIndex: number): number => {
@@ -213,10 +262,20 @@ export const convertTimelineToMessageRows = (
     return -1; // No closing message found
   };
 
+  // A tool call yields exactly one row, however many messages reference it: rows are keyed by tool
+  // call id, and each row renders the tool's own card.
+  const emittedToolCallIds = new Set<string>();
+  const takeUnemitted = (toolCalls: ToolCall[]): ToolCall[] =>
+    toolCalls.filter((tc) => {
+      if (emittedToolCallIds.has(tc.id)) return false;
+      emittedToolCallIds.add(tc.id);
+      return true;
+    });
+
   // Helper: Add tool calls as individual rows
   const addIndividualToolCalls = (toolCalls?: ToolCall[]) => {
     if (!toolCalls?.length) return;
-    toolCalls.forEach((tc) => {
+    takeUnemitted(toolCalls).forEach((tc) => {
       result.push({ role: 'toolCall', toolCall: toTimelineToolCall(tc) });
     });
   };
@@ -228,7 +287,7 @@ export const convertTimelineToMessageRows = (
   const addIndividualToolCallsBeforeCurrentMessage = (toolCalls?: ToolCall[]) => {
     if (!toolCalls?.length) return;
     const insertAt = Math.max(0, result.length - 1); // before the just-pushed message
-    const rows = toolCalls.map(
+    const rows = takeUnemitted(toolCalls).map(
       (tc) => ({ role: 'toolCall', toolCall: toTimelineToolCall(tc) }) as const
     );
     result.splice(insertAt, 0, ...rows);
@@ -237,9 +296,11 @@ export const convertTimelineToMessageRows = (
   // Helper: Add tool calls as a group
   const addToolCallGroup = (toolCalls: ToolCall[]) => {
     if (!toolCalls.length) return;
+    const fresh = takeUnemitted(toolCalls);
+    if (!fresh.length) return;
     result.push({
       role: 'toolCallGroup',
-      toolCalls: toolCalls.map(toTimelineToolCall),
+      toolCalls: fresh.map(toTimelineToolCall),
     });
   };
 
@@ -258,9 +319,10 @@ export const convertTimelineToMessageRows = (
     if (!toolCalls?.length) continue;
 
     // If any tool is running, show individually and continue processing.
-    // Custom-renderer tools render above the message text (see helper); others stay below.
+    // Custom-renderer tools render above the message text unless they opt into
+    // renderPlacement: 'below'; others stay below.
     if (hasRunningTool(toolCalls)) {
-      if (hasCustomRendererTool(toolCalls)) {
+      if (hasCustomRendererTool(toolCalls) && !rendersBelowMessage(toolCalls)) {
         addIndividualToolCallsBeforeCurrentMessage(toolCalls);
       } else {
         addIndividualToolCalls(toolCalls);
@@ -268,10 +330,14 @@ export const convertTimelineToMessageRows = (
       continue;
     }
 
-    // If any tool has custom renderer, show individually (don't group) and above
-    // the assistant text so the action card sits at the top of the turn.
+    // If any tool has custom renderer, show individually (don't group). The action
+    // chooses its placement: 'above' (default) tops the turn, 'below' follows the text.
     if (hasCustomRendererTool(toolCalls)) {
-      addIndividualToolCallsBeforeCurrentMessage(toolCalls);
+      if (rendersBelowMessage(toolCalls)) {
+        addIndividualToolCalls(toolCalls);
+      } else {
+        addIndividualToolCallsBeforeCurrentMessage(toolCalls);
+      }
       continue;
     }
 
@@ -325,6 +391,7 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
   onApproveConfirmation,
   onRejectConfirmation,
   onFillInput,
+  onAttachScreenshot,
   onRemoveInput,
   inputValue,
   startResponse,
@@ -363,18 +430,108 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
     assistantActionService.getCurrentState().toolDefinitions
   );
 
-  // Filter starter suggestions based on tool availability
-  const visibleSuggestions = useMemo(() => {
-    return STARTER_SUGGESTIONS.filter((suggestion) => {
-      if (suggestion.requiredTool) {
-        if (!toolDefinitions) {
-          return false;
-        }
-        return toolDefinitions.some((tool) => tool.name === suggestion.requiredTool);
-      }
-      return true;
+  // A string key so visibleDefaults only changes when the available tools change,
+  // not on every toolDefinitions emission.
+  const toolAvailabilityKey = useMemo(
+    () =>
+      JSON.stringify(
+        STARTER_SUGGESTIONS.map((suggestion) => suggestion.requiredTool).filter((requiredTool) =>
+          Boolean(requiredTool && toolDefinitions?.some((tool) => tool.name === requiredTool))
+        )
+      ),
+    [toolDefinitions]
+  );
+
+  const visibleDefaults = useMemo(() => {
+    const availableTools = new Set<string>(JSON.parse(toolAvailabilityKey));
+    return STARTER_SUGGESTIONS.filter(
+      (suggestion) => !suggestion.requiredTool || availableTools.has(suggestion.requiredTool)
+    );
+  }, [toolAvailabilityKey]);
+
+  // Page-aware starter suggestions: an active provider can replace/filter defaults
+  const { chatService } = useChatContext();
+  const { services } = useOpenSearchDashboards<{
+    core: CoreStart;
+    contextProvider?: ContextProviderStart;
+    starterSuggestions: StarterSuggestionsPluginStart;
+  }>();
+  const currentAppId = useObservable(services.core.application.currentAppId$);
+  const [visibleSuggestions, setVisibleSuggestions] = useState<VisibleSuggestions>({
+    providerId: DEFAULT_SUGGESTION_PROVIDER_ID,
+    items: visibleDefaults,
+  });
+  const contextProvider = services.contextProvider;
+  const starterSuggestionsService = services.starterSuggestions;
+  const isEmptyScreen = timeline.length === 0 && !isStreaming;
+
+  useEffect(() => {
+    setVisibleSuggestions({
+      providerId: DEFAULT_SUGGESTION_PROVIDER_ID,
+      items: visibleDefaults,
     });
-  }, [toolDefinitions]);
+
+    if (!currentAppId || !isEmptyScreen || !starterSuggestionsService.hasProvider(currentAppId)) {
+      return;
+    }
+
+    let cancelled = false;
+    let latestRequestId = 0;
+
+    const fetchStarterSuggestions = () => {
+      const requestId = ++latestRequestId;
+      starterSuggestionsService
+        .getSuggestions({
+          appId: currentAppId,
+          pathname: window.location.pathname,
+          getDataSourceId: () => chatService.getCurrentDataSourceId(),
+          contexts: chatService.getAgentVisibleContexts(),
+          defaults: visibleDefaults,
+        })
+        .then((result: StarterSuggestionsResult | null) => {
+          if (!cancelled && requestId === latestRequestId && result) {
+            setVisibleSuggestions({
+              providerId: result.providerId,
+              items: result.items,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep whatever is currently displayed
+        });
+    };
+
+    fetchStarterSuggestions();
+
+    const unsubscribeInvalidate = starterSuggestionsService.onInvalidate((invalidatedAppId) => {
+      if (invalidatedAppId === currentAppId) {
+        fetchStarterSuggestions();
+      }
+    });
+
+    let lastContexts = chatService.getAgentVisibleContexts();
+    const unsubscribeContexts = contextProvider?.getAssistantContextStore().subscribe(() => {
+      const contexts = chatService.getAgentVisibleContexts();
+      if (deepEqual(contexts, lastContexts)) {
+        return;
+      }
+      lastContexts = contexts;
+      fetchStarterSuggestions();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribeInvalidate();
+      unsubscribeContexts?.();
+    };
+  }, [
+    currentAppId,
+    isEmptyScreen,
+    starterSuggestionsService,
+    chatService,
+    contextProvider,
+    visibleDefaults,
+  ]);
 
   // Context is now handled by RFC hooks and context pills
   // No need for separate context display here
@@ -536,7 +693,7 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
 
       {/* Timeline Area */}
       <div className={`chatMessages chatMessages--${layoutMode}`} ref={messagesContainerRef}>
-        {timeline.length === 0 && !isStreaming && (
+        {isEmptyScreen && (
           <div className="chatMessages__emptyState">
             <div className="chatMessages__emptyStateHeader">
               <EuiIcon type="generate" size="xxl" />
@@ -549,18 +706,19 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
               </EuiText>
             </div>
             <div className="chatMessages__suggestions">
-              {visibleSuggestions.map((suggestion, index) => (
+              {visibleSuggestions.items.map((suggestion, index) => (
                 <EuiPanel
                   key={index}
                   paddingSize="m"
                   hasBorder
                   className="chatMessages__suggestionCard"
+                  data-test-subj={buildSuggestionTestSubj(visibleSuggestions, suggestion, index)}
                   onClick={() => {
-                    if (suggestion.action) {
-                      suggestion.action();
-                    } else if (suggestion.prompt) {
+                    if (suggestion.prompt) {
                       onFillInput?.(suggestion.prompt);
                     }
+                    onAttachScreenshot?.(Boolean(suggestion.attach?.captureScreenshot));
+                    suggestion.action?.();
                   }}
                 >
                   <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
@@ -604,7 +762,7 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
 
               if (Array.isArray(assistantMsg.content)) {
                 return assistantMsg.content
-                  .filter((content) => content.text?.trim())
+                  .filter((content) => !isBlankAfterStrip(content.text))
                   .map((content, contentIndex) => (
                     <MessageRow
                       key={`${assistantMsg.id}-${contentIndex}`}
@@ -620,7 +778,7 @@ const ChatMessagesComponent: React.FC<ChatMessagesProps> = ({
                   ));
               }
 
-              if (assistantMsg.content.trim()) {
+              if (!isBlankAfterStrip(assistantMsg.content)) {
                 return (
                   <MessageRow
                     message={assistantMsg}

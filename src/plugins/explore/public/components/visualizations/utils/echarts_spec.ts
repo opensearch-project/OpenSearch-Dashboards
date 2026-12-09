@@ -14,6 +14,7 @@ import {
   PieSeriesOption,
   ScatterSeriesOption,
   HeatmapSeriesOption,
+  SankeySeriesOption,
 } from 'echarts';
 import {
   AggregationType,
@@ -28,6 +29,15 @@ import {
   StandardOptions,
 } from '../types';
 import { convertThresholds } from './utils';
+import {
+  createTooltipValueFormatter,
+  renderTooltipContent,
+  resolveDisplayName,
+  TooltipFormatContext,
+  TooltipFormatFn,
+  getTooltipAxesMappingEncode,
+  seriesDisplayNameTooltipFormatter,
+} from './tooltip';
 import { DEFAULT_OPACITY } from '../constants';
 import { LegendItem } from './legend';
 import { formatUnitValue } from '../style_panel/unit/collection';
@@ -75,6 +85,8 @@ interface EChartsSpecInput<T extends BaseChartStyle = BaseChartStyle> {
   axisConfig?: EChartsAxisConfig;
   axisColumnMappings: { [K in AxisRole]?: VisColumn | VisColumn[] };
   timeRange?: { from: string; to: string };
+  // Series originName / displayName Series Map
+  seriesDisplayNames?: Record<string, string>;
 }
 
 export type AxisType = 'category' | 'value' | 'time';
@@ -99,6 +111,7 @@ export interface EChartsSpecState<
     | GaugeSeriesOption
     | ScatterSeriesOption
     | HeatmapSeriesOption
+    | SankeySeriesOption
   >;
   visualMap?: EChartsOption['visualMap'];
   legendItems?: LegendItem[];
@@ -121,6 +134,60 @@ export function pipe<T extends BaseChartStyle>(
 ): (state: EChartsSpecState<T>) => EChartsSpecState<T> {
   return (initialState: EChartsSpecState<T>) => fns.reduce((state, fn) => fn(state), initialState);
 }
+
+const createTooltipFormatContext = <T extends BaseChartStyle>({
+  state,
+  formatValue,
+}: {
+  state: EChartsSpecState<T>;
+  formatValue: (value: unknown) => string;
+}): TooltipFormatContext<T> => {
+  const { styles, seriesDisplayNames, axisColumnMappings } = state;
+
+  return {
+    styles,
+    seriesDisplayNames,
+    axesMappingEncode: getTooltipAxesMappingEncode(axisColumnMappings),
+    formatValue,
+    getDisplayName: resolveDisplayName(seriesDisplayNames), // resolve display name from metadata seriesDisplayNames
+    renderTooltipContent,
+  };
+};
+
+const buildTooltip = <T extends BaseChartStyle>({
+  state,
+  addTrigger,
+  tooltipFormatter,
+}: {
+  state: EChartsSpecState<T>;
+  addTrigger: boolean;
+  tooltipFormatter?: TooltipFormatFn;
+}): EChartsOption['tooltip'] => {
+  const { styles, axisConfig } = state;
+  const tooltipMode = styles.tooltipOptions?.mode ?? 'all';
+  // handle unit & percentage axes value format
+  const valueFormatter = createTooltipValueFormatter({
+    styles,
+  });
+
+  return {
+    extraCssText: 'overflow: auto; max-height: 50%; max-width: 80%;',
+    enterable: true,
+    confine: true,
+    show: tooltipMode !== 'hidden',
+    trigger: tooltipMode === 'single' || !axisConfig || !addTrigger ? 'item' : 'axis',
+    axisPointer: { type: 'line' as const },
+    valueFormatter,
+    ...(tooltipFormatter && {
+      formatter: tooltipFormatter(
+        createTooltipFormatContext({
+          state,
+          formatValue: valueFormatter,
+        })
+      ),
+    }),
+  };
+};
 
 /**
  * Get ECharts axis type from VisColumn schema
@@ -147,30 +214,21 @@ export const createBaseConfig =
   <T extends BaseChartStyle>({
     addTrigger = true,
     legend,
+    tooltipFormatter = seriesDisplayNameTooltipFormatter, // default for all Cartesian chart
   }: {
     addTrigger?: boolean;
     legend?: EChartsOption['legend'];
+    tooltipFormatter?: TooltipFormatFn;
   } = {}) =>
   (state: EChartsSpecState<T>): EChartsSpecState<T> => {
-    const { styles, axisConfig } = state;
-
-    const hasUnit = !!styles.unitId || styles.decimals != null || !!styles.unitSuffix;
+    const { styles } = state;
 
     const baseConfig = {
-      tooltip: {
-        extraCssText: `overflow: auto; max-height: 50%; max-width: 80%;`,
-        enterable: true, // for y direction overflow
-        confine: true, // for x direction
-        show: styles.tooltipOptions?.mode !== 'hidden',
-        ...(axisConfig && addTrigger && { trigger: 'axis' as const }),
-        axisPointer: { type: 'line' as const },
-        ...(hasUnit && {
-          valueFormatter: (value: unknown) =>
-            typeof value === 'number'
-              ? formatUnitValue(value, styles.unitId, styles.decimals, styles.unitSuffix)
-              : String(value ?? ''),
-        }),
-      },
+      tooltip: buildTooltip({
+        state,
+        addTrigger,
+        tooltipFormatter,
+      }),
       legend: {
         show: false,
         type: 'scroll',
@@ -191,10 +249,10 @@ export const createBaseConfig =
 export const buildAxisConfigs = <T extends BaseChartStyle>(
   state: EChartsSpecState<T>
 ): EChartsSpecState<T> => {
-  const { axisConfig, axisColumnMappings } = state;
+  const { axisConfig, axisColumnMappings, seriesDisplayNames } = state;
 
   const hasY2 = axisColumnMappings.y2 !== undefined;
-
+  const hasDisplayNames = !!seriesDisplayNames && Object.keys(seriesDisplayNames).length > 0;
   const { styles } = state;
   const hasUnit = !!styles.unitId || styles.decimals != null || !!styles?.unitSuffix;
 
@@ -223,6 +281,13 @@ export const buildAxisConfigs = <T extends BaseChartStyle>(
             ...axisStyling.axisLabel,
             formatter: (value: number) =>
               formatUnitValue(value, styles.unitId, styles.decimals, styles.unitSuffix),
+          },
+        }),
+      ...(axisType === 'category' &&
+        hasDisplayNames && {
+          axisLabel: {
+            ...axisStyling.axisLabel,
+            formatter: (value: string) => String(seriesDisplayNames?.[value] ?? value),
           },
         }),
       // if min and max are not valid, ignore

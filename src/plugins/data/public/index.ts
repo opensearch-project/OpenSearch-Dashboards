@@ -302,6 +302,8 @@ export { DuplicateDataViewError } from '../common/data_views/errors';
 
 import { isNestedField, isFilterable, setOverrides, getOverrides } from '../common';
 
+export { isPayloadTooLargeError } from '../common';
+
 import {
   ILLEGAL_CHARACTERS_KEY,
   CONTAINS_SPACES_KEY,
@@ -546,12 +548,14 @@ export {
   connectToQueryState,
   syncQueryStateWithUrl,
   useSyncQueryStateWithUrl,
+  getGlobalQueryUrlState,
   QueryState,
   getDefaultQuery,
   FilterManager,
   QueryStringContract,
   QueryStringManager,
   DatasetTypeConfig,
+  datasetTypeRequiresExplicitRun,
   DatasetService,
   DatasetServiceContract,
   LanguageConfig,
@@ -675,6 +679,7 @@ export {
   extractFieldMetadata,
 } from './ppl_lint/lint_context_builder';
 export { calciteSettingsCache } from './ppl_lint/calcite_settings_cache';
+export { patternsModeCache } from './ppl_settings/patterns_mode_cache';
 export { explainQueryPreparer } from './ppl_lint/explain_query_preparer';
 // Host metadata probes for the context-fed lint rules; both editor hosts call
 // them from their loadFields effect.
@@ -690,10 +695,12 @@ export { verifyPerformanceFixOutcome } from './ppl_lint/verify_performance_fix_o
 // descriptor and an apply handler; the session store, candidate evaluator, silent
 // test tool, and approve card are common.
 export {
+  armPPLLintFixRequest,
   cleanupPPLLintFixRequest,
   clearPPLLintFixSession,
   getPPLLintFixOutcome,
   getPPLLintFixSession,
+  isPPLLintFixFlowActive,
   markPPLLintFixApplied,
   markPPLLintFixDismissed,
   markPPLLintFixFailed,
@@ -722,12 +729,20 @@ export type {
   PPLLintFixCandidateEvaluation,
   PPLLintFixTestToolResult,
 } from './chat_tools/evaluate_ppl_lint_fix_candidate';
-export { PPLLintFixCard, PPL_LINT_FIX_UI_BINDING } from './chat_tools/ppl_lint_fix_card';
+export {
+  PPLLintFixCard,
+  PPL_LINT_FIX_UI_BINDING,
+  resolveApprovedRequestId,
+} from './chat_tools/ppl_lint_fix_card';
 export type {
   BoundPPLLintFixToolArgs,
   PPLLintFixCardProps,
   PPLLintFixToolArgs,
 } from './chat_tools/ppl_lint_fix_card';
+export type {
+  PPLLintFixApprovalArgs,
+  PPLLintFixRequestCategory,
+} from '../common/chat_tools/ppl_lint_fix_protocol';
 // Host-parameterized launch lifecycle: supersession of a prior request, a TTL
 // that expires an abandoned request, and serialized chat launches. Shared by
 // both editor hosts so Explore reuses it rather than reimplementing addContext

@@ -89,7 +89,7 @@ describe('parsePPL — canBuild gating', () => {
     ['dedup command', 'source = logs | dedup field'],
     ['head command', 'source = logs | head 10'],
     ['eval command', 'source = logs | eval x = a + b'],
-    ['aliased agg', 'source = logs | stats count() as total'],
+    ['eval no aggregation uses', 'source = logs | eval x = a + b | stats count()'],
     ['stats then more', 'source = logs | stats count() | head 1'],
     ['unmodeled scalar fn', 'source = logs | stats avg(concat(a, b))'],
     ['arithmetic field expr', 'source = logs | stats avg(latency / 1000)'],
@@ -204,6 +204,18 @@ describe('parsePPL — where filters', () => {
     expect(result.canBuild).toBe(true);
     expect(result.state.filters.map((f) => f.operator)).toEqual(['is', 'exists']);
     expect(result.state.aggregations).toHaveLength(1);
+  });
+
+  it('falls back to code for a where after an eval, which the builder would write ahead of it', () => {
+    const after = parsePPL(
+      'source = t | eval duration_ms = durationInNanos / 1000000.0 | where `duration_ms` >= 500 | stats avg(duration_ms)'
+    );
+    expect(after.canBuild).toBe(false);
+    const before = parsePPL(
+      'source = t | where `status` = 200 | eval duration_ms = durationInNanos / 1000000.0 | stats avg(duration_ms)'
+    );
+    expect(before.canBuild).toBe(true);
+    expect(before.state.filters).toHaveLength(1);
   });
 
   it.each([
@@ -432,5 +444,140 @@ describe('parsePPL / buildPPL round-trip', () => {
     expect(reparsed.canBuild).toBe(true);
     expect(reparsed.state.sourceClause).toBe(src);
     expect(stripIds(reparsed.state)).toEqual(stripIds(parsed.state));
+  });
+});
+
+describe('parsePPL: a condition on alternate field names', () => {
+  const parse = (where: string) => parsePPL(`source = t | WHERE ${where}`);
+
+  it.each([
+    [
+      'a range',
+      '(`a` >= 400 AND `a` < 500) OR (`b` >= 400 AND `b` < 500)',
+      'is_between',
+      ['400', '500'],
+    ],
+    ['exists', 'ISNOTNULL(`a`) OR ISNOTNULL(`b`)', 'exists', []],
+    ['an equality', "`a` = 'x' OR `b` = 'x'", 'is', ['x']],
+    ['not exists', 'ISNULL(`a`) AND ISNULL(`b`)', 'not_exists', []],
+    ['an inequality', "`a` != 'x' AND `b` != 'x'", 'is_not', ['x']],
+  ])('reads %s as one filter on both names', (_name, where, operator, values) => {
+    const parsed = parse(where);
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.filters).toHaveLength(1);
+    expect(parsed.state.filters[0]).toMatchObject({
+      field: 'a',
+      alternates: ['b'],
+      operator,
+      values,
+    });
+  });
+
+  it('round-trips through buildPPL', () => {
+    const where = '(`a` >= 400 AND `a` < 500) OR (`b` >= 400 AND `b` < 500)';
+    expect(buildPPL(parse(where).state)).toContain(`WHERE ${where}`);
+  });
+
+  it.each([['a including condition joined with AND', 'ISNOTNULL(`a`) AND ISNOTNULL(`b`)']])(
+    'does not read %s as one filter',
+    (_name, where) => {
+      expect(parse(where).canBuild).toBe(false);
+    }
+  );
+
+  it('reads an excluding condition joined with OR as an "or" of its parts, not alternate names', () => {
+    const parsed = parse('ISNULL(`a`) OR ISNULL(`b`)');
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.filters[0]).toMatchObject({
+      field: 'a',
+      operator: 'not_exists',
+      orWith: [{ field: 'b', operator: 'not_exists', values: [] }],
+    });
+    expect(parsed.state.filters[0].alternates).toBeUndefined();
+    expect(buildPPL(parsed.state)).toContain('WHERE ISNULL(`a`) OR ISNULL(`b`)');
+  });
+
+  describe('different conditions on different fields', () => {
+    const where = "`t` = 'ERROR' OR `t` = 'Error' OR (`n` >= 17 AND `n` < 25)";
+
+    it('reads them as one filter that any of them satisfies', () => {
+      const parsed = parse("(`t` = 'ERROR' OR `t` = 'Error') OR (`n` >= 17 AND `n` < 25)");
+      expect(parsed.canBuild).toBe(true);
+      expect(parsed.state.filters).toHaveLength(1);
+      expect(parsed.state.filters[0]).toMatchObject({
+        field: 't',
+        operator: 'is_one_of',
+        values: ['ERROR', 'Error'],
+        orWith: [{ field: 'n', operator: 'is_between', values: ['17', '25'] }],
+      });
+    });
+
+    it('round-trips through buildPPL', () => {
+      const text = "(`t` = 'ERROR' OR `t` = 'Error') OR (`n` >= 17 AND `n` < 25)";
+      expect(buildPPL(parse(text).state)).toContain(`WHERE ${text}`);
+    });
+
+    it('reads a plain OR across two fields', () => {
+      const parsed = parse('`a` = 1 OR `b` = 2');
+      expect(parsed.state.filters[0]).toMatchObject({
+        field: 'a',
+        operator: 'is',
+        orWith: [{ field: 'b', operator: 'is', values: ['2'] }],
+      });
+    });
+
+    it('still refuses a mix of AND and OR it cannot show', () => {
+      expect(parse(where).canBuild).toBe(false);
+    });
+  });
+
+  it('still reads a list on one field as is_one_of', () => {
+    const parsed = parse('`a` = 1 OR `a` = 2');
+    expect(parsed.state.filters[0]).toMatchObject({ operator: 'is_one_of', values: ['1', '2'] });
+    expect(parsed.state.filters[0].alternates).toBeUndefined();
+  });
+});
+
+describe('parsePPL: aliased and derived aggregations', () => {
+  it('reads an alias on an aggregation', () => {
+    const parsed = parsePPL('source = t | stats avg(latency) as avg_latency by service');
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.aggregations[0]).toMatchObject({
+      fn: 'avg',
+      field: 'latency',
+      alias: 'avg_latency',
+    });
+  });
+
+  it('reads a field computed ahead of the aggregation', () => {
+    const query =
+      'source = t | eval duration_ms = durationInNanos / 1000000.0 | stats percentile(duration_ms, 95) as p95_ms by service';
+    const parsed = parsePPL(query);
+    expect(parsed.canBuild).toBe(true);
+    expect(parsed.state.aggregations[0]).toMatchObject({
+      fn: 'percentile',
+      percentile: 95,
+      field: 'duration_ms',
+      alias: 'p95_ms',
+      derive: { name: 'duration_ms', expression: 'durationInNanos / 1000000.0' },
+    });
+    expect(buildPPL(parsed.state)).toBe(query);
+  });
+
+  it('shares one eval between aggregations of the same field', () => {
+    const parsed = parsePPL('source = t | eval d = x / 2 | stats avg(d) as a, max(d) as m');
+    expect(parsed.canBuild).toBe(true);
+    expect(buildPPL(parsed.state)).toBe(
+      'source = t | eval d = x / 2 | stats avg(d) as a, max(d) as m'
+    );
+  });
+
+  it('cannot show an eval no aggregation uses', () => {
+    expect(parsePPL('source = t | eval d = x / 2 | stats count()').canBuild).toBe(false);
+    expect(parsePPL('source = t | eval d = x / 2').canBuild).toBe(false);
+  });
+
+  it('cannot show an eval after the stats', () => {
+    expect(parsePPL('source = t | stats count() as c | eval d = c / 2').canBuild).toBe(false);
   });
 });

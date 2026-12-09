@@ -34,14 +34,47 @@ export interface QueryStatusOptions {
   pollQueryResults: PollQueryResultsHandler;
   queryId?: string;
   interval?: number;
+  /**
+   * Called with every poll response that is not yet terminal (neither SUCCESS nor FAILED).
+   * Sources that return rows while a query is still running put them on that response, so
+   * this is how a caller renders results before the query completes.
+   */
+  onPollResponse?: (response: FetchStatusResponse) => void;
 }
 
 export const delay = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
+/** Upper bound for a serialized error shown as a failed query's message. */
+const MAX_FAILED_QUERY_MESSAGE_LENGTH = 1000;
+
+/**
+ * The message of a query a search strategy reported as failed (at start or while polling): the
+ * error itself when it is a string, else its `message`, else the serialized error (truncated), so
+ * an unknown error shape still reaches the user.
+ */
+export const getFailedQueryMessage = (error: unknown): string => {
+  if (typeof error === 'string' && error) return error;
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message) return message;
+    try {
+      const serialized = JSON.stringify(error);
+      if (serialized && serialized !== '{}') {
+        return serialized.length > MAX_FAILED_QUERY_MESSAGE_LENGTH
+          ? `${serialized.slice(0, MAX_FAILED_QUERY_MESSAGE_LENGTH)}…`
+          : serialized;
+      }
+    } catch {
+      // Not serializable (e.g. circular): fall through to the generic message.
+    }
+  }
+  return 'Query failed';
+};
+
 export const handleQueryResults = async <T>(
   options: QueryStatusOptions
 ): Promise<FetchStatusResponse> => {
-  const { pollQueryResults, interval = 5000 } = options;
+  const { pollQueryResults, interval = 5000, onPollResponse } = options;
   let queryResultsRes: FetchStatusResponse;
   let queryStatus;
   do {
@@ -49,11 +82,15 @@ export const handleQueryResults = async <T>(
     await delay(interval);
     queryResultsRes = await pollQueryResults();
     queryStatus = queryResultsRes?.status?.toUpperCase();
+    if (onPollResponse && queryStatus !== 'SUCCESS' && queryStatus !== 'FAILED') {
+      onPollResponse(queryResultsRes);
+    }
   } while (queryStatus !== 'SUCCESS' && queryStatus !== 'FAILED');
 
   if (queryStatus === 'FAILED') {
-    // @ts-expect-error TS2339 TODO(ts-error): fixme
-    throw new Error(queryResultsRes?.body.error);
+    throw new Error(
+      getFailedQueryMessage((queryResultsRes as { body?: { error?: unknown } })?.body?.error)
+    );
   }
 
   return queryResultsRes;

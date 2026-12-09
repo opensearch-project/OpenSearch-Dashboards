@@ -4,7 +4,9 @@
  */
 
 import { BehaviorSubject } from 'rxjs';
-import { ExplorePlugin } from './plugin';
+import { ExplorePlugin, initializeLogsDefaultQuery } from './plugin';
+import { getSourceTypeRegistry } from './services/source_type_registry';
+import { ExploreFlavor, EXPLORE_LOGS_TAB_ID } from '../common';
 import { coreMock } from '../../../core/public/mocks';
 import { AskAIEmbeddableAction } from './actions/ask_ai_embeddable_action';
 import { CONTEXT_MENU_TRIGGER } from '../../embeddable/public';
@@ -14,7 +16,12 @@ import {
   DEFAULT_NAV_GROUPS,
   getUseCaseFeatureConfig,
 } from 'opensearch-dashboards/public';
-import { ExplorePluginStart, ExploreSetupDependencies, ExploreStartDependencies } from './types';
+import {
+  ExplorePluginStart,
+  ExploreServices,
+  ExploreSetupDependencies,
+  ExploreStartDependencies,
+} from './types';
 import { DataPublicPluginSetup, DataPublicPluginStart } from '../../data/public';
 import { UrlForwardingSetup, UrlForwardingStart } from '../../url_forwarding/public';
 import { EmbeddableSetup, EmbeddableStart } from '../../embeddable/public';
@@ -369,7 +376,12 @@ describe('ExplorePlugin', () => {
         expect.objectContaining({
           name: 'VisualizationEditor',
           aliasApp: 'visualization-editor',
-          title: expect.any(String),
+          title: 'Visualization editor',
+          description: 'Create and refine visualizations in one editor.',
+          promotion: {
+            buttonText: 'Create visualization',
+            description: 'Create and refine visualizations in one editor.',
+          },
         })
       );
 
@@ -430,6 +442,21 @@ describe('ExplorePlugin', () => {
       );
     });
 
+    it('exposes source type registration that Explore reads back', () => {
+      const setup = plugin.setup(coreSetup, setupDeps);
+
+      setup.sourceTypes.register({
+        id: 'fake',
+        label: 'Fake',
+        datasetTypes: ['FAKE'],
+        resolveDefaultDataset: async () => undefined,
+        languageSettings: { FakeQL: {} },
+      });
+
+      expect(getSourceTypeRegistry().getForDataset({ type: 'FAKE' }).id).toBe('fake');
+      expect(getSourceTypeRegistry().getLanguageSettings('FakeQL')).toEqual({});
+    });
+
     it('should setup URL forwarding', () => {
       plugin.setup(coreSetup, setupDeps);
 
@@ -479,6 +506,36 @@ describe('ExplorePlugin', () => {
     });
   });
 
+  describe('registration after setup', () => {
+    // Capability-gated sources (per-account flags only exist in start) register from their own
+    // start. Explore reads the registry when it renders, after every plugin has started, so it
+    // must keep accepting registrations after setup.
+    it('shows a source type registered after start, with its languages', () => {
+      const setup = plugin.setup(coreSetup, setupDeps);
+      plugin.start(coreStart, startDeps);
+
+      setup.sourceTypes.register({
+        id: 'lateSource',
+        label: 'Late source',
+        datasetTypes: ['LATE'],
+        flavors: [ExploreFlavor.Logs],
+        resolveDefaultDataset: async () => undefined,
+        languageSettings: { LateQL: {} },
+      });
+
+      expect(
+        getSourceTypeRegistry()
+          .getAll(ExploreFlavor.Logs)
+          .map((s) => s.id)
+      ).toContain('lateSource');
+      expect(getSourceTypeRegistry().getForDataset({ type: 'LATE' }).id).toBe('lateSource');
+      expect(
+        getSourceTypeRegistry().getLanguagesForTab(EXPLORE_LOGS_TAB_ID, ExploreFlavor.Logs)
+      ).toEqual(['LateQL']);
+      expect(getSourceTypeRegistry().supportsHistogram('LateQL', { type: 'LATE' })).toBe(false);
+    });
+  });
+
   describe('start', () => {
     beforeEach(() => {
       plugin.setup(coreSetup, setupDeps);
@@ -493,6 +550,55 @@ describe('ExplorePlugin', () => {
         CONTEXT_MENU_TRIGGER,
         expect.any(Object)
       );
+    });
+
+    it("maps each registered source's dataset types to its metrics resource client", () => {
+      const sourceTypes = (plugin as any).sourceTypeRegistry;
+      sourceTypes.register({
+        id: 'my-source',
+        label: 'My Source',
+        datasetTypes: ['MY_DATASET_TYPE', 'MY_OTHER_TYPE'],
+        metricsResourceClientId: 'my-metrics',
+        resolveDefaultDataset: async () => undefined,
+      });
+      sourceTypes.register({
+        id: 'no-client',
+        label: 'No client',
+        datasetTypes: ['NO_CLIENT_TYPE'],
+        resolveDefaultDataset: async () => undefined,
+      });
+      const setClientForDatasetType = jest.fn();
+      const deps = {
+        ...startDeps,
+        data: { ...startDeps.data, resourceClientFactory: { setClientForDatasetType } },
+      } as unknown as ExploreStartDependencies;
+
+      plugin.start(coreStart, deps);
+
+      expect(setClientForDatasetType.mock.calls).toEqual([
+        ['MY_DATASET_TYPE', 'my-metrics'],
+        ['MY_OTHER_TYPE', 'my-metrics'],
+      ]);
+    });
+
+    it('maps a source registered after start, as a plugin starting after Explore would', () => {
+      const setClientForDatasetType = jest.fn();
+      const deps = {
+        ...startDeps,
+        data: { ...startDeps.data, resourceClientFactory: { setClientForDatasetType } },
+      } as unknown as ExploreStartDependencies;
+      plugin.start(coreStart, deps);
+      expect(setClientForDatasetType).not.toHaveBeenCalled();
+
+      (plugin as any).sourceTypeRegistry.register({
+        id: 'late-source',
+        label: 'Late Source',
+        datasetTypes: ['LATE_TYPE'],
+        metricsResourceClientId: 'late-metrics',
+        resolveDefaultDataset: async () => undefined,
+      });
+
+      expect(setClientForDatasetType).toHaveBeenCalledWith('LATE_TYPE', 'late-metrics');
     });
 
     it('should not register Ask AI embeddable action when contextProvider is not available', () => {
@@ -581,23 +687,52 @@ describe('ExplorePlugin', () => {
       expect(coreStart.application.capabilities.explore?.discoverMetricsEnabled).toBe(true);
     });
 
-    it('keeps the visualization editor alias visible outside Explore-enabled workspaces', async () => {
-      currentWorkspace$.next(null);
-      const discoverAlias = { name: 'DiscoverVisualization', hidden: false };
-      const metricsAlias = { name: 'MetricsVisualization', hidden: false };
-      const editorAlias = { name: 'VisualizationEditor', hidden: false };
-      (startDeps.visualizations.getAliases as jest.Mock).mockReturnValue([
-        discoverAlias,
-        metricsAlias,
-        editorAlias,
-      ]);
+    it.each(['use-case-essentials', 'use-case-search'])(
+      'groups classic visualizations and keeps the editor visible in %s workspaces',
+      async (workspaceFeature) => {
+        currentWorkspace$.next({ features: [workspaceFeature] });
+        const classicVis = { name: 'area', isClassic: true };
+        const controlsVis = { name: 'input_control_vis', isClassic: true };
+        const nonClassicVis = { name: 'markdown' };
+        const discoverAlias = { name: 'DiscoverVisualization', hidden: false };
+        const metricsAlias = { name: 'MetricsVisualization', hidden: false };
+        const editorAlias = { name: 'VisualizationEditor', hidden: false };
+        const classicAction = { id: 'add_vis_action_area', grouping: [] as any[] };
+        const controlsAction = {
+          id: 'add_vis_action_input_control_vis',
+          grouping: [] as any[],
+        };
+        const nonClassicAction = { id: 'add_vis_action_markdown', grouping: [] as any[] };
+        (startDeps.visualizations.all as jest.Mock).mockReturnValue([
+          classicVis,
+          controlsVis,
+          nonClassicVis,
+        ]);
+        (startDeps.visualizations.getAliases as jest.Mock).mockReturnValue([
+          discoverAlias,
+          metricsAlias,
+          editorAlias,
+        ]);
+        (startDeps.uiActions.getTriggerActions as jest.Mock).mockReturnValue([
+          classicAction,
+          controlsAction,
+          nonClassicAction,
+        ]);
 
-      await (plugin as any).configureExploreVisualizationVisibility(coreStart, startDeps);
+        await (plugin as any).configureExploreVisualizationVisibility(coreStart, startDeps);
 
-      expect(discoverAlias.hidden).toBe(true);
-      expect(metricsAlias.hidden).toBe(true);
-      expect(editorAlias.hidden).toBe(false);
-    });
+        expect(classicAction.grouping).toHaveLength(1);
+        expect(classicAction.grouping[0].id).toBe('others');
+        expect(classicAction.grouping[0].getDisplayName()).toBe('More');
+        expect(classicAction.grouping[0].getIconType()).toBe('boxesHorizontal');
+        expect(controlsAction.grouping).toHaveLength(1);
+        expect(controlsAction.grouping[0].id).toBe('others');
+        expect(nonClassicAction.grouping).toEqual([]);
+        expect(discoverAlias.hidden).toBe(true);
+        expect(metricsAlias.hidden).toBe(true);
+        expect(editorAlias.hidden).toBe(false);
+      }
+    );
   });
 
   describe('stop', () => {
@@ -774,5 +909,72 @@ describe('ExplorePlugin', () => {
 
       expect(mockRegisterAutoVisualizationAction).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('initializeLogsDefaultQuery', () => {
+  const defaultDataset = {
+    id: 'logs',
+    title: 'Logs',
+    type: 'INDEXES',
+  };
+  const defaultQuery = {
+    dataset: defaultDataset,
+    language: 'PPL',
+    query: 'source = Logs',
+  };
+
+  const createServices = (queryState: unknown = null) =>
+    ({
+      osdUrlStateStorage: {
+        get: jest.fn().mockReturnValue(queryState),
+      },
+      data: {
+        query: {
+          getDefaultDataset: jest.fn().mockResolvedValue(defaultDataset),
+          queryString: {
+            getDefaultQuery: jest.fn().mockReturnValue(defaultQuery),
+            setQuery: jest.fn(),
+          },
+        },
+      },
+    }) as unknown as ExploreServices;
+
+  test('initializes the default query when URL state has no explicit query', async () => {
+    const services = createServices();
+
+    await initializeLogsDefaultQuery(services);
+
+    expect(services.data.query.getDefaultDataset).toHaveBeenCalledTimes(1);
+    expect(services.data.query.queryString.getDefaultQuery).toHaveBeenCalledWith(defaultDataset);
+    expect(services.data.query.queryString.setQuery).toHaveBeenCalledWith(
+      defaultQuery,
+      false,
+      false
+    );
+  });
+
+  test('preserves an explicit URL query', async () => {
+    const services = createServices({ query: '' });
+
+    await initializeLogsDefaultQuery(services);
+
+    expect(services.data.query.getDefaultDataset).not.toHaveBeenCalled();
+    expect(services.data.query.queryString.setQuery).not.toHaveBeenCalled();
+  });
+
+  test('does not reject the Logs mount when default dataset resolution fails', async () => {
+    const services = createServices();
+    const error = new Error('default dataset unavailable');
+    (services.data.query.getDefaultDataset as jest.Mock).mockRejectedValue(error);
+    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(initializeLogsDefaultQuery(services)).resolves.toBeUndefined();
+    expect(consoleWarn).toHaveBeenCalledWith(
+      'Failed to initialize the Logs default dataset query',
+      error
+    );
+
+    consoleWarn.mockRestore();
   });
 });

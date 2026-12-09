@@ -115,4 +115,15 @@ describe('VisualizationContainer', () => {
     // Should still render without crashing
     expect(screen.getByTestId('exploreVisualizationLoader')).toBeInTheDocument();
   });
+
+  // The builder keeps the last data it was given; a stopped running aggregation clears its results,
+  // and its last running values must not stay on screen.
+  it('draws no chart once the results are cleared', () => {
+    // @ts-expect-error TS2345 TODO(ts-error): fixme
+    jest.spyOn(TabResultsHooks, 'useTabResults').mockReturnValueOnce({ results: null });
+
+    render(<VisualizationContainer />);
+
+    expect(mockVisualizationBuilder.renderVisualization).not.toHaveBeenCalled();
+  });
 });

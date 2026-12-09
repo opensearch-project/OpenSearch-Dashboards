@@ -46,7 +46,14 @@ export const API = {
   PPL_ANALYZE: `${BASE_API}/ppl/analyze`,
   PPL_GRAMMAR: `${BASE_API}/ppl/grammar`,
   PPL_CALCITE_SETTINGS: `${BASE_API}/ppl/calcite_settings`,
+  PPL_PATTERN_MODE_SETTINGS: `${BASE_API}/ppl/pattern_mode_settings`,
   PPL_EXPLAIN: `${BASE_API}/ppl/explain`,
+  // Streaming (asynchronous partial results). Proxies POST /_plugins/_ppl with the async
+  // lifecycle fields, plus GET/DELETE on /_plugins/_ppl/jobs/{id}. Separate from PPL_SEARCH
+  // because that path goes through Facet, whose fixed body allowlist drops
+  // wait_for_completion_timeout / keep_alive.
+  PPL_STREAM_SUBMIT: `${BASE_API}/ppl/stream`,
+  PPL_STREAM_JOB: `${BASE_API}/ppl/stream/job`,
   AGENT_API: {
     CONFIG_EXISTS: `${BASE_API_ASSISTANT}/agent_config/_exists`,
   },
@@ -59,6 +66,7 @@ export const URI = {
   // domains that support them) when legacyElasticsearchCompatibility is enabled.
   PPL_OPENDISTRO: '/_opendistro/_ppl',
   SQL_OPENDISTRO: '/_opendistro/_sql',
+  // Shared by Spark async queries and asynchronous PPL jobs: GET `/{id}` to poll, DELETE to cancel.
   ASYNC_QUERY: '/_plugins/_async_query',
   DIRECT_QUERY: {
     QUERY: '/_plugins/_directquery/_query',

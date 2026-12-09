@@ -12,11 +12,13 @@ import {
   ISearchOptions,
   SearchInterceptorDeps,
 } from '../../../data/public';
+import { UI_SETTINGS } from '../../../data/common';
 import { dataPluginMock } from '../../../data/public/mocks';
 import { DATASET, SEARCH_STRATEGY } from '../../common';
 import * as fetchModule from '../../common/utils';
 import { PPLFilterUtils } from './filters';
 import { PPLSearchInterceptor, DEFAULT_PPL_ASYNC_HEAD_SIZE } from './ppl_search_interceptor';
+import { patternsModeCache } from '../../../data/public/ppl_settings/patterns_mode_cache';
 import { BehaviorSubject } from 'rxjs';
 
 jest.mock('../../common/utils', () => ({
@@ -28,10 +30,19 @@ jest.mock('../../common/utils', () => ({
 jest.mock('./filters', () => ({
   PPLFilterUtils: {
     convertFiltersToWhereClause: jest.fn(),
-    getTimeFilterWhereClause: jest.fn(),
+    getTimeFilter: jest.fn(),
     insertWhereCommand: jest.requireActual('./filters').PPLFilterUtils.insertWhereCommand,
   },
 }));
+
+/**
+ * Canned clause text (the assertions on the built query check for it verbatim) paired with the real
+ * bounds, so the hint assertions exercise the production derivation rather than a fixture.
+ */
+const mockTimeFilter = (field: string, range: any) => ({
+  clause: 'WHERE @timestamp >= "2023-01-01"',
+  bounds: jest.requireActual('./filters').PPLFilterUtils.getTimeFilterBounds(field, range),
+});
 
 const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -115,9 +126,7 @@ describe('PPLSearchInterceptor', () => {
 
     beforeEach(() => {
       mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('');
-      mockPPLFilterUtils.getTimeFilterWhereClause.mockReturnValue(
-        'WHERE @timestamp >= "2023-01-01"'
-      );
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
 
       const mockDatasetService = {
         getType: jest.fn().mockReturnValue({
@@ -364,9 +373,7 @@ describe('PPLSearchInterceptor', () => {
 
     beforeEach(() => {
       mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('');
-      mockPPLFilterUtils.getTimeFilterWhereClause.mockReturnValue(
-        'WHERE @timestamp >= "2023-01-01"'
-      );
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
 
       const mockDatasetService = {
         getType: jest.fn().mockReturnValue({
@@ -454,6 +461,44 @@ describe('PPLSearchInterceptor', () => {
       );
     });
 
+    describe('requested fetchSize', () => {
+      const runSearchWith = async (strategy: string, fetchSize?: number) => {
+        jest.spyOn(pplSearchInterceptor as any, 'buildQuery').mockResolvedValue({
+          language: 'PPL',
+          query: 'source=test_index',
+          dataset: { type: 'DEFAULT', timeFieldName: '@timestamp' },
+        });
+        mockFetch.mockReturnValue(of({ data: 'mock response' }) as any);
+        const request = {
+          ...mockRequest,
+          params: {
+            ...mockRequest.params,
+            body: { ...mockRequest.params?.body, ...(fetchSize && { fetchSize }) },
+          },
+        };
+
+        await (pplSearchInterceptor as any)
+          .runSearch(request, new AbortController().signal, strategy)
+          .toPromise();
+        return mockFetch.mock.calls[0][0];
+      };
+
+      it('forwards a requested fetchSize for the ppl strategy', async () => {
+        const context = await runSearchWith(SEARCH_STRATEGY.PPL, 1000);
+        expect(context.body?.fetchSize).toBe(1000);
+      });
+
+      it('does not forward fetchSize for the async ppl strategy', async () => {
+        const context = await runSearchWith(SEARCH_STRATEGY.PPL_ASYNC, 1000);
+        expect(context.body).not.toHaveProperty('fetchSize');
+      });
+
+      it('does not add fetchSize when the request has none', async () => {
+        const context = await runSearchWith(SEARCH_STRATEGY.PPL);
+        expect(context.body).not.toHaveProperty('fetchSize');
+      });
+    });
+
     it('should build query using buildQuery method', async () => {
       const buildQuerySpy = jest
         .spyOn(pplSearchInterceptor as any, 'buildQuery')
@@ -503,9 +548,12 @@ describe('PPLSearchInterceptor', () => {
   describe('buildQuery', () => {
     beforeEach(() => {
       mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('');
-      mockPPLFilterUtils.getTimeFilterWhereClause.mockReturnValue(
-        'WHERE @timestamp >= "2023-01-01"'
-      );
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
+      // A real time range: buildQuery derives the time range hint from it with the real helper.
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: '2023-01-01T00:00:00Z',
+        to: '2023-01-02T00:00:00Z',
+      });
 
       // Ensure application currentAppId$ is set to 'dashboards' by default
       (mockCoreStart.application.currentAppId$ as BehaviorSubject<string>).next('dashboards');
@@ -537,7 +585,199 @@ describe('PPLSearchInterceptor', () => {
 
       expect(result).toEqual(mockQuery);
       expect(mockPPLFilterUtils.convertFiltersToWhereClause).not.toHaveBeenCalled();
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).not.toHaveBeenCalled();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
+    });
+
+    it('carries the picked time range as a hint alongside the appended where clause', async () => {
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: {
+          type: 'DEFAULT',
+          timeFieldName: '@timestamp',
+        },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [mockQuery] } } },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: '2023-01-01T00:00:00Z',
+        to: '2023-01-02T00:00:00Z',
+      });
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      // The engine prunes indices with these bounds, so they must be the same ones the appended
+      // where clause filters on -- hence the shared helper rather than a second formatting path.
+      expect({
+        time_field: result.time_field,
+        start_time: result.start_time,
+        end_time: result.end_time,
+      }).toEqual({
+        time_field: '@timestamp',
+        start_time: '2023-01-01 00:00:00.000',
+        end_time: '2023-01-02 00:00:00.000',
+      });
+      expect(mockPPLFilterUtils.getTimeFilter).toHaveBeenCalledWith(
+        '@timestamp',
+        { from: '2023-01-01T00:00:00Z', to: '2023-01-02T00:00:00Z' },
+        undefined
+      );
+    });
+
+    // Defensive: nothing in this repo currently reaches buildQuery with body.timeRange set (the one
+    // writer, search(), sets it only for hideDatePicker === false datasets, which this branch skips),
+    // but the clause already honours it, so the hint must describe the same window it does.
+    it('mirrors a caller-supplied time range rather than the global picker', async () => {
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: { type: 'DEFAULT', timeFieldName: '@timestamp' },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: {
+          body: {
+            query: { queries: [mockQuery] },
+            // The clause reads this in preference to the global picker; the hint must follow it.
+            timeRange: { from: '2024-05-05T00:00:00Z', to: '2024-05-06T00:00:00Z' },
+          },
+        },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      expect({
+        time_field: result.time_field,
+        start_time: result.start_time,
+        end_time: result.end_time,
+      }).toEqual({
+        time_field: '@timestamp',
+        start_time: '2024-05-05 00:00:00.000',
+        end_time: '2024-05-06 00:00:00.000',
+      });
+      expect(mockPPLFilterUtils.getTimeFilter).toHaveBeenCalledWith(
+        '@timestamp',
+        { from: '2024-05-05T00:00:00Z', to: '2024-05-06T00:00:00Z' },
+        undefined
+      );
+    });
+
+    it('omits the time range hint when the dataset defers time filtering to the strategy', async () => {
+      // hideDatePicker === false means no clause is appended here, so there is nothing to hint at.
+      (mockDataService.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
+        getType: jest.fn().mockReturnValue({
+          languageOverrides: { PPL: { hideDatePicker: false } },
+        }),
+      });
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: { type: 'DEFAULT', timeFieldName: '@timestamp' },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [mockQuery] } } },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      expect(result.start_time).toBeUndefined();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
+    });
+
+    it('omits the time range hint when the picked range does not parse', async () => {
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: { type: 'DEFAULT', timeFieldName: '@timestamp' },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [mockQuery] } } },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: 'nonsense',
+        to: 'now',
+      });
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      // The clause is still appended -- only the hint, which would be meaningless, is dropped.
+      expect(result.start_time).toBeUndefined();
+      expect(mockPPLFilterUtils.getTimeFilter).toHaveBeenCalled();
+    });
+
+    it('omits the time range hint for a dataset with no time field', async () => {
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: { type: 'DEFAULT' },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [mockQuery] } } },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      expect(result.start_time).toBeUndefined();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['off', false, false],
+      ['on', true, true],
+      ['unset', undefined, true],
+    ])(
+      'sends the bounds only when the time-bounds setting is not off (%s)',
+      async (_label, setting, expectHint) => {
+        const mockQuery = {
+          language: 'PPL',
+          query: 'source=test_index',
+          dataset: { type: 'DEFAULT', timeFieldName: '@timestamp' },
+        };
+        const mockRequest: IOpenSearchDashboardsSearchRequest = {
+          params: { body: { query: { queries: [mockQuery] } } },
+        };
+        mockIsPPLSearchQuery.mockReturnValue(true);
+        (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+          from: '2023-01-01T00:00:00Z',
+          to: '2023-01-02T00:00:00Z',
+        });
+        (mockCoreStart.uiSettings.get as jest.Mock).mockImplementation(
+          (key: string, fallback?: unknown) =>
+            key === UI_SETTINGS.QUERY_ENHANCEMENTS_INDEX_PRUNING ? (setting ?? fallback) : true
+        );
+
+        const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+        // Turning the hint off must not touch the filter itself, or the setting would change
+        // results rather than only which indices are read.
+        expect(result.query).toContain('WHERE @timestamp >=');
+        expect(result.start_time === undefined).toBe(!expectHint);
+      }
+    );
+
+    it('omits the time range hint when no time filter is appended', async () => {
+      const mockQuery = {
+        language: 'PPL',
+        query: 'source=test_index',
+        dataset: {
+          type: 'DEFAULT',
+          timeFieldName: '@timestamp',
+        },
+      };
+      const mockRequest: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [mockQuery] }, skipTimeFilter: true } },
+      };
+      mockIsPPLSearchQuery.mockReturnValue(true);
+
+      const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
+
+      expect(result.start_time).toBeUndefined();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
     });
 
     it('should append filter clause for PPL search queries', async () => {
@@ -657,7 +897,7 @@ describe('PPLSearchInterceptor', () => {
 
       const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
 
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).toHaveBeenCalledWith(
+      expect(mockPPLFilterUtils.getTimeFilter).toHaveBeenCalledWith(
         '@timestamp',
         mockTimeRange,
         undefined
@@ -707,7 +947,7 @@ describe('PPLSearchInterceptor', () => {
 
       const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
 
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).not.toHaveBeenCalled();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
       expect(result.query).toBe('source=test_index | fields *');
     });
 
@@ -738,7 +978,7 @@ describe('PPLSearchInterceptor', () => {
 
       const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
 
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).not.toHaveBeenCalled();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
       expect(result.query).toBe('source=test_index | fields *');
     });
 
@@ -784,7 +1024,7 @@ describe('PPLSearchInterceptor', () => {
 
       const result = await (pplSearchInterceptor as any).buildQuery(mockRequest);
 
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).not.toHaveBeenCalled();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
       expect(result.query).toBe('source=test_index | fields *');
     });
 
@@ -947,7 +1187,7 @@ describe('PPLSearchInterceptor', () => {
       // Filter manager filters should NOT be applied
       expect(mockPPLFilterUtils.convertFiltersToWhereClause).not.toHaveBeenCalled();
       // Time filter should still be applied
-      expect(mockPPLFilterUtils.getTimeFilterWhereClause).toHaveBeenCalled();
+      expect(mockPPLFilterUtils.getTimeFilter).toHaveBeenCalled();
       expect(result.query).toBe('source=test_index | WHERE @timestamp >= "2023-01-01" | fields *');
     });
 
@@ -1036,7 +1276,7 @@ describe('PPLSearchInterceptor', () => {
         });
         mockIsPPLSearchQuery.mockReturnValue(true);
         mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('');
-        mockPPLFilterUtils.getTimeFilterWhereClause.mockReturnValue('');
+        mockPPLFilterUtils.getTimeFilter.mockReturnValue({ clause: '' } as any);
 
         return mockRequest;
       };
@@ -1060,6 +1300,66 @@ describe('PPLSearchInterceptor', () => {
         const result = await (pplSearchInterceptor as any).buildQuery(request);
         expect(result.query).toBe('source=test_index | fields name');
       });
+    });
+  });
+
+  describe('runSearch with a patterns command', () => {
+    const datasetWithTime = {
+      type: 'DEFAULT',
+      timeFieldName: '@timestamp',
+      dataSource: { id: 'ds-1', title: 'ds', type: 'OpenSearch' },
+    };
+
+    const runWithQuery = async (query: string, clusterMode: 'label' | 'aggregation') => {
+      (mockCoreStart.http.get as jest.Mock).mockResolvedValue({
+        patternMode: clusterMode,
+        patternModeMeasured: true,
+      });
+      jest
+        .spyOn(pplSearchInterceptor as any, 'buildQuery')
+        .mockResolvedValue({ language: 'PPL', query, dataset: datasetWithTime });
+      jest.spyOn(pplSearchInterceptor as any, 'getAggConfig').mockReturnValue(undefined);
+
+      await (pplSearchInterceptor as any)
+        .runSearch({ params: { body: {} } }, undefined, SEARCH_STRATEGY.PPL)
+        .toPromise();
+
+      return mockFetch.mock.calls[mockFetch.mock.calls.length - 1][1].query;
+    };
+
+    beforeEach(() => {
+      mockIsPPLSearchQuery.mockReturnValue(true);
+      mockFetch.mockReturnValue(of({ data: 'mock response' }));
+    });
+
+    afterEach(() => {
+      patternsModeCache.dispose();
+    });
+
+    it('reads the cluster default for the data source and appends the sort when it is label', async () => {
+      const query = 'source=test_index | patterns message';
+
+      expect(await runWithQuery(query, 'label')).toBe(`${query} | sort - \`@timestamp\``);
+      expect(mockCoreStart.http.get).toHaveBeenCalledWith(
+        '/api/enhancements/ppl/pattern_mode_settings',
+        { query: { dataSourceId: 'ds-1' } }
+      );
+    });
+
+    it('skips the sort when the cluster default is aggregation', async () => {
+      const query = 'source=test_index | patterns message';
+
+      expect(await runWithQuery(query, 'aggregation')).toBe(query);
+    });
+
+    it('does not read the setting when the query has no patterns without mode=', async () => {
+      await runWithQuery('source=test_index | where a = 1', 'aggregation');
+      await runWithQuery('source=test_index | patterns message mode=label', 'aggregation');
+
+      expect(mockCoreStart.http.get).not.toHaveBeenCalledWith(
+        '/api/enhancements/ppl/pattern_mode_settings',
+        expect.anything()
+      );
     });
   });
 
@@ -1094,6 +1394,19 @@ describe('PPLSearchInterceptor', () => {
       'source=test_index | fields age, name',
       'source=test_index |stats count()',
       'source=test_index |   sort   age',
+      // Charting commands emit their own time column -- `timechart` always `@timestamp`, `chart`
+      // whatever its `over` argument was -- which need not be the field the dataset is configured
+      // on. Appending a sort on the dataset's field then fails to resolve.
+      'source=test_index | chart count() over @timestamp by host',
+      'source=test_index | timechart span=1m count() by host',
+      'source=test_index |chart count() over ts by host',
+      'source=test_index |   timechart   count()',
+      // transpose/xyseries/timewrap pivot or aggregate away the dataset time field, and
+      // aggregation-mode patterns does too, so a default sort on that field would fail to resolve.
+      'source=test_index | transpose',
+      'source=test_index | xyseries host bytes clientip',
+      'source=test_index | timechart count() | timewrap 1d',
+      'source=test_index | patterns message mode=aggregation',
     ])('does not append a sort when the query already customizes it: %s', (query) => {
       const result = (pplSearchInterceptor as any).appendDefaultSort({
         language: 'PPL',
@@ -1109,6 +1422,9 @@ describe('PPLSearchInterceptor', () => {
       "source=test_index | where msg = 'took first | head spot'",
       'source=test_index | where id in [source=other | stats count()]',
       'source=test_index | where topic = "x"',
+      // A multi-line bracketed subquery must be fully masked, so an aggregating command inside it
+      // (even aggregation-mode patterns) does not block the outer doc query's default sort.
+      'source=test_index | where id in [\n  source=other | patterns message mode=aggregation\n]',
     ])('appends a sort when command keywords only appear in literals/subqueries: %s', (query) => {
       const result = (pplSearchInterceptor as any).appendDefaultSort({
         language: 'PPL',
@@ -1117,6 +1433,57 @@ describe('PPLSearchInterceptor', () => {
       });
 
       expect(result.query).toBe(`${query} | sort - \`@timestamp\``);
+    });
+
+    // Explicit label-mode patterns keeps document rows and the dataset time field, so the default
+    // sort is still valid and must be appended.
+    it.each([
+      'source=test_index | patterns message mode=label',
+      'source=test_index | patterns message method=brain mode=label new_field=pat',
+      'source=test_index | patterns message MODE = LABEL',
+    ])('appends a sort for explicit label-mode patterns: %s', (query) => {
+      const result = (pplSearchInterceptor as any).appendDefaultSort({
+        language: 'PPL',
+        query,
+        dataset: datasetWithTime,
+      });
+
+      expect(result.query).toBe(`${query} | sort - \`@timestamp\``);
+    });
+
+    // Without an explicit mode, the cluster setting `plugins.ppl.pattern.mode` decides, so the
+    // command may aggregate and drop the time field. The sort is skipped rather than risk
+    // `Field [@timestamp] not found`.
+    it.each([
+      'source=test_index | patterns message',
+      'source=test_index | patterns message method=brain',
+      // mode=label on a later stage doesn't apply to this patterns command
+      'source=test_index | patterns message | eval mode=label',
+    ])('does not append a sort for patterns without an explicit label mode: %s', (query) => {
+      const result = (pplSearchInterceptor as any).appendDefaultSort({
+        language: 'PPL',
+        query,
+        dataset: datasetWithTime,
+      });
+
+      expect(result.query).toBe(query);
+    });
+
+    // With the cluster default known, a patterns without mode= follows it: label keeps document rows
+    // (sort appended), aggregation drops the time field (sort skipped). An explicit mode always wins.
+    it.each([
+      ['source=test_index | patterns message', 'label', true],
+      ['source=test_index | patterns message method=brain', 'label', true],
+      ['source=test_index | patterns message', 'aggregation', false],
+      ['source=test_index | patterns message mode=label', 'aggregation', true],
+      ['source=test_index | patterns message mode=aggregation', 'label', false],
+    ])('for %s with cluster default %s, appends a sort: %s', (query, mode, appends) => {
+      const result = (pplSearchInterceptor as any).appendDefaultSort(
+        { language: 'PPL', query, dataset: datasetWithTime },
+        mode
+      );
+
+      expect(result.query).toBe(appends ? `${query} | sort - \`@timestamp\`` : query);
     });
 
     it('does not append a sort when the dataset has no time field', () => {
@@ -1159,6 +1526,225 @@ describe('PPLSearchInterceptor', () => {
       expect(aggConfig.qs['1']).not.toContain('sort');
       expect(aggConfig.qs['1']).toBe(
         'source=test_index | fields * | stats count() by span(@timestamp, 1h)'
+      );
+    });
+  });
+
+  // The date picker is skipped only when the queried source genuinely lacks the dataset's time
+  // field, decided by asking the cluster for the source's fields (shared with Explore).
+  describe('time filter for a source other than the dataset', () => {
+    const dataset = { type: 'DEFAULT', title: 'logs-a', timeFieldName: '@timestamp' };
+    let getFieldsForWildcard: jest.Mock;
+
+    const build = async (queryString: string) => {
+      const query = { language: 'PPL', query: queryString, dataset };
+      const request: IOpenSearchDashboardsSearchRequest = {
+        params: { body: { query: { queries: [query] } } },
+      };
+      const built = await (pplSearchInterceptor as any).buildQuery(request);
+      return { built, sorted: (pplSearchInterceptor as any).appendDefaultSort(built) };
+    };
+
+    beforeEach(() => {
+      mockIsPPLSearchQuery.mockReturnValue(true);
+      mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('');
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
+      (mockDataService.query.filterManager.getFilters as jest.Mock).mockReturnValue([]);
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: '2023-01-01T00:00:00Z',
+        to: '2023-01-02T00:00:00Z',
+      });
+      (mockDataService.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
+        getType: jest
+          .fn()
+          .mockReturnValue({ languageOverrides: { PPL: { hideDatePicker: true } } }),
+      });
+      getFieldsForWildcard = jest.fn(async ({ pattern }: { pattern: string }) => {
+        if (pattern === 'logs-b') return [{ name: '@timestamp' }, { name: 'host' }];
+        if (pattern === 'lookup') return [{ name: 'key' }, { name: 'value' }];
+        throw new Error(`no such index [${pattern}]`);
+      });
+      (mockDataService.indexPatterns as any).getFieldsForWildcard = getFieldsForWildcard;
+    });
+
+    it('applies the time filter and sort when the other source has the time field', async () => {
+      const { built, sorted } = await build('source=logs-b');
+
+      expect(getFieldsForWildcard).toHaveBeenCalledWith({
+        pattern: 'logs-b',
+        dataSourceId: undefined,
+      });
+      expect(built.query).toBe('source=logs-b | WHERE @timestamp >= "2023-01-01"');
+      expect(built.time_field).toBe('@timestamp');
+      expect(sorted.query).toBe(
+        'source=logs-b | WHERE @timestamp >= "2023-01-01" | sort - `@timestamp`'
+      );
+    });
+
+    it('skips the time filter and sort when the source lacks the time field', async () => {
+      const { built, sorted } = await build('source=lookup | head 5');
+
+      expect(built.query).toBe('source=lookup | head 5');
+      expect(built.time_field).toBeUndefined();
+      expect(mockPPLFilterUtils.getTimeFilter).not.toHaveBeenCalled();
+      expect(sorted.query).toBe('source=lookup | head 5');
+    });
+
+    it('applies the time filter without a lookup when the source matches the dataset', async () => {
+      const { built, sorted } = await build('source=logs-a | fields host');
+
+      expect(getFieldsForWildcard).not.toHaveBeenCalled();
+      expect(built.query).toBe('source=logs-a | WHERE @timestamp >= "2023-01-01" | fields host');
+      // The sort is withheld here by the fields projection, not by the source check.
+      expect(sorted.query).toBe(built.query);
+    });
+
+    it('applies the time filter and sort when the field lookup fails', async () => {
+      const { built, sorted } = await build('source=remote:logs');
+
+      expect(getFieldsForWildcard).toHaveBeenCalled();
+      expect(built.query).toBe('source=remote:logs | WHERE @timestamp >= "2023-01-01"');
+      expect(sorted.query).toBe(
+        'source=remote:logs | WHERE @timestamp >= "2023-01-01" | sort - `@timestamp`'
+      );
+    });
+
+    it('looks each source up once', async () => {
+      await build('source=lookup');
+      await build('source=lookup | stats count() by key');
+      expect(getFieldsForWildcard).toHaveBeenCalledTimes(1);
+    });
+
+    it('still withholds the sort for a lookup source when the time filter is skipped by request', async () => {
+      const query = { language: 'PPL', query: 'source=lookup', dataset };
+      const built = await (pplSearchInterceptor as any).buildQuery({
+        params: { body: { query: { queries: [query] }, skipTimeFilter: true } },
+      });
+      expect((pplSearchInterceptor as any).appendDefaultSort(built).query).toBe('source=lookup');
+    });
+  });
+
+  // multisearch and union read datasets of their own: the time filter goes into each of them, so
+  // the query returns what the same query with that filter written in each subsearch returns.
+  describe('time filter for multisearch and union', () => {
+    const dataset = { type: 'DEFAULT', title: 'logs-a', timeFieldName: '@timestamp' };
+    const TIME = 'WHERE @timestamp >= "2023-01-01"';
+    let getFieldsForWildcard: jest.Mock;
+
+    const build = async (queryString: string, body: Record<string, unknown> = {}) => {
+      const query = { language: 'PPL', query: queryString, dataset };
+      const built = await (pplSearchInterceptor as any).buildQuery({
+        params: { body: { query: { queries: [query] }, ...body } },
+      });
+      return { built, sorted: (pplSearchInterceptor as any).appendDefaultSort(built) };
+    };
+
+    beforeEach(() => {
+      mockIsPPLSearchQuery.mockImplementation(
+        jest.requireActual('../../common/utils').isPPLSearchQuery
+      );
+      // A dashboard filter, to check it stays limited to search queries.
+      mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('WHERE status = 500');
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
+      (mockDataService.query.filterManager.getFilters as jest.Mock).mockReturnValue([]);
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: '2023-01-01T00:00:00Z',
+        to: '2023-01-02T00:00:00Z',
+      });
+      (mockDataService.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
+        getType: jest
+          .fn()
+          .mockReturnValue({ languageOverrides: { PPL: { hideDatePicker: true } } }),
+      });
+      getFieldsForWildcard = jest.fn(async ({ pattern }: { pattern: string }) => {
+        if (pattern === 'logs-b') return [{ name: '@timestamp' }];
+        if (pattern === 'lookup') return [{ name: 'key' }];
+        throw new Error(`no such index [${pattern}]`);
+      });
+      (mockDataService.indexPatterns as any).getFieldsForWildcard = getFieldsForWildcard;
+    });
+
+    it('filters every multisearch subsearch before its own commands, without sort or hint', async () => {
+      const { built, sorted } = await build(
+        'multisearch [search source=logs-a | head 100] [search source=logs-b | stats count()] | head 10'
+      );
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME} | head 100] [search source=logs-b | ${TIME} | stats count()] | head 10`
+      );
+      // The engine narrows only the outermost source, which a multisearch does not have.
+      expect(built.time_field).toBeUndefined();
+      expect(built.start_time).toBeUndefined();
+      expect(sorted.query).toBe(built.query);
+    });
+
+    it('filters union subsearches and bare dataset names', async () => {
+      const { built } = await build('union maxout=50 logs-a, [search source=logs-b] | head 10');
+
+      expect(built.query).toBe(
+        `union maxout=50 [search source=logs-a | ${TIME}], [search source=logs-b | ${TIME}] | head 10`
+      );
+    });
+
+    it('leaves only the datasets that lack the time field unfiltered', async () => {
+      const { built } = await build('multisearch [search source=logs-a] [search source=lookup]');
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME}] [search source=lookup]`
+      );
+      expect(getFieldsForWildcard).toHaveBeenCalledWith({
+        pattern: 'lookup',
+        dataSourceId: undefined,
+      });
+    });
+
+    it('checks a dataset the pattern covers too, so a covered lookup index stays unfiltered', async () => {
+      (getFieldsForWildcard as jest.Mock).mockImplementation(
+        async ({ pattern }: { pattern: string }) =>
+          pattern === 'logs-a-lookup' ? [{ name: 'key' }] : [{ name: '@timestamp' }]
+      );
+      const coveredDataset = { ...dataset, title: 'logs-a*' };
+      const query = {
+        language: 'PPL',
+        query: 'multisearch [search source=logs-a] [search source=logs-a-lookup]',
+        dataset: coveredDataset,
+      };
+      const built = await (pplSearchInterceptor as any).buildQuery({
+        params: { body: { query: { queries: [query] } } },
+      });
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME}] [search source=logs-a-lookup]`
+      );
+      expect(getFieldsForWildcard).toHaveBeenCalledWith({
+        pattern: 'logs-a-lookup',
+        dataSourceId: undefined,
+      });
+    });
+
+    it('does not filter when the request skips the time filter', async () => {
+      const { built } = await build('multisearch [search source=logs-a] [search source=logs-b]', {
+        skipTimeFilter: true,
+      });
+
+      expect(built.query).toBe('multisearch [search source=logs-a] [search source=logs-b]');
+    });
+
+    it('applies the time filter to the other forms of the search command', async () => {
+      expect((await build('index=logs-a | head 1')).built.query).toBe(
+        `index=logs-a | ${TIME} | WHERE status = 500 | head 1`
+      );
+      expect((await build("search level='ERROR' source=logs-a | head 1")).built.query).toBe(
+        `search level='ERROR' source=logs-a | ${TIME} | WHERE status = 500 | head 1`
+      );
+      expect((await build('/* note */ source=logs-a')).built.query).toBe(
+        `/* note */ source=logs-a | ${TIME} | WHERE status = 500`
+      );
+    });
+
+    it('does not split a search query on a pipe inside a string', async () => {
+      expect((await build("source=logs-a | where msg = 'a|b'")).built.query).toBe(
+        `source=logs-a | ${TIME} | WHERE status = 500 | where msg = 'a|b'`
       );
     });
   });

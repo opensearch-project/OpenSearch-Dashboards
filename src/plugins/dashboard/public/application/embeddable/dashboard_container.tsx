@@ -31,7 +31,8 @@
 import './_dashboard_container.scss';
 
 import { isEqual } from 'lodash';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
+import { distinctUntilChanged, map } from 'rxjs/operators';
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { I18nProvider } from '@osd/i18n/react';
@@ -70,6 +71,8 @@ import {
 } from '../../../../opensearch_dashboards_react/public';
 import { PLACEHOLDER_EMBEDDABLE } from './placeholder';
 import { PanelPlacementMethod, IPanelPlacementArgs } from './panel/dashboard_panel_placement';
+import { DashboardLayout } from '../../../common';
+import { removeMemberFromLayout, getCollapsedMemberIds } from './section_layout_utils';
 
 export interface DashboardContainerInput extends ContainerInput {
   viewMode: ViewMode;
@@ -89,6 +92,7 @@ export interface DashboardContainerInput extends ContainerInput {
   };
   isEmptyState?: boolean;
   variables?: Variable[];
+  layout?: DashboardLayout;
 }
 
 interface IndexSignature {
@@ -103,6 +107,7 @@ export interface InheritedChildInput extends IndexSignature {
   viewMode: ViewMode;
   hidePanelTitles?: boolean;
   useSharedCrosshair?: boolean;
+  isVisible?: boolean;
   id: string;
 }
 
@@ -120,6 +125,7 @@ export interface DashboardContainerOptions {
   initialVariables?: Variable[];
   savedObjects?: CoreStart['savedObjects'];
   telemetry?: CoreStart['telemetry'];
+  allowDashboardSections?: boolean;
 }
 
 export type DashboardReactContextValue =
@@ -137,6 +143,9 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
   private readonly logos: Logos;
   private root?: Root;
   private variableSubscriptions: Subscription[] = [];
+  private readonly variableReload$ = new Subject<void>();
+  // Transient context passed through the visualization editor.
+  private pendingCreateSectionId?: string;
   public readonly variableService: VariableService;
   public readonly variableInterpolationService: IVariableInterpolationService;
 
@@ -172,10 +181,6 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
 
     this.variableService.setInterpolationService(this.variableInterpolationService);
 
-    if (initialInput.variables && initialInput.variables.length > 0) {
-      this.variableService.refreshAllVariableOptions();
-    }
-
     // Subscribe to variable changes and update container input
     // Use getVariablesWithoutState$() to get pure Variables (no runtime state)
     this.variableSubscriptions.push(
@@ -190,6 +195,21 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
       })
     );
 
+    // Variable values can also change from the dashboard URL without remounting the
+    // container (a link to the same dashboard, browser back/forward).
+    this.variableSubscriptions.push(
+      this.getInput$()
+        .pipe(
+          map((input) => input.variables),
+          distinctUntilChanged(isEqual)
+        )
+        .subscribe((variables) => {
+          if (variables) {
+            this.variableService.applyCurrentValues(variables);
+          }
+        })
+    );
+
     // Subscribe to container input changes to update VariableService dashboardId
     this.variableSubscriptions.push(
       this.getInput$().subscribe((input) => {
@@ -200,36 +220,33 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
       })
     );
 
-    this.initVariableRefreshSubscription();
+    this.startVariableRefreshScheduler();
   }
 
-  private initVariableRefreshSubscription() {
-    let prevTimeRange = this.getInput().timeRange;
-    let prevReloadTime = this.getInput().lastReloadRequestTime;
+  private startVariableRefreshScheduler() {
+    const input$ = this.getInput$();
+    const stop = this.variableService.startRefreshScheduler({
+      // input$ replays the current input, so the first value is the initial time range.
+      time$: input$.pipe(
+        map((input) => input.timeRange),
+        distinctUntilChanged(isEqual)
+      ),
+      // See reload(): covers the Refresh button and lastReloadRequestTime changes.
+      reload$: this.variableReload$,
+    });
+    this.variableSubscriptions.push(new Subscription(stop));
+  }
 
-    this.variableSubscriptions.push(
-      this.getInput$().subscribe((input) => {
-        const variables = this.variableService.getVariables();
-        const hasQueryVariables = variables.some((v) => v.type === 'query');
-        if (!hasQueryVariables) return;
-
-        const timeRangeChanged = !isEqual(input.timeRange, prevTimeRange);
-        const reloadTriggered = input.lastReloadRequestTime !== prevReloadTime;
-
-        if (timeRangeChanged || reloadTriggered) {
-          prevTimeRange = input.timeRange;
-          prevReloadTime = input.lastReloadRequestTime;
-
-          if (reloadTriggered) {
-            // Manual reload: refresh all variables
-            this.variableService.refreshAllVariableOptions();
-          } else if (timeRangeChanged) {
-            // Only time range changed: refresh only time-filtered variables
-            this.variableService.refreshTimeFilteredVariableOptions();
-          }
-        }
-      })
-    );
+  // Keep section membership consistent when a panel is deleted.
+  public removeEmbeddable(embeddableId: string) {
+    super.removeEmbeddable(embeddableId);
+    const layout = this.input.layout;
+    if (layout?.type === 'SectionLayout') {
+      const items = removeMemberFromLayout(layout.items, embeddableId);
+      if (!isEqual(items, layout.items)) {
+        this.updateInput({ layout: { type: 'SectionLayout', items } });
+      }
+    }
   }
 
   protected createNewPanelState<
@@ -267,12 +284,62 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
       placementMethod,
       placementArgs
     );
-    this.updateInput({
-      panels: {
-        ...this.input.panels,
-        [placeholderPanelState.explicitInput.id]: placeholderPanelState,
-      },
-    });
+    const placeholderId = placeholderPanelState.explicitInput.id;
+
+    const sectionId =
+      placementArgs && 'sectionId' in placementArgs ? (placementArgs as any).sectionId : undefined;
+    const layout = this.input.layout;
+    const useSection =
+      Boolean(sectionId) &&
+      Boolean(this.options.allowDashboardSections) &&
+      layout?.type === 'SectionLayout' &&
+      layout.items.some((section) => section.id === sectionId);
+
+    if (useSection) {
+      const targetSection = layout!.items.find((s) => s.id === sectionId)!;
+
+      // Placement runs independently in the flat and section-relative grids.
+      // Read back every member because placePanelBeside may shift siblings.
+      const sectionPanels: { [key: string]: DashboardPanelState } = {};
+      targetSection.members.forEach((m) => {
+        sectionPanels[m.idRef] = {
+          gridData: { ...m.gridData, i: m.idRef },
+          explicitInput: { id: m.idRef },
+        } as DashboardPanelState;
+      });
+      const slot = placementMethod
+        ? placementMethod({ ...(placementArgs as any), currentPanels: sectionPanels })
+        : placeholderPanelState.gridData;
+
+      const newMembers = [
+        ...targetSection.members.map((m) => ({
+          ...m,
+          gridData: {
+            x: sectionPanels[m.idRef].gridData.x,
+            y: sectionPanels[m.idRef].gridData.y,
+            w: sectionPanels[m.idRef].gridData.w,
+            h: sectionPanels[m.idRef].gridData.h,
+          },
+        })),
+        {
+          idRef: placeholderId,
+          type: 'panel' as const,
+          gridData: { x: slot.x, y: slot.y, w: slot.w, h: slot.h },
+        },
+      ];
+      const newItems = layout!.items.map((s: any) =>
+        s.id === sectionId ? { ...s, members: newMembers } : s
+      );
+      this.updateInput({
+        panels: { ...this.input.panels, [placeholderId]: placeholderPanelState },
+        layout: { type: 'SectionLayout', items: newItems },
+      });
+    } else {
+      this.updateInput({
+        panels: { ...this.input.panels, [placeholderId]: placeholderPanelState },
+      });
+    }
+
     newStateComplete.then((newPanelState: Partial<PanelState>) =>
       this.replacePanel(placeholderPanelState, newPanelState)
     );
@@ -286,8 +353,9 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
     // changes. Removing the existing embeddable, and adding a new one is a temporary workaround
     // until the container logic is fixed.
 
+    const previousId = previousPanelState.explicitInput.id;
     const finalPanels = { ...this.input.panels };
-    delete finalPanels[previousPanelState.explicitInput.id];
+    delete finalPanels[previousId];
     const newPanelId = newPanelState.explicitInput?.id ? newPanelState.explicitInput.id : uuidv4();
     finalPanels[newPanelId] = {
       ...previousPanelState,
@@ -301,9 +369,29 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
         id: newPanelId,
       },
     };
+
+    // Preserve section membership when replacing a panel id.
+    const layout = this.input.layout;
+    const layoutUpdate =
+      layout?.type === 'SectionLayout' &&
+      layout.items.some((section) => section.members.some((m) => m.idRef === previousId))
+        ? {
+            layout: {
+              type: 'SectionLayout' as const,
+              items: layout.items.map((section) => ({
+                ...section,
+                members: section.members.map((member) =>
+                  member.idRef === previousId ? { ...member, idRef: newPanelId } : member
+                ),
+              })),
+            },
+          }
+        : {};
+
     this.updateInput({
       panels: finalPanels,
       lastReloadRequestTime: new Date().getTime(),
+      ...layoutUpdate,
     });
   }
 
@@ -345,6 +433,17 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
     );
   }
 
+  /**
+   * Re-queries the variables along with the panels. The Refresh button calls
+   * this directly, and the embeddable framework calls it when
+   * lastReloadRequestTime changes, so both reach the variables through here.
+   */
+  public reload() {
+    // Undefined if called during the base constructor, before fields are set.
+    this.variableReload$?.next();
+    super.reload();
+  }
+
   public destroy() {
     super.destroy();
     this.variableSubscriptions.forEach((s) => s.unsubscribe());
@@ -372,6 +471,34 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
     return queries;
   }
 
+  /**
+   * Moving a panel between grid renderers unmounts and destroys its embeddable.
+   * Remove and re-add affected panels so the container creates live instances.
+   */
+  public reparentPanels(
+    ids: string[],
+    layout: DashboardLayout,
+    panels?: DashboardContainerInput['panels']
+  ) {
+    const finalPanels = panels ?? this.input.panels;
+    const strippedPanels = { ...this.input.panels };
+    ids.forEach((id) => delete strippedPanels[id]);
+    this.updateInput({ panels: strippedPanels });
+    this.updateInput({ panels: finalPanels, layout });
+  }
+
+  public setPendingCreateSectionContext(sectionId: string) {
+    this.pendingCreateSectionId = sectionId;
+  }
+
+  // Consume the section context once so a later create cannot reuse it.
+  public getStateTransferContainerInfoData(): Record<string, unknown> | undefined {
+    if (!this.options.allowDashboardSections) return undefined;
+    const sectionId = this.pendingCreateSectionId;
+    this.pendingCreateSectionId = undefined;
+    return sectionId ? { sectionId } : undefined;
+  }
+
   protected getInheritedInput(id: string): InheritedChildInput {
     const {
       viewMode,
@@ -381,7 +508,15 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
       hidePanelTitles,
       filters,
       useSharedCrosshair,
+      layout,
     } = this.input;
+    // Members of a collapsed section are not visible. `this.options` may be
+    // undefined here: the base Container constructor emits input (creating
+    // children) before this subclass assigns options.
+    const collapsedMemberIds =
+      this.options?.allowDashboardSections && layout?.type === 'SectionLayout'
+        ? getCollapsedMemberIds(layout.items)
+        : undefined;
     return {
       filters,
       hidePanelTitles,
@@ -390,6 +525,7 @@ export class DashboardContainer extends Container<InheritedChildInput, Dashboard
       timeRange,
       refreshConfig,
       viewMode,
+      isVisible: collapsedMemberIds ? !collapsedMemberIds.has(id) : true,
       id,
     };
   }
