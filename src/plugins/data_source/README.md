@@ -58,6 +58,10 @@ This is intended for deployments where Dashboards itself authenticates users wit
 
 `JWT.enabled` defaults to `false`: enabling it means the user's bearer token is sent to whichever endpoints operators register as data sources, so it must be an explicit decision.
 
+Only headers matching the `Bearer` authorization syntax are forwarded. Other schemes, including Basic authentication, and malformed headers are rejected before a data source request is sent. The token is forwarded unchanged; Dashboards does not validate its signature or claims. Opaque bearer tokens are also accepted, and the data source cluster is responsible for validating them.
+
+Enabling JWT passthrough expands endpoint trust: anyone who can create or modify a data source can choose an endpoint that receives querying users' bearer tokens. Restrict data source management to trusted administrators before enabling this feature. Use HTTPS endpoints to protect tokens in transit; Bearer header validation does not enforce HTTPS or prevent token collection by a malicious endpoint.
+
 #### Cluster-side prerequisites
 
 - The data source cluster's security plugin needs a `jwt` or `openid` authentication domain in its `config.yml` that trusts the same token issuer and signing key as the Dashboards login flow.

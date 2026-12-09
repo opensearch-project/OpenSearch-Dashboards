@@ -164,6 +164,18 @@ export const getJwtAuthorizationHeader = (request?: OpenSearchDashboardsRequest)
     );
   }
 
+  // Enforce the Bearer syntax (RFC 6750) to avoid forwarding Basic credentials or malformed headers.
+  // Token validation belongs to the data source cluster; never include rejected credentials in errors.
+  if (
+    authorization !== authorization.trim() ||
+    !/^Bearer +[a-z0-9._~+\/-]+=*$/i.test(authorization)
+  ) {
+    throw new Error(
+      `Data source auth type '${AuthType.JWT}' requires a valid Bearer 'authorization' header on the ` +
+        `incoming request. Configure OpenSearch Dashboards to authenticate users with a bearer token.`
+    );
+  }
+
   return authorization;
 };
 

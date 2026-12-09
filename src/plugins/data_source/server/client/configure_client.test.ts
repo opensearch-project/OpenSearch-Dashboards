@@ -570,6 +570,93 @@ describe('configureClient', () => {
       ).rejects.toThrow(/requires an 'authorization' header/);
     });
 
+    test('rejects Basic credentials before using or pooling a client', async () => {
+      const addClientToPool = jest.fn();
+
+      await expect(
+        configureClient(
+          {
+            ...dataSourceClientParams,
+            request: requestWithToken('Basic dXNlcjpwYXNzd29yZA=='),
+          },
+          { getClientFromPool: jest.fn(), addClientToPool },
+          jwtEnabledConfig(),
+          logger
+        )
+      ).rejects.toThrow(/requires a valid Bearer 'authorization' header/);
+
+      expect(addClientToPool).not.toHaveBeenCalled();
+      expect(dsClient.child).not.toHaveBeenCalled();
+    });
+
+    test.each(['Basic dXNlcjpwYXNzd29yZA==', 'bare-secret-token'])(
+      'does not include rejected credentials in the error message (%s)',
+      async (authorization) => {
+        await expect(
+          configureClient(
+            { ...dataSourceClientParams, request: requestWithToken(authorization) },
+            clientPoolSetup,
+            jwtEnabledConfig(),
+            logger
+          )
+        ).rejects.toThrow(expect.not.stringContaining(authorization.replace(/^Basic /, '')));
+      }
+    );
+
+    test.each([
+      ['Negotiate a-kerberos-ticket'],
+      ['ApiKey an-api-key'],
+      ['bearer'],
+      ['Bearer    '],
+      ['user-a-token'],
+      ['Bearer token extra'],
+      ['Bearer token\n'],
+      ['Bearer token\r'],
+      [' Bearer token'],
+      ['Bearer token\r\nInjected: header'],
+      ['Bearer\ttoken'],
+      ['Bearer token\u0000'],
+      ['Bearer token\u007f'],
+      ['Bearer token,another-token'],
+    ])('rejects an invalid Bearer authorization header (%s)', async (authorization) => {
+      await expect(
+        configureClient(
+          { ...dataSourceClientParams, request: requestWithToken(authorization) },
+          clientPoolSetup,
+          jwtEnabledConfig(),
+          logger
+        )
+      ).rejects.toThrow(/'authorization' header/);
+    });
+
+    test.each([['bearer user-a-token'], ['BEARER user-a-token'], ['BeArEr user-a-token']])(
+      'accepts the bearer scheme case-insensitively (%s)',
+      async (authorization) => {
+        const client = await configureClient(
+          { ...dataSourceClientParams, request: requestWithToken(authorization) },
+          clientPoolSetup,
+          jwtEnabledConfig(),
+          logger
+        );
+
+        expect(client).toBe(dsClient.child.mock.results[0].value);
+        expect(dsClient.child).toHaveBeenCalledWith({ headers: { authorization } });
+      }
+    );
+
+    test('forwards an opaque bearer token that is not a jwt', async () => {
+      const authorization = 'Bearer 8f2a9c1e-not-a-jwt';
+
+      await configureClient(
+        { ...dataSourceClientParams, request: requestWithToken(authorization) },
+        clientPoolSetup,
+        jwtEnabledConfig(),
+        logger
+      );
+
+      expect(dsClient.child).toHaveBeenCalledWith({ headers: { authorization } });
+    });
+
     test('throws when the jwt auth type is disabled, neutralising already-saved data sources', async () => {
       await expect(
         configureClient(

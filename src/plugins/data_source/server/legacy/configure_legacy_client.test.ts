@@ -562,6 +562,77 @@ describe('configureLegacyClient', () => {
       expect(clientPoolSetup.addClientToPool).not.toHaveBeenCalled();
     });
 
+    test('rejects Basic credentials before using or pooling a client', async () => {
+      await expect(
+        configureLegacyClient(
+          { ...dataSourceClientParams, request: requestWithToken('Basic dXNlcjpwYXNzd29yZA==') },
+          callApiParams,
+          clientPoolSetup,
+          jwtEnabledConfig(),
+          logger
+        )
+      ).rejects.toThrow(/requires a valid Bearer 'authorization' header/);
+
+      expect(mockOpenSearchClientInstance.ping).not.toHaveBeenCalled();
+      expect(clientPoolSetup.addClientToPool).not.toHaveBeenCalled();
+    });
+
+    test.each(['Basic dXNlcjpwYXNzd29yZA==', 'bare-secret-token'])(
+      'does not include rejected credentials in the error message (%s)',
+      async (authorization) => {
+        await expect(
+          configureLegacyClient(
+            { ...dataSourceClientParams, request: requestWithToken(authorization) },
+            callApiParams,
+            clientPoolSetup,
+            jwtEnabledConfig(),
+            logger
+          )
+        ).rejects.toThrow(expect.not.stringContaining(authorization.replace(/^Basic /, '')));
+      }
+    );
+
+    test.each([
+      ['Negotiate a-kerberos-ticket'],
+      ['ApiKey an-api-key'],
+      ['bearer'],
+      ['Bearer    '],
+      ['user-a-token'],
+      ['Bearer token extra'],
+      ['Bearer token\n'],
+      ['Bearer token\r'],
+      [' Bearer token'],
+      ['Bearer token\r\nInjected: header'],
+      ['Bearer\ttoken'],
+      ['Bearer token\u0000'],
+      ['Bearer token\u007f'],
+      ['Bearer token,another-token'],
+    ])('rejects an invalid Bearer authorization header (%s)', async (authorization) => {
+      await expect(
+        configureLegacyClient(
+          { ...dataSourceClientParams, request: requestWithToken(authorization) },
+          callApiParams,
+          clientPoolSetup,
+          jwtEnabledConfig(),
+          logger
+        )
+      ).rejects.toThrow(/'authorization' header/);
+    });
+
+    test('accepts the bearer scheme case-insensitively', async () => {
+      await configureLegacyClient(
+        { ...dataSourceClientParams, request: requestWithToken('bEaReR user-a-token') },
+        callApiParams,
+        clientPoolSetup,
+        jwtEnabledConfig(),
+        logger
+      );
+
+      expect(mockOpenSearchClientInstance.ping).toHaveBeenLastCalledWith({
+        headers: { authorization: 'bEaReR user-a-token' },
+      });
+    });
+
     test('throws when the jwt auth type is disabled, neutralising already-saved data sources', async () => {
       await expect(
         configureLegacyClient(
