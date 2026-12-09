@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PPLBuilder } from './ppl_builder';
 import { TRACES_PROFILE } from './profile';
 import { emptyState } from './types';
@@ -96,11 +96,11 @@ jest.mock('./use_field_data', () => ({
   }),
 }));
 
-const renderProfiled = () => {
+const renderProfiled = (initialState = emptyState()) => {
   const onQueryChange = jest.fn();
   const utils = render(
     <PPLBuilder
-      initialState={emptyState()}
+      initialState={initialState}
       onQueryChange={onQueryChange}
       profile={TRACES_PROFILE}
     />
@@ -185,22 +185,73 @@ describe('PPLBuilder with a traces profile', () => {
   });
 
   describe('quick filters', () => {
-    it('adds a quick filter as an ordinary filter', () => {
+    it('adds a quick filter as one chip with its name, not a chip for each condition', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
       expect(lastQuery()).toContain('`durationInNanos`');
-      expect(screen.getByTestId('pplBuilderFilterChip-0')).toBeInTheDocument();
+      expect(screen.getByTestId('pplBuilderQuickChip-slow')).toHaveTextContent('Slower than 1s');
+      expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
     });
 
-    it('checks a quick filter that is in the query, and takes it out when picked again', () => {
+    it('checks a quick filter that is in the query, and takes it out from its chip', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
-      expect(screen.queryAllByTestId('pplBuilderFilterChip-0')).toHaveLength(1);
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
-      expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('pplBuilderQuickChip-slow')).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('pplBuilderQuickChipRemove-slow'));
+      expect(screen.queryByTestId('pplBuilderQuickChip-slow')).not.toBeInTheDocument();
       expect(lastQuery()).toBe('');
+    });
+
+    it('changes the value of a quick filter from its chip, and it stays the same quick filter', () => {
+      const { lastQuery } = renderProfiled();
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickChipLabel-slow'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickChipOption-slow-2000000000'));
+      expect(lastQuery()).toContain('`durationInNanos` >= 2000000000');
+      expect(screen.getByTestId('pplBuilderQuickChip-slow')).toHaveTextContent('Slower than 2s');
+      // Still on in the menu, and picking it takes it out whatever its value.
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      expect(lastQuery()).toBe('');
+    });
+
+    it('leaves a duration range as an ordinary filter, not "slower than"', () => {
+      renderProfiled({
+        ...emptyState(),
+        filters: [
+          {
+            id: 'f1',
+            field: 'durationInNanos',
+            operator: 'is_between',
+            values: ['1000000000', '5000000000'],
+          },
+        ],
+      });
+      expect(screen.queryByTestId('pplBuilderQuickChip-slow')).not.toBeInTheDocument();
+      expect(screen.getByTestId('pplBuilderFilterChip-0')).toBeInTheDocument();
+    });
+
+    it('says what the quick filter means and the query it writes when hovered', async () => {
+      renderProfiled();
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.mouseOver(screen.getByTestId('pplBuilderQuickChipLabel-slow'));
+      await waitFor(() => expect(document.querySelector('.plqQuickTooltip')).not.toBeNull());
+      const tooltip = document.querySelector('.plqQuickTooltip') as HTMLElement;
+      expect(tooltip).toHaveTextContent('Duration ≥ 1s');
+      expect(tooltip).toHaveTextContent('`durationInNanos` >= 1000000000');
+    });
+
+    it("does not show a pinned dropdown's value as a Where chip", () => {
+      renderProfiled({
+        ...emptyState(),
+        filters: [{ id: 'p', field: 'status.code', operator: 'is', values: ['2'] }],
+      });
+      expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
     });
 
     it('takes a filter out when it is picked again, rather than adding it twice', () => {
@@ -258,15 +309,13 @@ describe('PPLBuilder with a traces profile', () => {
       const { lastQuery } = renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-clientErrors'));
-      expect(screen.getByTestId('pplBuilderFilterChip-0')).toHaveTextContent(
-        'HTTP status code (any of 2 names)'
-      );
+      expect(screen.getByTestId('pplBuilderQuickChip-clientErrors')).toBeInTheDocument();
       expect(lastQuery()).toContain(
         '(`attributes.http.status_code` >= 400 AND `attributes.http.status_code` < 500) OR ('
       );
       // Nothing was written into the search box.
       expect(screen.getByTestId('pplBuilderSearchBoxInput')).toHaveValue('');
-      fireEvent.click(screen.getByTestId('pplBuilderRemoveFilter-0'));
+      fireEvent.click(screen.getByTestId('pplBuilderQuickChipRemove-clientErrors'));
       expect(lastQuery()).toBe('');
     });
 
@@ -277,14 +326,16 @@ describe('PPLBuilder with a traces profile', () => {
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-clientErrors'));
       expect(lastQuery()).toContain('`attributes.http.status_code` >= 400');
       expect(lastQuery()).not.toContain(' OR ');
-      expect(screen.getByTestId('pplBuilderFilterChip-0')).not.toHaveTextContent('any of');
+      expect(screen.getByTestId('pplBuilderQuickChip-clientErrors')).not.toHaveTextContent(
+        'any of'
+      );
     });
 
     it('lets 4xx and 5xx be asked for together', () => {
       renderProfiled();
       openQuickFilters();
       fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-httpErrors'));
-      expect(screen.getByTestId('pplBuilderFilterChip-0')).toBeInTheDocument();
+      expect(screen.getByTestId('pplBuilderQuickChip-httpErrors')).toBeInTheDocument();
     });
   });
 
@@ -359,10 +410,22 @@ describe('PPLBuilder with a traces profile', () => {
   });
 
   describe('a duration filter', () => {
+    // A range with both bounds set is a filter of its own, with the range inputs.
+    const durationRange = () =>
+      renderProfiled({
+        ...emptyState(),
+        filters: [
+          {
+            id: 'd',
+            field: 'durationInNanos',
+            operator: 'is_between',
+            values: ['1000000000', '5000000000'],
+          },
+        ],
+      });
+
     it('takes a threshold in the unit people use and keeps nanoseconds', () => {
-      const { lastQuery } = renderProfiled();
-      openQuickFilters();
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      const { lastQuery } = durationRange();
       const from = screen.getByTestId('pplBuilderFilterRangeFrom-0');
       expect(from).toHaveValue('1s');
       fireEvent.change(from, { target: { value: '250ms' } });
@@ -372,9 +435,7 @@ describe('PPLBuilder with a traces profile', () => {
     });
 
     it('rejects text that is not a duration, and keeps the last good value', () => {
-      const { lastQuery } = renderProfiled();
-      openQuickFilters();
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      const { lastQuery } = durationRange();
       const from = screen.getByTestId('pplBuilderFilterRangeFrom-0');
       fireEvent.change(from, { target: { value: 'fast' } });
       fireEvent.blur(from);
@@ -383,9 +444,7 @@ describe('PPLBuilder with a traces profile', () => {
     });
 
     it('commits on Enter, and an emptied bound leaves the range open', () => {
-      const { lastQuery } = renderProfiled();
-      openQuickFilters();
-      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      const { lastQuery } = durationRange();
       const to = screen.getByTestId('pplBuilderFilterRangeTo-0');
       fireEvent.change(to, { target: { value: '2' } });
       fireEvent.keyDown(to, { key: 'Enter' });

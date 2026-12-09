@@ -68,6 +68,7 @@ export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   return (
     <SearchPopoverMenu
       options={options}
+      title={i18n.translate('explore.pplBuilder.measureTitle', { defaultMessage: 'Measure' })}
       searchPlaceholder={i18n.translate('explore.pplBuilder.searchAggregations', {
         defaultMessage: 'Search aggregations…',
       })}

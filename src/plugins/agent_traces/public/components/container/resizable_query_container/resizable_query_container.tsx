@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { EuiResizableContainer } from '@elastic/eui';
 import {
@@ -19,11 +19,12 @@ const QUERY_PANEL_EDITOR_LINE_PX = 42;
 // One-row widgets bar (estimated ~30px) + editor line, used until the bar is measured.
 const QUERY_PANEL_SINGLE_LINE_PX = 30 + QUERY_PANEL_EDITOR_LINE_PX;
 // The panel never shrinks below one line of the query, so its drag handle stays easy to grab.
-const QUERY_PANEL_MIN_SIZE = `${QUERY_PANEL_SINGLE_LINE_PX}px`;
 const QUERY_PANEL_MAX_PCT = 72;
 const GENERATED_QUERY_SELECTOR = '.agentTracesQueryPanelGeneratedQuery';
 const WIDGETS_ROW_SELECTOR = '.agentTracesQueryPanelWidgets';
 const RESIZABLE_CONTAINER_SELECTOR = '.agentTracesResizableQueryContainer';
+// The status line under the query (language, state, Inspect query), when the page has one.
+const STATUS_FOOTER_SELECTOR = '.exploreQueryStatus';
 const QUERY_PANEL_HEIGHT_PROPERTY = '--agent-traces-query-panel-height';
 
 // Initial size as a viewport percentage so the panel fits its target height on
@@ -67,6 +68,10 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
   // The CSS pixel basis is present on the first render. EUI still tracks
   // percentages for dragging, but those percentages never drive the rendered
   // panel height or require the panels to be re-registered after mount.
+  // The status line under the query takes room of its own, so the panel never shrinks below it and
+  // one line of the query: with it squeezed shut, the line would scroll out of view.
+  const [footerPx, setFooterPx] = useState(0);
+  const minPx = QUERY_PANEL_SINGLE_LINE_PX + footerPx;
   const userBasePxRef = useRef<number>(QUERY_PANEL_SINGLE_LINE_PX);
   const barPxRef = useRef<number>(0);
   const userResizedRef = useRef<boolean>(false);
@@ -95,15 +100,12 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
         containerEl.getBoundingClientRect().height || containerEl.clientHeight;
       const nextPx =
         containerHeight > 0
-          ? Math.min(
-              Math.max(targetPx, QUERY_PANEL_SINGLE_LINE_PX),
-              (QUERY_PANEL_MAX_PCT / 100) * containerHeight
-            )
+          ? Math.min(Math.max(targetPx, minPx), (QUERY_PANEL_MAX_PCT / 100) * containerHeight)
           : targetPx;
       containerEl.style.setProperty(QUERY_PANEL_HEIGHT_PROPERTY, `${nextPx}px`);
       dispatchResize();
     },
-    [dispatchResize]
+    [dispatchResize, minPx]
   );
 
   // EUI reports the requested drag size as a percentage of the full container.
@@ -124,6 +126,29 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
     },
     [applyPanelHeight]
   );
+
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    let footerEl: HTMLElement | null = null;
+    const measure = () => setFooterPx(Math.ceil(footerEl?.getBoundingClientRect().height ?? 0));
+    const resizeObserver = new ResizeObserver(measure);
+    const follow = () => {
+      const current = inner.querySelector<HTMLElement>(STATUS_FOOTER_SELECTOR);
+      if (current === footerEl) return;
+      if (footerEl) resizeObserver.unobserve(footerEl);
+      footerEl = current;
+      if (footerEl) resizeObserver.observe(footerEl);
+      measure();
+    };
+    follow();
+    const mutationObserver = new MutationObserver(follow);
+    mutationObserver.observe(inner, { childList: true, subtree: true });
+    return () => {
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, []);
 
   // Switching between the builder and the code editor starts again from that mode's default
   // height, instead of carrying over a drag made in the other one.
@@ -148,7 +173,10 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       if (userResizedRef.current || !widgetsEl) return;
       const widgetsPx = Math.max(widgetsEl.scrollHeight, widgetsEl.getBoundingClientRect().height);
       if (widgetsPx < 1) return;
-      const naturalPx = Math.ceil(widgetsPx + QUERY_PANEL_EDITOR_LINE_PX);
+      const footerHeight =
+        inner.querySelector<HTMLElement>(STATUS_FOOTER_SELECTOR)?.getBoundingClientRect().height ??
+        0;
+      const naturalPx = Math.ceil(widgetsPx + QUERY_PANEL_EDITOR_LINE_PX + footerHeight);
       if (Math.abs(naturalPx - userBasePxRef.current) < 1) return;
       userBasePxRef.current = naturalPx;
       applyPanelHeight(userBasePxRef.current + barPxRef.current);
@@ -182,7 +210,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
     innerRef,
     active: builderActive,
     collapsed: builderCollapsed,
-    floorPx: QUERY_PANEL_SINGLE_LINE_PX,
+    floorPx: minPx,
     basePxRef: userBasePxRef,
     userResizedRef,
     barPxRef,
@@ -231,7 +259,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
           <EuiResizablePanel
             id="queryPanel"
             initialSize={initialSize}
-            minSize={QUERY_PANEL_MIN_SIZE}
+            minSize={`${minPx}px`}
             paddingSize="none"
             className="agentTracesResizableQueryContainer__queryPanel"
             wrapperProps={{ className: 'agentTracesResizableQueryContainer__queryPanelWrapper' }}

@@ -229,30 +229,6 @@ const traceTestSuite = () => {
         verifyMonacoEditorContent('`status.code` = 2');
       });
 
-      it('collapses to a summary after a run, and opens again when the summary is clicked', () => {
-        switchToBuilder();
-        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
-        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
-        cy.get('body').type('{esc}');
-        cy.getElementByTestId('exploreQueryExecutionButton').click();
-        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible');
-        cy.getElementByTestId('pplBuilderSummaryWhere').should('contain.text', 'Error');
-        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
-        cy.getElementByTestId('pplBuilderCollapsed').should('not.exist');
-        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Error');
-      });
-
-      it('clears every row with Clear all', () => {
-        switchToBuilder();
-        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
-        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
-        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
-        cy.get('body').type('{esc}');
-        cy.getElementByTestId('pplBuilderClearAll').should('not.be.disabled').click();
-        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Any');
-        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
-      });
-
       // Picks the first value a pinned dropdown offers, and returns its text.
       const pickFirstPinnedValue = (id) => {
         cy.getElementByTestId(`pplBuilderPinnedButton-${id}`).click();
@@ -345,7 +321,9 @@ const traceTestSuite = () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();
         cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
-        cy.getElementByTestId('pplBuilderFilterChip-0').should('be.visible');
+        // One chip with the preset's name; the conditions it writes get no chips of their own.
+        cy.getElementByTestId('pplBuilderQuickChip-serverErrors').should('be.visible');
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
         // It is an ordinary filter on the HTTP status: 500 up to, not including, 600.
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         verifyMonacoEditorContent('>= 500');
@@ -353,7 +331,7 @@ const traceTestSuite = () => {
         switchToBuilder();
         cy.getElementByTestId('pplBuilderQuickFilters').click();
         cy.getElementByTestId('pplBuilderQuickFilterOption-serverErrors').click();
-        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderQuickChip-serverErrors').should('not.exist');
       });
 
       it('offers latency metrics and groups them by service', () => {
@@ -398,7 +376,7 @@ const traceTestSuite = () => {
 
         // The run folded the builder to its summary: open it, then drop the aggregation, which
         // brings the Spans tab and its charts back.
-        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible').click();
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.getElementByTestId('exploreQueryExecutionButton').click();
         cy.getElementByTestId('exploreTabs')

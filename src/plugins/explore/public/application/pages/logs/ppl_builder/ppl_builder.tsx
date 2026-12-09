@@ -14,7 +14,9 @@ import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards
 import { ExploreServices } from '../../../../types';
 import { createHistogramConfigs } from '../../../../components/chart/utils';
 import type { SourceTypeVisualBuilder } from '../../../../services/source_type_registry';
-import { createBuilderReducer, sortableColumns } from './build_ppl';
+import { compileWhereFilter, createBuilderReducer, sortableColumns } from './build_ppl';
+import { formatNanosAsDuration } from './duration_units';
+import type { QuickFilterChipProps } from './quick_filter_chip';
 import {
   VisualBuilderContext,
   defaultAggregationFor,
@@ -36,6 +38,7 @@ import {
   alternateFieldNames,
   applyScope,
   isPresetActive,
+  presetFilters,
   isScopeFilter,
   isStructuralActive,
   localizeProfile,
@@ -83,6 +86,8 @@ interface PPLBuilderProps {
   /** Shows the query as two lines (after a run) instead of the builder; anywhere in it opens it. */
   collapsed?: boolean;
   onExpand?: () => void;
+  /** Esc folds the builder back to its summary, after it was opened from there with nothing changed. */
+  onFoldBack?: () => void;
 }
 
 const CHART_BAR_TARGET = 15;
@@ -97,6 +102,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
   profile,
   collapsed = false,
   onExpand,
+  onFoldBack,
 }) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { dataset: contextDataset } = useDatasetContext();
@@ -286,8 +292,16 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         e.preventDefault();
         onRun?.();
       }
+      // Esc closes an open menu first; with none open it folds the builder back.
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !document.querySelector('.euiPopover__panel-isOpen')
+      ) {
+        onFoldBack?.();
+      }
     },
-    [onRun]
+    [onRun, onFoldBack]
   );
 
   const activeScopes = useMemo(
@@ -356,6 +370,58 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
     },
     [scopeGroups]
   );
+  // The quick filters that are on, one chip each in the Where line. Their conditions get no chips of
+  // their own, and a value they can change (a duration) is set from the chip.
+  const quickChips = useMemo<QuickFilterChipProps[]>(
+    () =>
+      quickFilters
+        .filter((resolved) => resolved.active)
+        .map((resolved) => {
+          const matched = presetFilters(state.filters, resolved);
+          const edit = resolved.preset.valueEdit;
+          const first = matched[0];
+          const current = edit && first ? first.values[edit.valueIndex] : undefined;
+          const valueLabel =
+            current === undefined
+              ? ''
+              : (edit?.options.find((option) => option.value === current)?.label ??
+                (durationFields.has(first.field) ? formatNanosAsDuration(current) : current));
+          return {
+            id: resolved.preset.id,
+            filterIds: matched.map((filter) => filter.id),
+            label: edit ? edit.chipLabel.replace('{value}', valueLabel) : resolved.preset.label,
+            description: resolved.preset.description,
+            queryText: matched
+              .map((filter) => compileWhereFilter(filter, getFieldType))
+              .filter(Boolean)
+              .join(' AND '),
+            valueEdit:
+              edit && first
+                ? {
+                    title: edit.title,
+                    options: edit.options,
+                    selected: current,
+                    onSelect: (value: string) => {
+                      const values = [...first.values];
+                      values[edit.valueIndex] = value;
+                      dispatch({
+                        type: 'SET_FILTER',
+                        index: stateRef.current.filters.findIndex(({ id }) => id === first.id),
+                        filter: { values },
+                      });
+                    },
+                  }
+                : undefined,
+            onRemove: () => onToggleQuickFilter(resolved),
+          };
+        }),
+    [quickFilters, state.filters, durationFields, onToggleQuickFilter, getFieldType]
+  );
+  const quickChipFilterIds = useMemo(
+    () => new Set(quickChips.flatMap((chip) => chip.filterIds)),
+    [quickChips]
+  );
+
   const onAddMeasure = useCallback(
     (agg: Partial<Aggregation>) => dispatch({ type: 'ADD_AGGREGATION', agg }),
     []
@@ -383,6 +449,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         state,
         fieldLabel: fieldLabeler,
         measureLabel: (alias) => (alias ? measureLabels[alias] : undefined),
+        // A quick filter is said by its name, not by the conditions it writes.
+        quickFilters: quickChips.map((chip) => chip.label),
         scopes: [
           ...scopeGroups.flatMap((group, index) => {
             const active = group.scopes.find((scope) => scope.id === activeScopes[index]);
@@ -398,7 +466,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             pinned.options?.find((option) => option.value === value)?.label ?? value;
           return values.length ? [{ label: pinned.label, values: values.map(label) }] : [];
         }),
-        isShownElsewhere: (filter) => (localized ? isControlledFilter(filter) : false),
+        isShownElsewhere: (filter) =>
+          quickChipFilterIds.has(filter.id) || (localized ? isControlledFilter(filter) : false),
         durationFields,
         aggregationColumn: language.aggregationColumn,
         everything:
@@ -419,6 +488,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       isControlledFilter,
       durationFields,
       language,
+      quickChips,
+      quickChipFilterIds,
     ]
   );
 
@@ -524,7 +595,12 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             isUntypedSourceField={isUntypedSourceField}
             getValues={getValues}
             dispatch={dispatch}
-            isHidden={localized ? isControlledFilter : undefined}
+            quickChips={quickChips}
+            isHidden={
+              localized
+                ? (filter) => isControlledFilter(filter) || quickChipFilterIds.has(filter.id)
+                : undefined
+            }
           />
         </RowLine>
       </LabeledRow>
@@ -644,7 +720,20 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         }
       }}
     >
-      {collapsed && onExpand ? <CollapsedSummary summary={summary} onExpand={onExpand} /> : rows}
+      {collapsed && onExpand ? (
+        <CollapsedSummary
+          summary={summary}
+          everything={
+            localized?.summary?.everything ??
+            i18n.translate('explore.pplBuilder.summary.everything', {
+              defaultMessage: 'Everything',
+            })
+          }
+          onExpand={onExpand}
+        />
+      ) : (
+        rows
+      )}
     </div>
   );
 

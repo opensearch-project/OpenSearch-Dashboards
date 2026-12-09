@@ -348,7 +348,7 @@ const agentTracesTestSuite = () => {
 
         // The run folded the builder to its summary: open it, then drop the aggregation, which
         // brings the traces list back.
-        cy.getElementByTestId('pplBuilderSummaryShow').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible').click();
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.updateTopNav({ log: false });
         cy.osd.waitForLoader(true);

@@ -98,6 +98,9 @@ export {
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
 
+export { AnalyzeResultPane, QueryStatusFooter, useAnalyzeQuery } from './components/analyze';
+export type { AnalyzeQuery } from './components/analyze';
+export { QueryRunStopButton } from './components/top_nav/query_execution_button/query_run_stop_button';
 export { useBuilderPanelFit } from './components/container/resizable_query_container/use_builder_panel_fit';
 
 // The visual query builder (Code / Builder toggle), and the profile pieces a plugin curates it with

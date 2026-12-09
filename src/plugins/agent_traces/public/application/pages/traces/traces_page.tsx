@@ -20,6 +20,8 @@ import { BottomContainer } from '../../../components/container/bottom_container'
 import { ResizableQueryContainer } from '../../../components/container/resizable_query_container';
 import { TopNav } from '../../../components/top_nav/top_nav';
 import { selectDataset } from '../../utils/state_management/selectors';
+import { RootState } from '../../utils/state_management/store';
+import { AnalyzeResultPane, useAnalyzeQuery } from '../../../../../explore/public';
 import { useInitPage } from '../../../application/utils/hooks/use_page_initialization';
 
 export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActionMenu'>>> = ({
@@ -40,6 +42,15 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   const [isBuilderActive, setIsBuilderActive] = useState(false);
   const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
 
+  // Inspect query (PPL analyze), behind `explore.pplAnalyze.enabled`.
+  const queryState = useSelector((state: RootState) => state.query);
+  const analyze = useAnalyzeQuery({
+    enabled: Boolean(services.capabilities?.agentTraces?.pplAnalyzeEnabled),
+    query: queryState,
+    http: services.http,
+    timefilter: services.data.query.timefilter.timefilter,
+  });
+
   return (
     <EuiErrorBoundary>
       <div className="agentTraces-mainPage">
@@ -52,6 +63,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                 queryBuilderEnabled ? (
                   <QueryBuilderPanel
                     key={dataset?.id}
+                    analyze={analyze}
                     onBuilderActiveChange={setIsBuilderActive}
                     onBuilderCollapsedChange={setIsBuilderCollapsed}
                   />
@@ -62,7 +74,7 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
               builderActive={queryBuilderEnabled && isBuilderActive}
               builderCollapsed={isBuilderCollapsed}
             >
-              <BottomContainer />
+              {analyze.isShown ? <AnalyzeResultPane {...analyze} /> : <BottomContainer />}
             </ResizableQueryContainer>
           </EuiPageBody>
         </EuiPage>

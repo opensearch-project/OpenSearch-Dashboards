@@ -15,7 +15,13 @@
   width: 100%;
   border: 1px solid $plqBorder;
   border-radius: 6px;
+
+  // 34px tall in every mode, the query being the strongest thing in the card.
+  min-height: 34px;
   padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   background: $plqCtlBg;
 
   &:hover,
@@ -26,12 +32,14 @@
   &__placeholder {
     position: absolute;
     z-index: 1;
-    top: 7px;
+    top: 0;
+    bottom: 0;
     left: 10px;
     right: 10px;
+    display: flex;
+    align-items: center;
     overflow: hidden;
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 13px;
     color: $plqSub;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -176,16 +184,26 @@
   align-items: center;
   gap: 8px;
 
+  // The info icon sits on the label's text line, not above it.
   &__hint {
+    display: inline-flex;
+    align-items: center;
     margin-left: 4px;
+    line-height: 0;
   }
 }
 
-// The builder after a run: two lines, WHERE and SHOW, which open it again when clicked.
+// The builder after a run: one line of chips, which opens it again when clicked.
 .plqSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
   cursor: pointer;
   border: 1px solid transparent;
   border-radius: $plqRadius;
+  animation: plqFold 180ms ease-out;
 
   &:hover {
     background: $plqPrimarySoft;
@@ -196,35 +214,73 @@
     outline-offset: -2px;
   }
 
-  &__row {
+  // One line while it fits; it wraps before it would cut a condition off.
+  &__line {
     display: flex;
+    flex: 1;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    min-height: 32px;
-    padding: 4px 10px;
+    gap: 6px 12px;
+    min-width: 0;
+  }
 
-    & + & {
-      border-top: 1px solid $plqBorderSoft;
+  &__chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  &__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 13px;
+    line-height: 24px;
+    color: $plqInk;
+    white-space: nowrap;
+    background: $plqCtlBg;
+    border: 1px solid $plqBorder;
+    border-radius: 6px;
+
+    strong {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    &--scope {
+      background: $plqLabelChip;
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    &--quick {
+      font-weight: 400;
+    }
+
+    &--metric {
+      font-weight: 600;
     }
   }
 
-  &__label {
-    flex: 0 0 56px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+  &__field {
     color: $plqSub;
   }
 
-  &__text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
+  &__bolt {
+    color: $plqPrimary;
+  }
+
+  &__arrow,
+  &__by,
+  &__sorted {
+    color: $plqSub;
     font-size: 13px;
-    color: $plqInk;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   &__edit {
@@ -234,6 +290,16 @@
 
   &:hover &__edit {
     color: $plqPrimary;
+  }
+}
+
+@keyframes plqFold {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
   }
 }
 
@@ -264,10 +330,8 @@
   }
 
   &__label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     color: $plqSub;
   }
 
@@ -327,10 +391,8 @@
   .plqRow__label--inline {
     background: transparent;
     padding: 0 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     color: $plqSub;
   }
 
@@ -368,12 +430,121 @@
       border-radius: 0;
     }
   }
+}
 
-  .plqSummary__row {
-    padding: 6px 12px;
+// A small-caps label over a menu that edits one value ("Slower than").
+.plqFnPopover__title {
+  padding: 8px 12px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: $plqSub;
+}
+
+// A quick filter in the Where line: the same white, outlined control as the Quick filters button
+// above it, with its bolt and name, so it reads as what came from there.
+.plqBuilder .plqWhereChip--quick {
+  gap: 0;
+  height: 26px;
+  padding: 0;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 6px;
+  overflow: hidden;
+
+  .plqWhereChip__quickButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 8px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 400;
+    color: $plqInk;
+    cursor: pointer;
+
+    &:hover:not(.plqWhereChip__quickButton--static),
+    &[aria-expanded="true"] {
+      background: $plqXHover;
+    }
+
+    &--static {
+      cursor: default;
+    }
   }
 
-  .plqSummary__label {
-    flex: 0 0 116px;
+  .plqWhereChip__bolt {
+    color: $plqPrimary;
+  }
+
+  // The remove cell is a column of its own, set off by a divider, as in the dropdowns above.
+  .plqPillX.euiButtonIcon {
+    height: 100%;
+    width: 22px;
+    border-left: 1px solid $plqBorder;
+    border-radius: 0;
+  }
+}
+
+.plqQuickTooltip {
+  max-width: 520px;
+
+  &__query {
+    display: block;
+    margin-top: 4px;
+    font-size: 11px;
+    white-space: normal;
+    word-break: break-word;
+    background: transparent;
+    color: inherit;
+  }
+}
+
+// The filters that were added, as in the spec: white, outlined, 13px, the field in grey and the
+// value in bold.
+.plqBuilder .plqWhereChip:not(.plqWhereChip--quick) {
+  height: 26px;
+  padding-left: 8px;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 4px;
+  font-size: 13px;
+
+  .plqWhereChip__field,
+  .plqWhereChip__op,
+  .plqWhereChip__valText {
+    font-size: 13px;
+    line-height: 24px;
+  }
+
+  .plqWhereChip__field,
+  .plqWhereChip__op {
+    font-weight: 400;
+    color: $plqSub;
+  }
+
+  .plqWhereChip__valText {
+    font-weight: 600;
+    color: $plqInk;
+  }
+}
+
+// An aggregation or a group as a chip like the filters: white, outlined, 13px, the name in bold.
+.plqBuilder .plqAggChip {
+  min-height: 26px;
+  padding-left: 8px;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 4px;
+  font-size: 13px;
+
+  .plqAggTrigger__label {
+    font-size: 13px;
+    font-weight: 600;
+    color: $plqInk;
   }
 }

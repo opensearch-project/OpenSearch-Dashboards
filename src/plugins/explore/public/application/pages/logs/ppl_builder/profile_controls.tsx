@@ -79,13 +79,9 @@ const ChoiceDropdown: React.FC<{
       <span className="plqRow__label">
         {label}
         {hint && (
-          <EuiIconTip
-            className="plqScope__hint"
-            type="iInCircle"
-            size="s"
-            content={hint}
-            aria-label={hint}
-          />
+          <EuiToolTip content={hint} anchorClassName="plqScope__hint">
+            <EuiIcon type="iInCircle" size="s" tabIndex={0} aria-label={hint} />
+          </EuiToolTip>
         )}
       </span>
       <SearchPopoverMenu
@@ -314,6 +310,7 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
       <span className="plqRow__label">{label}</span>
       <SearchPopoverMenu
         options={options}
+        title={label}
         checkable
         keepOpenOnSelect
         loading={loading}

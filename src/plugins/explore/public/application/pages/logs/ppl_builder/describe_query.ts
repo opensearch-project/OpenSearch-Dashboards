@@ -85,6 +85,30 @@ const describeCondition = (
   return `${name} ${symbol} ${valuesText(values)}`;
 };
 
+/** A condition as a chip: a plain equality is its field, in grey, and the value. */
+const conditionChip = (
+  condition: Pick<WhereFilter, 'field' | 'operator' | 'values'> & { orWith?: unknown[] },
+  fieldLabel: FieldLabeler,
+  durationFields: ReadonlySet<string> = new Set()
+): SummaryChip => {
+  const text = describeCondition(condition, fieldLabel, durationFields);
+  const single =
+    !condition.orWith?.length &&
+    condition.operator === 'is' &&
+    condition.values.length === 1 &&
+    condition.values[0] !== '';
+  return single
+    ? {
+        kind: 'filter',
+        text,
+        field: fieldLabel(condition.field),
+        value: durationFields.has(condition.field)
+          ? formatNanosAsDuration(condition.values[0])
+          : condition.values[0],
+      }
+    : { kind: 'filter', text };
+};
+
 /** A filter as text; one that any of several conditions satisfies reads "A or B". */
 export const describeFilter = (
   filter: WhereFilter,
@@ -131,8 +155,10 @@ export interface QuerySummaryInput {
   state: PPLBuilderState;
   fieldLabel: FieldLabeler;
   measureLabel: (alias?: string) => string | undefined;
-  /** What the scope rows say is on, such as "Span kind: Server" and "Root spans only". */
+  /** What the scope rows say is on, such as "Span kind: Server" and "Root only". */
   scopes: string[];
+  /** The quick filters that are on, by name. */
+  quickFilters?: string[];
   /** The pinned dropdowns that have a value. */
   pinned: Array<{ label: string; values: string[] }>;
   /** The column an aggregation produces, so a sort on it reads as the aggregation. */
@@ -146,9 +172,24 @@ export interface QuerySummaryInput {
   items: string;
 }
 
+/** One condition of the folded line: a quick filter (with its bolt), a scope, or a filter. */
+export interface SummaryChip {
+  kind: 'quick' | 'scope' | 'filter';
+  /** The whole condition as text. */
+  text: string;
+  /** A filter on one value is shown as its field, in grey, and the value. */
+  field?: string;
+  value?: string;
+}
+
 export interface QuerySummary {
   where: string;
   show: string;
+  /** The conditions, as chips for the folded line; "All spans" when nothing narrows the query. */
+  chips: SummaryChip[];
+  metrics: string[];
+  groups: string[];
+  sorted: string;
 }
 
 /**
@@ -160,6 +201,7 @@ export const summarizeQuery = ({
   fieldLabel,
   measureLabel,
   scopes,
+  quickFilters = [],
   pinned,
   isShownElsewhere,
   aggregationColumn,
@@ -168,18 +210,22 @@ export const summarizeQuery = ({
   items,
 }: QuerySummaryInput): QuerySummary => {
   const search = state.searchExpression.trim();
-  const conditions = [
-    ...scopes,
+  const chips: SummaryChip[] = [
+    ...quickFilters.map((text) => ({ kind: 'quick' as const, text })),
+    ...scopes.map((text) => ({ kind: 'scope' as const, text })),
     ...(search
       ? [
-          i18n.translate('explore.pplBuilder.summary.search', {
-            defaultMessage: '“{search}”',
-            values: { search },
-          }),
+          {
+            kind: 'filter' as const,
+            text: i18n.translate('explore.pplBuilder.summary.search', {
+              defaultMessage: '“{search}”',
+              values: { search },
+            }),
+          },
         ]
       : []),
     ...pinned.map((entry) =>
-      describeCondition(
+      conditionChip(
         {
           field: entry.label,
           operator: entry.values.length > 1 ? 'is_one_of' : 'is',
@@ -192,7 +238,10 @@ export const summarizeQuery = ({
       // Only a filter the query keeps: one still being filled in (no value yet) is not in it.
       .filter((filter) => compileWhereFilter(filter) !== null)
       .filter((filter) => !isShownElsewhere(filter))
-      .map((filter) => describeFilter(filter, fieldLabel, durationFields)),
+      .map((filter) => ({
+        ...conditionChip(filter, fieldLabel, durationFields),
+        text: describeFilter(filter, fieldLabel, durationFields),
+      })),
   ];
 
   const aggregations = state.aggregations.map((agg) =>
@@ -242,7 +291,11 @@ export const summarizeQuery = ({
       })
     : '';
   return {
-    where: conditions.length ? join(conditions) : everything,
+    where: chips.length ? join(chips.map((chip) => chip.text)) : everything,
     show: [`${metrics}${by ? ` ${by}` : ''}`, sorted].filter(Boolean).join(', '),
+    chips,
+    metrics: aggregations,
+    groups,
+    sorted,
   };
 };

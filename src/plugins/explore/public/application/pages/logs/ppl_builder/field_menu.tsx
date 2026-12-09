@@ -114,6 +114,7 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
   return (
     <SearchPopoverMenu
       options={menuOptions}
+      title={i18n.translate('explore.pplBuilder.fieldTitle', { defaultMessage: 'Field' })}
       checkable
       rankByQuery
       keepOpenOnSelect={props.multi}

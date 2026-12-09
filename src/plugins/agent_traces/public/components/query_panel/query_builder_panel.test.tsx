@@ -20,6 +20,8 @@ jest.mock('react-redux', () => ({
 jest.mock('../../application/utils/state_management/selectors', () => ({
   selectIsLoading: (state: typeof mockState) => state.loading,
   selectOverallQueryStatus: () => ({ status: 'ready' }),
+  selectIsQueryEditorDirty: () => false,
+  selectQueryLanguage: () => 'PPL',
   selectPromptToQueryIsLoading: (state: typeof mockState) => state.promptLoading,
   selectIsPromptEditorMode: (state: typeof mockState) => state.prompt,
   selectQueryString: (state: typeof mockState) => state.query,
@@ -29,6 +31,17 @@ jest.mock('../../../../explore/public', () => ({
   pplVisualBuilder: {},
   useBuilderCollapse: () => ({ collapsed: false, expand: jest.fn() }),
   markBuilderRun: jest.fn(),
+  QueryStatusFooter: ({
+    canInspect,
+    onInspect,
+  }: {
+    canInspect: boolean;
+    onInspect: () => void;
+  }) => (
+    <div data-test-subj="queryStatusFooter">
+      {canInspect && <button data-test-subj="exploreAnalyzeButton" onClick={onInspect} />}
+    </div>
+  ),
   useBuilderMode: jest.fn((options: unknown) => {
     mockUseBuilderModeOptions = options;
     return mockBuilderMode;

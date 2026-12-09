@@ -89,4 +89,24 @@ describe('useBuilderCollapse', () => {
     set({ enabled: true });
     expect(result.current.collapsed).toBe(false);
   });
+
+  it('folds back on Esc when it was opened from the summary, and not otherwise', () => {
+    const { result, set } = setup();
+    act(() => result.current.foldBack());
+    expect(result.current.collapsed).toBe(false);
+
+    act(() => markBuilderRun());
+    set({ running: true });
+    set({ running: false });
+    expect(result.current.collapsed).toBe(true);
+    act(() => result.current.expand());
+    expect(result.current.collapsed).toBe(false);
+    act(() => result.current.foldBack());
+    expect(result.current.collapsed).toBe(true);
+    // Folded again by hand: a second Esc has nothing to fold.
+    act(() => result.current.expand());
+    act(() => result.current.foldBack());
+    act(() => result.current.foldBack());
+    expect(result.current.collapsed).toBe(true);
+  });
 });

@@ -225,7 +225,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       hideCursorInOverviewRuler: true,
       renderLineHighlight: 'none',
       scrollbar: { vertical: 'hidden', horizontal: 'hidden', horizontalScrollbarSize: 0 },
-      fontSize: 12,
+      fontSize: 13,
       lineHeight: LINE_HEIGHT,
       fixedOverflowWidgets: true,
       suggest: { showWords: false },

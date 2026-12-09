@@ -11,6 +11,7 @@ import { BuilderAction } from './build_ppl';
 import { WhereFilter, WhereOperator } from './types';
 import { OPERATOR_DEF_MAP, operatorArity, operatorsForFieldType } from './where_operators';
 import { SearchPopoverMenu, SearchMenuOption } from './search_popover_menu';
+import { QuickFilterChip, QuickFilterChipProps } from './quick_filter_chip';
 import {
   defaultFilterOperatorFor,
   filterOperatorsFor,
@@ -37,6 +38,8 @@ interface WhereRowProps {
   isHidden?: (filter: WhereFilter) => boolean;
   /** The page offers quick filters, which the empty hint then points to. */
   hasQuickFilters?: boolean;
+  /** The quick filters that are on, as one chip each, ahead of the filters that were added. */
+  quickChips?: QuickFilterChipProps[];
 }
 
 const NOT_FROM_SOURCE = () => false;
@@ -113,6 +116,7 @@ const AddFilterMenu: React.FC<{
       options={options}
       rankByQuery
       allowCreate={{ onCreate: onPick, dataTestSubj: 'pplBuilderFilterFieldOptionCreate' }}
+      title={i18n.translate('explore.pplBuilder.filterFieldTitle', { defaultMessage: 'Field' })}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterFieldSearch', {
         defaultMessage: 'Filter on field…',
       })}
@@ -781,11 +785,12 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   dispatch,
   isHidden,
   hasQuickFilters = false,
+  quickChips = [],
 }) => {
   // Filters a profile's scope control stands for aren't shown again as chips.
   const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
 
-  if (visibleCount === 0) {
+  if (visibleCount === 0 && quickChips.length === 0) {
     return (
       <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
         {hasQuickFilters
@@ -800,6 +805,9 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   }
   return (
     <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
+      {quickChips.map((chip) => (
+        <QuickFilterChip key={chip.id} {...chip} />
+      ))}
       {filters.map((filter, index) =>
         isHidden?.(filter) ? null : (
           <WhereChip

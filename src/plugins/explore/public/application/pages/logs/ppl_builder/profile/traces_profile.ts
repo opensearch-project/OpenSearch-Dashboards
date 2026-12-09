@@ -9,6 +9,16 @@ import { BuilderProfile, ProfileMeasure, ProfileScope } from './types';
 
 const ONE_SECOND_NS = '1000000000';
 
+/** The durations a "slower than" chip offers, in nanoseconds. */
+export const DURATION_OPTIONS = [
+  { value: '250000000', label: '250ms' },
+  { value: '500000000', label: '500ms' },
+  { value: ONE_SECOND_NS, label: '1s' },
+  { value: '2000000000', label: '2s' },
+  { value: '5000000000', label: '5s' },
+  { value: '10000000000', label: '10s' },
+];
+
 /** Every spelling of an OpenTelemetry span kind: Data Prepper, bare, and the collector exporter. */
 export const spanKindValues = (kind: string): string[] => [
   `SPAN_KIND_${kind.toUpperCase()}`,
@@ -30,7 +40,7 @@ export const ROOT_SPANS_TOGGLE: NonNullable<BuilderProfile['structuralToggle']> 
     defaultMessage: 'Included',
   }),
   onlyLabel: i18n.translate('explore.tracesBuilder.rootSpansOnly', { defaultMessage: 'Only' }),
-  summary: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root spans only' }),
+  summary: i18n.translate('explore.tracesBuilder.rootOnly', { defaultMessage: 'Root only' }),
   filter: { field: 'parentSpanId', operator: 'is', values: [''] },
   requiresFields: ['parentSpanId'],
 };
@@ -254,11 +264,22 @@ export const TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Slower than 1 second',
       }),
       description: i18n.translate('explore.tracesBuilder.filter.slowDescription', {
-        defaultMessage: 'Duration ≥ 1s, editable',
+        defaultMessage: 'Duration ≥ 1s. Edit the value in the chip.',
       }),
       conditions: [
         { field: 'durationInNanos', operator: 'is_between', values: [ONE_SECOND_NS, ''] },
       ],
+      valueEdit: {
+        chipLabel: i18n.translate('explore.tracesBuilder.filter.slowChip', {
+          defaultMessage: 'Slower than {value}',
+          values: { value: '{value}' },
+        }),
+        title: i18n.translate('explore.tracesBuilder.filter.slowTitle', {
+          defaultMessage: 'Slower than',
+        }),
+        valueIndex: 0,
+        options: DURATION_OPTIONS,
+      },
     },
     {
       id: 'externalCalls',

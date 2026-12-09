@@ -22,15 +22,7 @@ import { RootState } from '../../utils/state_management/store';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../../types';
 import { QueryPanel } from '../../../components/query_panel';
-import { useAnalyzePanelState } from '../../../components/query_panel/query_panel_widgets';
-import {
-  PPLAnalyzePanel,
-  getPPLAnalyzeResult$,
-  cancelPPLAnalyze,
-  clearPPLAnalyzeResult,
-  setPPLAnalyzeOpen,
-} from '../../../../../data/public';
-import { runPPLAnalyzeWithSource } from '../../utils/languages';
+import { AnalyzeResultPane, useAnalyzeQuery } from '../../../components/analyze';
 import { useInitialQueryExecution } from '../../utils/hooks/use_initial_query_execution';
 import { useUrlStateSync } from '../../utils/hooks/use_url_state_sync';
 import { useTimefilterSubscription } from '../../utils/hooks/use_timefilter_subscription';
@@ -105,18 +97,6 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
   useTimefilterSubscription(services);
   useHeaderVariants(services, HeaderVariant.APPLICATION);
 
-  const { isOpen, setIsOpen, hasResult, isLoading: isAnalyzeLoading } = useAnalyzePanelState();
-  const [analyzeResult, setAnalyzeResult] = useState(() => getPPLAnalyzeResult$().getValue());
-  useEffect(() => {
-    const sub = getPPLAnalyzeResult$().subscribe(setAnalyzeResult);
-    return () => {
-      sub.unsubscribe();
-      // Cancel any in-flight analysis and clear the stored result when leaving the
-      // page, so a stale result can't reappear on the next mount.
-      cancelPPLAnalyze();
-      clearPPLAnalyzeResult();
-    };
-  }, []);
   const queryState = useSelector((state: RootState) => state.query);
 
   const queryBuilderEnabled = Boolean(services.capabilities?.explore?.logsQueryBuilderEnabled);
@@ -127,37 +107,18 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
   // Keyed on dataset id below to remount the builder panel on dataset switch, discarding stale draft state.
   const dataset = useSelector(selectDataset);
 
-  // When the logs query builder is active, analyze is only available while the
-  // builder is showing its code editor (not the visual builder). The builder
-  // reports its live mode up via onModeChange; default to true for the classic
-  // editor, which is always "code mode".
+  // The builder reports its live mode up via onModeChange, so the container can size the panel to
+  // it; the classic editor is always "code mode".
   const [isBuilderCodeMode, setIsBuilderCodeMode] = useState(true);
   const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
 
-  const isPPLAnalyzeEnabled = services.pplAnalyzeEnabled;
-
-  // Analyze is available in the classic editor and in the builder's code mode,
-  // but never while the visual builder is on screen.
-  const isAnalyzeAvailable = isPPLAnalyzeEnabled && (!queryBuilderEnabled || isBuilderCodeMode);
-
-  const handleToggleAnalyze = useCallback(() => {
-    if (!isOpen) {
-      runPPLAnalyzeWithSource({
-        query: queryState,
-        http: services.http,
-        timefilter: services.data.query.timefilter.timefilter,
-      });
-      setIsOpen(true);
-      setPPLAnalyzeOpen(true);
-    } else {
-      // Closing the panel abandons any in-flight analysis — cancel it server-side
-      // and clear the stored result so it doesn't flash back on reopen.
-      cancelPPLAnalyze();
-      clearPPLAnalyzeResult();
-      setIsOpen(false);
-      setPPLAnalyzeOpen(false);
-    }
-  }, [isOpen, queryState, services, setIsOpen]);
+  // Inspect query (PPL analyze), behind `explore.pplAnalyze.enabled`.
+  const analyze = useAnalyzeQuery({
+    enabled: services.pplAnalyzeEnabled,
+    query: queryState,
+    http: services.http,
+    timefilter: services.data.query.timefilter.timefilter,
+  });
 
   return (
     <EuiErrorBoundary>
@@ -171,9 +132,7 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                 queryBuilderEnabled ? (
                   <LogsQueryPanel
                     key={dataset?.id}
-                    analyzeIsOpen={isPPLAnalyzeEnabled ? isOpen : undefined}
-                    onToggleAnalyze={isPPLAnalyzeEnabled ? handleToggleAnalyze : undefined}
-                    hasAnalyzeResult={isPPLAnalyzeEnabled ? hasResult : undefined}
+                    analyze={analyze}
                     onModeChange={setIsBuilderCodeMode}
                     onCollapsedChange={setIsBuilderCollapsed}
                     builderOnlyMode={builderOnlyMode}
@@ -181,65 +140,17 @@ export const LogsPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderActio
                   />
                 ) : (
                   <QueryPanel
-                    analyzeIsOpen={isPPLAnalyzeEnabled ? isOpen : undefined}
-                    onToggleAnalyze={isPPLAnalyzeEnabled ? handleToggleAnalyze : undefined}
-                    hasAnalyzeResult={isPPLAnalyzeEnabled ? hasResult : undefined}
+                    analyzeIsOpen={analyze.enabled ? analyze.isOpen : undefined}
+                    onToggleAnalyze={analyze.enabled ? () => analyze.toggle() : undefined}
+                    hasAnalyzeResult={analyze.enabled ? analyze.hasResult : undefined}
                   />
                 )
               }
               builderActive={queryBuilderEnabled && !isBuilderCodeMode}
               builderCollapsed={isBuilderCollapsed}
             >
-              {isAnalyzeAvailable && isOpen && (isAnalyzeLoading || analyzeResult) ? (
-                isAnalyzeLoading ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      height: '100%',
-                      gap: 12,
-                    }}
-                  >
-                    <EuiLoadingSpinner size="xl" />
-                    <EuiText size="s" color="subdued">
-                      <FormattedMessage
-                        id="explore.logsPage.analyze.running"
-                        defaultMessage="Running query analysis…"
-                      />
-                    </EuiText>
-                    <EuiButtonEmpty
-                      size="s"
-                      color="danger"
-                      iconType="cross"
-                      onClick={() => {
-                        cancelPPLAnalyze();
-                        clearPPLAnalyzeResult();
-                        setIsOpen(false);
-                        setPPLAnalyzeOpen(false);
-                      }}
-                      data-test-subj="analyzeCancelButton"
-                    >
-                      <FormattedMessage
-                        id="explore.logsPage.analyze.cancel"
-                        defaultMessage="Cancel"
-                      />
-                    </EuiButtonEmpty>
-                  </div>
-                ) : (
-                  <div style={{ overflowY: 'auto', height: '100%' }}>
-                    <PPLAnalyzePanel
-                      analyzeResult={analyzeResult!}
-                      onClose={() => {
-                        cancelPPLAnalyze();
-                        clearPPLAnalyzeResult();
-                        setIsOpen(false);
-                        setPPLAnalyzeOpen(false);
-                      }}
-                    />
-                  </div>
-                )
+              {analyze.isShown ? (
+                <AnalyzeResultPane {...analyze} />
               ) : (
                 /* Main content area with resizable panels under QueryPanel */
                 <BottomContainer />

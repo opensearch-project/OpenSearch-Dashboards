@@ -53,10 +53,10 @@ describe('QueryExecutionButton', () => {
     expect(button).toHaveClass('euiButton--primary');
   });
 
-  it('shows Update when query is dirty', () => {
+  it('shows Run when query is dirty', () => {
     (useQueryBuilderState as jest.Mock).mockReturnValue(buildState({ isQueryEditorDirty: true }));
     render(<QueryExecutionButton />);
-    expect(screen.getByText('Update')).toBeInTheDocument();
+    expect(screen.getByText('Run')).toBeInTheDocument();
     const button = screen.getByTestId('exploreQueryExecutionButton');
     expect(button).toHaveClass('euiButton--fill');
     // Always primary: the state shows in the label, not the colour.
@@ -105,12 +105,16 @@ describe('QueryExecutionButton', () => {
       expect(screen.queryByTestId('exploreQueryStopButton')).not.toBeInTheDocument();
     });
 
-    it('reads Stop while a user-initiated query is running, with no separate cancel button', () => {
+    it('shows a small Stop beside the spinner while a user-initiated query is running', () => {
       (useQueryBuilderState as jest.Mock).mockReturnValue(running);
       render(<QueryExecutionButton onCancel={jest.fn()} />);
-      expect(screen.getByTestId('exploreQueryStopButton')).toHaveTextContent('Stop');
+      expect(screen.getByTestId('exploreQueryStopButton')).toHaveAttribute(
+        'aria-label',
+        'Stop query'
+      );
       expect(screen.queryByTestId('exploreQueryCancelButton')).not.toBeInTheDocument();
-      expect(screen.getAllByRole('button')).toHaveLength(1);
+      // The run button, now a disabled spinner, and the small Stop beside it.
+      expect(screen.getAllByRole('button')).toHaveLength(2);
     });
 
     it('calls onCancel, not onClick, when Stop is clicked', () => {

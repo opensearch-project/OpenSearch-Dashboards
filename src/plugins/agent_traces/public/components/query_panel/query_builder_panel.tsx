@@ -10,10 +10,12 @@ import {
   ModeButtonGroup,
   PPLBuilder,
   pplVisualBuilder,
+  QueryStatusFooter,
   markBuilderRun,
   useBuilderCollapse,
   useBuilderMode,
 } from '../../../../explore/public';
+import type { AnalyzeQuery } from '../../../../explore/public';
 import { AGENT_TRACES_PROFILE } from '../../application/query_builder/agent_traces_profile';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { AgentTracesServices } from '../../types';
@@ -30,7 +32,9 @@ import {
 import { useDatasetContext } from '../../application/context';
 import {
   selectIsLoading,
+  selectIsQueryEditorDirty,
   selectOverallQueryStatus,
+  selectQueryLanguage,
   selectIsPromptEditorMode,
   selectPromptToQueryIsLoading,
   selectQueryString,
@@ -50,11 +54,14 @@ interface QueryBuilderPanelProps {
   onBuilderActiveChange?: (active: boolean) => void;
   /** Tells the page when the builder is folded to its summary, so the panel can follow it. */
   onBuilderCollapsedChange?: (collapsed: boolean) => void;
+  /** Inspect query (PPL analyze), shown in the footer in every mode. Absent when it is off. */
+  analyze?: AnalyzeQuery;
 }
 
 export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
   onBuilderActiveChange,
   onBuilderCollapsedChange,
+  analyze,
 }) => {
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const dispatch = useDispatch();
@@ -64,6 +71,8 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
   const isLoading = queryIsLoading || promptToQueryIsLoading;
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const reduxQuery = useSelector(selectQueryString);
+  const queryLanguage = useSelector(selectQueryLanguage);
+  const isQueryEditorDirty = useSelector(selectIsQueryEditorDirty);
 
   const editorRef = useEditorRef();
   const getEditorText = useEditorText();
@@ -100,7 +109,7 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
 
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
   const overallQueryStatus = useSelector(selectOverallQueryStatus);
-  const { collapsed, expand } = useBuilderCollapse(
+  const { collapsed, expand, foldBack } = useBuilderCollapse(
     isLoading,
     overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
     showBuilder
@@ -115,7 +124,8 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
     markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
     dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
-  }, [dispatch, services, builderQueryRef]);
+    analyze?.refresh(builderQueryRef.current);
+  }, [dispatch, services, builderQueryRef, analyze]);
 
   return (
     <EuiPanel paddingSize="s" borderRadius="none" className="agentTracesQueryPanel">
@@ -149,6 +159,10 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
               profile={AGENT_TRACES_PROFILE}
               collapsed={collapsed}
               onExpand={expand}
+              // Esc folds it back, unless the query was changed since it ran.
+              onFoldBack={() => {
+                if (!isQueryEditorDirty) foldBack();
+              }}
             />
           ) : (
             <div className="agentTracesQueryPanel__editorsWrapper">
@@ -158,6 +172,19 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
           )}
         </EuiFlexItem>
       </EuiFlexGroup>
+      {analyze?.enabled && (
+        <QueryStatusFooter
+          language={String(queryLanguage || '').toUpperCase()}
+          running={isLoading}
+          edited={isQueryEditorDirty}
+          ranAt={overallQueryStatus?.startTime}
+          canInspect={String(queryLanguage).toLowerCase() === 'ppl' && !isPromptMode}
+          inspectOpen={analyze.isOpen}
+          // The builder's draft is not held by the page, so it is handed over; in Code mode the
+          // page analyzes the query it holds.
+          onInspect={() => analyze.toggle(showBuilder ? builderQueryRef.current : undefined)}
+        />
+      )}
       {isLoading && (
         <EuiProgress
           size="xs"

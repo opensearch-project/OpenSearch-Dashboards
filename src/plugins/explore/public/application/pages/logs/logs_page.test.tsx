@@ -65,14 +65,15 @@ jest.mock('../../../components/query_panel', () => ({
 }));
 
 jest.mock('./logs_query_panel', () => ({
-  LogsQueryPanel: ({ onToggleAnalyze, onModeChange }: StubAnalyzeProps) => {
+  LogsQueryPanel: ({
+    analyze,
+    onModeChange,
+  }: StubAnalyzeProps & { analyze?: { enabled: boolean } }) => {
     latestOnModeChange = onModeChange;
     return (
       <div data-test-subj="logs-query-panel">
         Logs Query Panel
-        {onToggleAnalyze !== undefined && (
-          <span data-test-subj="logs-query-panel-analyze-enabled" />
-        )}
+        {analyze?.enabled && <span data-test-subj="logs-query-panel-analyze-enabled" />}
       </div>
     );
   },
@@ -85,7 +86,7 @@ const mockAnalyzeState = {
   hasResult: false,
   isLoading: false,
 };
-jest.mock('../../../components/query_panel/query_panel_widgets', () => ({
+jest.mock('../../../components/query_panel/query_panel_widgets/use_analyze_panel_state', () => ({
   useAnalyzePanelState: () => mockAnalyzeState,
 }));
 
@@ -346,7 +347,7 @@ describe('LogsPage', () => {
       expect(screen.queryByTestId('query-panel-analyze-enabled')).not.toBeInTheDocument();
     });
 
-    it('shows the analyze region in builder code mode when analyze is open', () => {
+    it('shows the analyze region when analyze is open, in the builder too', () => {
       setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: true });
       mockAnalyzeState.isOpen = true;
       mockAnalyzeState.isLoading = true;
@@ -361,19 +362,23 @@ describe('LogsPage', () => {
       expect(screen.getByText('Running query analysis…')).toBeInTheDocument();
     });
 
-    it('hides the analyze region when the builder switches to visual mode', () => {
+    it('keeps the analyze region in the visual builder, where Inspect query is available too', () => {
       setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: true });
       mockAnalyzeState.isOpen = true;
       mockAnalyzeState.isLoading = true;
 
       renderPage();
 
-      // Visual builder mode: analyze is not available even though it is open, so the
-      // BottomContainer is shown instead of the analyze region.
       act(() => latestOnModeChange?.(false));
 
-      expect(screen.getByTestId('bottom-container')).toBeInTheDocument();
-      expect(screen.queryByText('Running query analysis…')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('bottom-container')).not.toBeInTheDocument();
+      expect(screen.getByText('Running query analysis…')).toBeInTheDocument();
+    });
+
+    it('hands the analyze state to the builder panel, for its footer, only when the flag is on', () => {
+      setupServices({ pplAnalyzeEnabled: true, logsQueryBuilderEnabled: true });
+      renderPage();
+      expect(screen.getByTestId('logs-query-panel-analyze-enabled')).toBeInTheDocument();
     });
 
     it('renders a Cancel button while loading that closes the analyze panel', () => {

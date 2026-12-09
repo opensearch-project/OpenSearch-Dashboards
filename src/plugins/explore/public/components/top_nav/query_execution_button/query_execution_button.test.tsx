@@ -128,13 +128,13 @@ describe('QueryExecutionButton', () => {
     expect(screen.getByTestId('exploreQueryExecutionButton')).toBeInTheDocument();
   });
 
-  it('shows "Update" text when query has changed', () => {
+  it('shows "Run" text when query has changed', () => {
     renderWithProvider(<QueryExecutionButton />, {
       isQueryEditorDirty: true,
     });
 
     // Status is calculated directly during render
-    expect(screen.getByText('Update')).toBeInTheDocument();
+    expect(screen.getByText('Run')).toBeInTheDocument();
   });
 
   it('shows "Refresh" text when query has not changed', () => {
@@ -144,13 +144,13 @@ describe('QueryExecutionButton', () => {
     expect(screen.getByText('Refresh')).toBeInTheDocument();
   });
 
-  it('shows "Update" when date range has changed', () => {
+  it('shows "Run" when date range has changed', () => {
     renderWithProvider(<QueryExecutionButton />, {
       dateRange: { from: 'now-30m', to: 'now' },
     });
 
     // Status is calculated directly during render
-    expect(screen.getByText('Update')).toBeInTheDocument();
+    expect(screen.getByText('Run')).toBeInTheDocument();
   });
 
   it('shows disabled button when date range is invalid', () => {
@@ -236,14 +236,14 @@ describe('QueryExecutionButton', () => {
     );
   });
 
-  it('shows a filled primary button in Update state', () => {
+  it('shows a filled primary button in Run state', () => {
     renderWithProvider(<QueryExecutionButton />, {
       isQueryEditorDirty: true,
     });
 
     const button = screen.getByTestId('exploreQueryExecutionButton');
-    // Verify the button shows "Update" text when needsUpdate is true
-    expect(screen.getByText('Update')).toBeInTheDocument();
+    // Verify the button shows "Run" text when needsUpdate is true
+    expect(screen.getByText('Run')).toBeInTheDocument();
     // Always primary: the state shows in the label, not the colour.
     expect(button).toHaveClass('euiButton--primary');
     expect(button).toHaveClass('euiButton--fill');
@@ -287,8 +287,12 @@ describe('QueryExecutionButton', () => {
     it('reads Stop while a user-initiated query is running', () => {
       renderWithProvider(<QueryExecutionButton onCancel={jest.fn()} />, running);
 
-      expect(screen.getByTestId('exploreQueryStopButton')).toHaveTextContent('Stop');
-      expect(screen.queryByTestId('exploreQueryExecutionButton')).not.toBeInTheDocument();
+      expect(screen.getByTestId('exploreQueryStopButton')).toHaveAttribute(
+        'aria-label',
+        'Stop query'
+      );
+      // The run button stays, as a disabled spinner, and Stop sits beside it.
+      expect(screen.getByTestId('exploreQueryExecutionButtonRunning')).toBeDisabled();
       expect(screen.queryByTestId('exploreQueryCancelButton')).not.toBeInTheDocument();
     });
 
@@ -336,7 +340,10 @@ describe('QueryExecutionButton', () => {
         overallQueryStatus: { status: QueryExecutionStatus.ERROR, elapsedMs: 10, startTime: 0 },
       });
 
-      expect(screen.getByTestId('exploreQueryStopButton')).toHaveTextContent('Stop');
+      expect(screen.getByTestId('exploreQueryStopButton')).toHaveAttribute(
+        'aria-label',
+        'Stop query'
+      );
     });
 
     it('offers Stop even when the time range is invalid', () => {

@@ -69,6 +69,8 @@ interface SearchPopoverMenuProps {
   rankByQuery?: boolean;
   searchPlaceholder: string;
   emptyMessage: string;
+  /** A small-caps label over the list, such as "Slower than", when the menu edits one value. */
+  title?: string;
   searchDataTestSubj?: string;
   /** A short, fixed list needs no search box. On by default. */
   searchable?: boolean;
@@ -89,6 +91,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   rankByQuery,
   searchPlaceholder,
   emptyMessage,
+  title,
   searchDataTestSubj,
   searchable = true,
 }) => {
@@ -314,6 +317,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
           />
         </EuiPopoverTitle>
       )}
+      {title && <div className="plqFnPopover__title">{title}</div>}
       <div
         className="plqFnPopover__list"
         role="listbox"

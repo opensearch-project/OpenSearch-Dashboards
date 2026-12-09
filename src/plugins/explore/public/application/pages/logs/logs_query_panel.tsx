@@ -28,6 +28,7 @@ import {
   selectDataset,
   selectQueryLanguage,
   selectQueryProgress,
+  selectIsQueryEditorDirty,
   selectOverallQueryStatus,
   selectQueryString,
 } from '../../../application/utils/state_management/selectors';
@@ -43,6 +44,8 @@ import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_bui
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';
 import { markBuilderRun } from './ppl_builder/builder_run_signal';
+import { QueryStatusFooter } from '../../../components/analyze/query_status_footer';
+import type { AnalyzeQuery } from '../../../components/analyze/use_analyze_query';
 import { useBuilderCollapse } from './ppl_builder/use_builder_collapse';
 import '../../../components/query_panel/query_panel.scss';
 
@@ -84,11 +87,9 @@ const scanProgressLabel = ({ recordsMatched, recordsScanned }: QueryProgress): s
  * table/histogram until the next run.
  */
 interface LogsQueryPanelProps {
-  analyzeIsOpen?: boolean;
-  onToggleAnalyze?: () => void;
-  hasAnalyzeResult?: boolean;
-  // Reports the live editor mode up so the page can gate the analyze panel:
-  // analyze is only available in code mode, not the visual builder.
+  /** Inspect query (PPL analyze), shown in the footer in every mode. Absent when it is off. */
+  analyze?: AnalyzeQuery;
+  // Reports the live editor mode up, so the page can size the panel to the builder.
   onModeChange?: (isCode: boolean) => void;
   /** Tells the page when the builder is folded to its summary, so the panel can follow it. */
   onCollapsedChange?: (collapsed: boolean) => void;
@@ -101,9 +102,7 @@ interface LogsQueryPanelProps {
 }
 
 export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
-  analyzeIsOpen,
-  onToggleAnalyze,
-  hasAnalyzeResult,
+  analyze,
   onModeChange,
   onCollapsedChange,
   builderOnlyMode = false,
@@ -121,6 +120,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // Changes each time a query finishes, so the builder asks its language for fields again (a
   // source can learn fields from results). Null while a query runs.
   const overallQueryStatus = useSelector(selectOverallQueryStatus);
+  const isQueryEditorDirty = useSelector(selectIsQueryEditorDirty);
   const fieldsRefreshKey =
     overallQueryStatus?.status === QueryExecutionStatus.LOADING
       ? null
@@ -170,10 +170,9 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
     onDraftChange: markEditorDirty,
   });
 
-  // Analyze is only available on the code editor, not the visual builder. Report
-  // the live editor mode up so the page can show/hide the analyze panel to match.
+  // Report the live editor mode up, so the page can size the panel to the builder.
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
-  const { collapsed, expand } = useBuilderCollapse(
+  const { collapsed, expand, foldBack } = useBuilderCollapse(
     isLoading,
     overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
     showBuilder
@@ -211,7 +210,8 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
     markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
     dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
-  }, [dispatch, services, builderQueryRef]);
+    analyze?.refresh(builderQueryRef.current);
+  }, [dispatch, services, builderQueryRef, analyze]);
 
   return (
     <EuiPanel paddingSize="s" borderRadius="none" className="exploreQueryPanel">
@@ -223,9 +223,6 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
       >
         <EuiFlexItem>
           <QueryPanelWidgets
-            analyzeIsOpen={isCodeMode ? analyzeIsOpen : undefined}
-            onToggleAnalyze={isCodeMode ? onToggleAnalyze : undefined}
-            hasAnalyzeResult={isCodeMode ? hasAnalyzeResult : undefined}
             hideAskAI={builderOnlyMode}
             builderOnly={builderOnlyMode}
             modeToggle={
@@ -263,12 +260,30 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
               profile={builderProfile}
               collapsed={collapsed}
               onExpand={expand}
+              // Esc folds it back, unless the query was changed since it ran.
+              onFoldBack={() => {
+                if (!isQueryEditorDirty) foldBack();
+              }}
             />
           ) : (
             editors
           )}
         </EuiFlexItem>
       </EuiFlexGroup>
+
+      {analyze?.enabled && (
+        <QueryStatusFooter
+          language={String(queryLanguage || '').toUpperCase()}
+          running={isLoading}
+          edited={isQueryEditorDirty}
+          ranAt={overallQueryStatus?.startTime}
+          canInspect={String(queryLanguage).toLowerCase() === 'ppl' && !isPromptMode}
+          inspectOpen={analyze.isOpen}
+          // The builder's draft is not held by the page, so it is handed over; in Code mode the
+          // page analyzes the query it holds, as it always did.
+          onInspect={() => analyze.toggle(showBuilder ? builderQueryRef.current : undefined)}
+        />
+      )}
 
       {isStreaming ? (
         <StreamingProgressBar streaming={streaming} />

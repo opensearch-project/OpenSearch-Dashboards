@@ -70,7 +70,9 @@ describe('summarizeQuery', () => {
   });
 
   it('says all of them, and the plain items, when nothing narrows or aggregates', () => {
-    expect(summarizeQuery(input())).toEqual({ where: 'All spans', show: 'Spans' });
+    expect(summarizeQuery(input())).toEqual(
+      expect.objectContaining({ where: 'All spans', show: 'Spans', chips: [] })
+    );
   });
 
   it('says every condition that narrows the results, on one line', () => {
@@ -167,5 +169,36 @@ describe('summarizeQuery', () => {
       )
     );
     expect(show).toBe('Average latency');
+  });
+
+  it('gives the conditions as chips: quick filters first, a single equality as field and value', () => {
+    const summary = summarizeQuery(
+      input(
+        {
+          filters: [
+            filter({
+              field: 'resource.attributes.service.name',
+              values: ['flagd'],
+              operator: 'is',
+            }),
+          ],
+        },
+        { quickFilters: ['Failed requests'], scopes: ['Server'] }
+      )
+    );
+    expect(summary.chips.map((chip) => chip.kind)).toEqual(['quick', 'scope', 'filter']);
+    expect(summary.chips[2]).toEqual(expect.objectContaining({ field: 'Service', value: 'flagd' }));
+    expect(summary.where).toBe('Failed requests · Server · Service = flagd');
+  });
+
+  it('gives the metrics, the groups and the sort apart, for the line after the arrow', () => {
+    const summary = summarizeQuery(
+      input({
+        aggregations: [{ id: 'a', fn: 'count' }],
+        groupBy: { fields: ['resource.attributes.service.name'] },
+      })
+    );
+    expect(summary.metrics).toEqual(['Count']);
+    expect(summary.groups).toEqual(['Service']);
   });
 });

@@ -55,6 +55,19 @@ export interface ProfileFilterPreset {
   conditions: PresetCondition[];
   /** The scope this preset narrows to as well (e.g. external calls are client spans). */
   scopeId?: string;
+  /**
+   * A value of the first condition the person can change from the preset's chip ("Slower than 1s":
+   * 250ms, 500ms, 1s ...). The preset stays on whatever value is chosen.
+   */
+  valueEdit?: {
+    /** The chip's name with the value in it, e.g. "Slower than {value}". */
+    chipLabel: string;
+    /** The flyout's section label, e.g. "Slower than". */
+    title: string;
+    /** Which value of the condition it sets: 0 for a lower bound, 1 for an upper one. */
+    valueIndex: number;
+    options: Array<{ value: string; label: string }>;
+  };
 }
 
 /** A quick filter resolved against a dataset: what it adds, or why it can't be offered. */

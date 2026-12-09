@@ -550,24 +550,43 @@ describe('LogsQueryPanel', () => {
       expect(onModeChange).toHaveBeenLastCalledWith(true);
     });
 
-    it('passes analyze props to the widgets in code mode', () => {
-      renderPanel('source = logs | sort field', undefined, {
-        analyzeIsOpen: false,
-        onToggleAnalyze: noop,
-        hasAnalyzeResult: false,
-      });
-      expect(screen.getByTestId('widgets-analyze-enabled')).toBeInTheDocument();
+    const analyzeStub = (enabled = true) =>
+      ({
+        enabled,
+        isOpen: false,
+        hasResult: false,
+        isLoading: false,
+        result: undefined,
+        isShown: false,
+        toggle: jest.fn(),
+        refresh: jest.fn(),
+        close: jest.fn(),
+      }) as React.ComponentProps<typeof LogsQueryPanel>['analyze'];
+
+    it('no longer puts Inspect query in the top row: it is in the footer', () => {
+      renderPanel('source = logs | sort field', undefined, { analyze: analyzeStub() });
+      expect(screen.queryByTestId('widgets-analyze-enabled')).not.toBeInTheDocument();
     });
 
-    it('does not pass analyze props to the widgets in visual builder mode', () => {
-      renderPanel('source = logs service="web-store"', undefined, {
-        analyzeIsOpen: false,
-        onToggleAnalyze: noop,
-        hasAnalyzeResult: false,
-      });
-      // Switch into the visual builder, where analyze props are gated to undefined.
+    it('shows the status footer with Inspect query in code mode and in the visual builder', () => {
+      const analyze = analyzeStub();
+      renderPanel('source = logs service="web-store"', undefined, { analyze });
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.getByTestId('exploreAnalyzeButton')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('exploreAnalyzeButton'));
+      // Code mode: the page analyzes the query it holds.
+      expect(analyze!.toggle).toHaveBeenLastCalledWith(undefined);
+
       fireEvent.click(screen.getByTestId('pplBuilderModeToggle-builder'));
-      expect(screen.queryByTestId('widgets-analyze-enabled')).not.toBeInTheDocument();
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('exploreAnalyzeButton'));
+      // Builder mode: the builder's draft is handed over.
+      expect(analyze!.toggle).toHaveBeenLastCalledWith(expect.any(String));
+    });
+
+    it('has no footer when the analyze flag is off', () => {
+      renderPanel('source = logs | sort field', undefined, { analyze: analyzeStub(false) });
+      expect(screen.queryByTestId('exploreQueryStatus')).not.toBeInTheDocument();
     });
   });
 

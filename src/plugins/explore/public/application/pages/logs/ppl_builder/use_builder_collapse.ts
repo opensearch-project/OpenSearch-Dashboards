@@ -16,6 +16,8 @@ export const useBuilderCollapse = (isRunning: boolean, succeeded: boolean, enabl
   const [collapsed, setCollapsed] = useState(false);
   const wasRunning = useRef(isRunning);
   const requested = useRef(false);
+  // Whether the builder was opened from its summary, so Esc may fold it back.
+  const reopened = useRef(false);
   const succeededRef = useRef(succeeded);
   succeededRef.current = succeeded;
   const enabledRef = useRef(enabled);
@@ -33,7 +35,10 @@ export const useBuilderCollapse = (isRunning: boolean, succeeded: boolean, enabl
   useEffect(() => {
     if (wasRunning.current && !isRunning && requested.current) {
       requested.current = false;
-      if (enabled && succeededRef.current) setCollapsed(true);
+      if (enabled && succeededRef.current) {
+        reopened.current = false;
+        setCollapsed(true);
+      }
     }
     wasRunning.current = isRunning;
   }, [isRunning, enabled]);
@@ -47,6 +52,15 @@ export const useBuilderCollapse = (isRunning: boolean, succeeded: boolean, enabl
     }
   }, [enabled]);
 
-  const expand = useCallback(() => setCollapsed(false), []);
-  return { collapsed: collapsed && enabled, expand };
+  const expand = useCallback(() => {
+    reopened.current = true;
+    setCollapsed(false);
+  }, []);
+  /** Folds it back to the summary, if it was opened from there. The caller checks nothing changed. */
+  const foldBack = useCallback(() => {
+    if (!reopened.current) return;
+    reopened.current = false;
+    setCollapsed(true);
+  }, []);
+  return { collapsed: collapsed && enabled, expand, foldBack };
 };
