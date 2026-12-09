@@ -22,16 +22,37 @@ export interface PPLSourceCheckDataset {
   dataSource?: { id?: string };
 }
 
+// The PPL API accepts an optional leading `|` before a command that must open the query.
+const LEADING_PIPE_BEFORE_FIRST_COMMAND =
+  /^\s*\|\s*(?=(?:search\s+)?source\s*=|describe\b|show\b|multisearch\b)/i;
+
 /**
- * Extracts the index named after the first `source=` in a PPL query, stripped of surrounding
- * backticks/quotes. Returns `undefined` when no `source=` is found.
+ * Drops an optional leading `|` before `source=`, `search source=`, `describe`, `show` or
+ * `multisearch`, so prepending `source = <dataset>` cannot push that command out of first position.
+ * Any other leading-pipe query (`| where ...`) is returned unchanged.
+ */
+export const stripLeadingPipeBeforeFirstCommand = (queryString: string): string =>
+  queryString.replace(LEADING_PIPE_BEFORE_FIRST_COMMAND, '');
+
+/**
+ * True when the query opens with `multisearch`, optionally after a leading `|`. Its subsearches
+ * name their own sources, so callers must not prepend a source or rewrite it.
+ */
+export const isPPLMultisearchQuery = (queryString: string): boolean =>
+  /^\s*multisearch\b/i.test(stripLeadingPipeBeforeFirstCommand(queryString));
+
+/**
+ * Extracts the index named after the first `source=` (or its synonym `index=`) in a PPL query,
+ * stripped of surrounding backticks/quotes. Returns `undefined` when no `source=` is found, or for
+ * a `multisearch` query, which has no single source.
  *
  * Intentionally simple: it reads the first `source=` token only and does not resolve aliases or
- * handle multi-source/subquery forms. Aliases and cross-cluster names are resolved later by
+ * handle other multi-source/subquery forms. Aliases and cross-cluster names are resolved later by
  * {@link PPLSourceTimeFieldChecker}, which asks the cluster for the target's fields.
  */
 export const extractPPLSourceIndex = (queryString: string): string | undefined => {
-  const match = /\bsource\s*=\s*([`'"]?)([^\s`'"|,]+)\1/i.exec(queryString);
+  if (isPPLMultisearchQuery(queryString)) return undefined;
+  const match = /(?:^|[\s(|[])(?:source|index)\s*=\s*([`'"]?)([^\s`'"|,\]]+)\1/i.exec(queryString);
   return match?.[2];
 };
 
@@ -62,6 +83,15 @@ export const pplSourceDiffersFromDataset = (
       return new RegExp(`^${escaped}$`).test(target);
     });
 };
+
+export interface PPLSourceCheckOptions {
+  /**
+   * Check the source's fields even when the dataset title covers its name. For the datasets of a
+   * multisearch or union query: each names its own index, which can lack the time field although
+   * the dataset pattern covers it (a lookup `logs-lookup` under dataset `logs-*`).
+   */
+  checkCoveredSource?: boolean;
+}
 
 /** Fetches the field list of an index pattern (`source=` value) on a data source. */
 export type PPLSourceFieldsResolver = (
@@ -98,12 +128,16 @@ export class PPLSourceTimeFieldChecker {
    */
   private getCheckKey(
     queryString: string,
-    dataset: PPLSourceCheckDataset | undefined
+    dataset: PPLSourceCheckDataset | undefined,
+    options?: PPLSourceCheckOptions
   ): { key: string; source: string } | undefined {
     const timeFieldName = dataset?.timeFieldName;
     if (!timeFieldName) return undefined;
-    if (!pplSourceDiffersFromDataset(queryString, dataset?.title)) return undefined;
-    const source = extractPPLSourceIndex(queryString)!;
+    const source = extractPPLSourceIndex(queryString);
+    if (!source) return undefined;
+    if (!options?.checkCoveredSource && !pplSourceDiffersFromDataset(queryString, dataset?.title)) {
+      return undefined;
+    }
     const key = [dataset?.dataSource?.id ?? '', source.toLowerCase(), timeFieldName].join('\u0000');
     return { key, source };
   }
@@ -114,9 +148,10 @@ export class PPLSourceTimeFieldChecker {
    */
   public peek(
     queryString: string,
-    dataset: PPLSourceCheckDataset | undefined
+    dataset: PPLSourceCheckDataset | undefined,
+    options?: PPLSourceCheckOptions
   ): boolean | undefined {
-    const check = this.getCheckKey(queryString, dataset);
+    const check = this.getCheckKey(queryString, dataset, options);
     if (!check) return false;
     return this.resolved.get(check.key);
   }
@@ -124,9 +159,10 @@ export class PPLSourceTimeFieldChecker {
   /** Whether the query's source lacks the dataset's time field. Never rejects. */
   public async sourceLacksTimeField(
     queryString: string,
-    dataset: PPLSourceCheckDataset | undefined
+    dataset: PPLSourceCheckDataset | undefined,
+    options?: PPLSourceCheckOptions
   ): Promise<boolean> {
-    const check = this.getCheckKey(queryString, dataset);
+    const check = this.getCheckKey(queryString, dataset, options);
     if (!check) return false;
     const { key, source } = check;
 

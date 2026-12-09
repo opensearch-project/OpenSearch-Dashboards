@@ -178,6 +178,38 @@ describe('enrichStreamingQuery', () => {
     });
     expect(out.indexOf('WHERE')).toBeLessThan(out.indexOf('rex'));
   });
+
+  it('filters each multisearch subsearch and adds no sort, as the interceptor does', () => {
+    const out = enrichStreamingQuery({
+      queryString: 'multisearch [search source=a | head 5] [search source=b]',
+      timeFieldName: '@timestamp',
+      timeRange: RANGE,
+    });
+    const where = buildTimeFilterWhereClause('@timestamp', RANGE);
+    expect(out).toBe(
+      `multisearch [search source=a | ${where} | head 5] [search source=b | ${where}]`
+    );
+  });
+
+  it('leaves describe and show untouched, as the interceptor does', () => {
+    for (const queryString of ['describe logs', 'show datasources']) {
+      expect(
+        enrichStreamingQuery({ queryString, timeFieldName: '@timestamp', timeRange: RANGE })
+      ).toBe(queryString);
+    }
+  });
+
+  it('does not split on a pipe inside a string literal', () => {
+    const out = enrichStreamingQuery({
+      queryString: "source=logs | where msg = 'a|b'",
+      timeFieldName: '@timestamp',
+      timeRange: RANGE,
+      skipDefaultSort: true,
+    });
+    expect(out).toBe(
+      `source=logs | ${buildTimeFilterWhereClause('@timestamp', RANGE)} | where msg = 'a|b'`
+    );
+  });
 });
 
 describe('enrichStreamingQuery with a patterns command', () => {
