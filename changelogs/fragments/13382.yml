@@ -1,4 +1,0 @@
-feat:
-- [Explore] Collapsible, labeled query builder layout for Logs, Traces and Agent Traces ([#13382](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13382))
-- [Explore] Prompt is a choice of the Code / Builder toggle in place of the Ask AI link, and Logs, Traces and Agent Traces get a Code / Prompt toggle and the Inspect query status line without the builder flags ([#13382](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13382))
-- [Explore] The Refresh / Update / Stop run control keeps one minimum width, so its label changing does not move the bar around it, and Agent Traces uses it in place of its own Update button and cancel icon. This applies without a flag, to the Explore top nav, the Metrics visualization editor and Agent Traces ([#13382](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13382))
