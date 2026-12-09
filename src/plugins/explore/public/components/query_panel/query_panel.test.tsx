@@ -103,6 +103,15 @@ describe('QueryPanel', () => {
     expect(screen.getByTestId('query-panel-widgets')).toBeInTheDocument();
   });
 
+  // ResizableQueryContainer sizes the panel from this row; without it a wrapped toolbar squeezes
+  // the editor.
+  it('renders the widgets in the row the resizable container measures', () => {
+    renderWithProvider(<QueryPanel />);
+    expect(
+      screen.getByTestId('query-panel-widgets').closest('.exploreQueryPanel__widgetsRow')
+    ).not.toBeNull();
+  });
+
   it('shows loading progress when query is loading', () => {
     mockUseSelector
       .mockReturnValueOnce(true) // queryIsLoading
