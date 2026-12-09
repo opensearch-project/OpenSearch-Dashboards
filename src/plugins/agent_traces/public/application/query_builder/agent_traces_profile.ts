@@ -231,10 +231,11 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         { field: 'durationInNanos', operator: 'is_between', values: [FIVE_SECONDS_NS, ''] },
       ],
       valueEdit: {
-        chipLabel: i18n.translate('agentTraces.queryBuilder.filter.slowChip', {
-          defaultMessage: 'Slower than {value}',
-          values: { value: '{value}' },
-        }),
+        chipLabel: (value) =>
+          i18n.translate('agentTraces.queryBuilder.filter.slowChip', {
+            defaultMessage: 'Slower than {value}',
+            values: { value },
+          }),
         title: i18n.translate('agentTraces.queryBuilder.filter.slowTitle', {
           defaultMessage: 'Slower than',
         }),
@@ -258,10 +259,11 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         },
       ],
       valueEdit: {
-        chipLabel: i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageChip', {
-          defaultMessage: 'Input tokens ≥ {value}',
-          values: { value: '{value}' },
-        }),
+        chipLabel: (value) =>
+          i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageChip', {
+            defaultMessage: 'Input tokens ≥ {value}',
+            values: { value },
+          }),
         title: i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageTitle', {
           defaultMessage: 'Input tokens at least',
         }),

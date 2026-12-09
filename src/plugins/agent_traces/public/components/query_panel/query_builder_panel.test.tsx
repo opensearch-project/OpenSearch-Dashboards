@@ -29,6 +29,7 @@ jest.mock('../../application/utils/state_management/selectors', () => ({
   selectIsLoading: (state: typeof mockState) => state.loading,
   selectOverallQueryStatus: () => ({ status: 'ready' }),
   selectIsQueryEditorDirty: () => false,
+  selectFoldBuilderAfterRun: () => false,
   selectQueryLanguage: () => 'PPL',
   selectPromptToQueryIsLoading: (state: typeof mockState) => state.promptLoading,
   selectIsPromptEditorMode: (state: typeof mockState) => state.prompt,
@@ -39,7 +40,7 @@ jest.mock('../../application/utils/state_management/selectors', () => ({
 jest.mock('../../../../explore/public', () => ({
   pplVisualBuilder: {},
   useBuilderCollapse: () => ({ collapsed: false, expand: jest.fn() }),
-  markBuilderRun: jest.fn(),
+  getLanguageTitle: (_queryString: unknown, id: string) => String(id).toUpperCase(),
   usePromptModeToggle: jest.fn((options: any) => {
     mockPromptToggleOptions = options;
     return {
@@ -186,7 +187,7 @@ describe('QueryBuilderPanel', () => {
     expect(mockDispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'run',
-        args: [expect.anything(), 'source = t | stats count()'],
+        args: [expect.anything(), 'source = t | stats count()', { foldBuilder: true }],
       })
     );
   });

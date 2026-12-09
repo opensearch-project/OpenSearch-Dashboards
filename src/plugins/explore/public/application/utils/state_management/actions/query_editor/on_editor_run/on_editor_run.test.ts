@@ -372,4 +372,42 @@ describe('onEditorRunActionCreator', () => {
       expect(calls).toEqual(['clearLastExecutedData', 'runQuery']);
     });
   });
+  describe('arming the builder to fold after the run', () => {
+    const foldCalls = () =>
+      mockDispatch.mock.calls
+        .map(([action]) => action as { type?: string; payload?: unknown })
+        .filter((action) => action?.type === 'queryEditor/setFoldBuilderAfterRun');
+
+    it('arms it for a run that asked for it, once the run is going to start', () => {
+      onEditorRunActionCreator(mockServices, testEditorText, { foldBuilder: true })(
+        mockDispatch,
+        mockGetState
+      );
+      expect(foldCalls()).toEqual([{ type: 'queryEditor/setFoldBuilderAfterRun', payload: true }]);
+      expect(mockRunQueryActionCreator).toHaveBeenCalled();
+    });
+
+    it('does not arm it for a run that did not ask for it (a page query)', () => {
+      onEditorRunActionCreator(mockServices, testEditorText)(mockDispatch, mockGetState);
+      expect(foldCalls()).toEqual([{ type: 'queryEditor/setFoldBuilderAfterRun', payload: false }]);
+    });
+
+    it('does not arm it when the run is disabled', () => {
+      setMockState({ queryExecutionButtonStatus: 'DISABLED' as QueryExecutionButtonStatus });
+      onEditorRunActionCreator(mockServices, testEditorText, { foldBuilder: true })(
+        mockDispatch,
+        mockGetState
+      );
+      expect(foldCalls()).toEqual([]);
+    });
+
+    it('does not arm it when a prompt cannot run', () => {
+      setMockState({ editorMode: EditorMode.Prompt, promptModeIsAvailable: false });
+      onEditorRunActionCreator(mockServices, testEditorText, { foldBuilder: true })(
+        mockDispatch,
+        mockGetState
+      );
+      expect(foldCalls()).toEqual([]);
+    });
+  });
 });

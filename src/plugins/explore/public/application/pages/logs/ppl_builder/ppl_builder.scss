@@ -442,51 +442,25 @@
   color: $plqSub;
 }
 
-// A quick filter in the Where line: the same white, outlined control as the Quick filters button
-// above it, with its bolt and name, so it reads as what came from there.
+// A quick filter in the Where line is an OUI badge, set to the same white, outlined look as the
+// Quick filters button above it, with its bolt and name, so it reads as what came from there.
+.plqBuilder .plqWhereChip__quickWrap {
+  display: inline-flex;
+}
+
 .plqBuilder .plqWhereChip--quick {
-  gap: 0;
   height: 26px;
-  padding: 0;
+  line-height: 24px;
   background: $plqCtlBg;
   border: 1px solid $plqBorder;
   border-radius: 6px;
-  overflow: hidden;
-
-  .plqWhereChip__quickButton {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 100%;
-    padding: 0 8px;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-    font-size: 13px;
-    font-weight: 400;
-    color: $plqInk;
-    cursor: pointer;
-
-    &:hover:not(.plqWhereChip__quickButton--static),
-    &[aria-expanded="true"] {
-      background: $plqXHover;
-    }
-
-    &--static {
-      cursor: default;
-    }
-  }
+  font-size: 13px;
+  font-weight: 400;
+  color: $plqInk;
 
   .plqWhereChip__bolt {
+    margin-right: 6px;
     color: $plqPrimary;
-  }
-
-  // The remove cell is a column of its own, set off by a divider, as in the dropdowns above.
-  .plqPillX.euiButtonIcon {
-    height: 100%;
-    width: 22px;
-    border-left: 1px solid $plqBorder;
-    border-radius: 0;
   }
 }
 

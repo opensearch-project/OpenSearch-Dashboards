@@ -21,35 +21,8 @@
     color: $euiTextColor;
   }
 
-  &__dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: $euiColorSuccess;
-
-    &--edited {
-      background: $euiColorWarning;
-    }
-
-    &--running {
-      background: $euiColorPrimary;
-    }
-  }
-
-  // Inspect query is a quiet 12px link, as small as the status text beside it.
+  // Inspect query is as small as the status text beside it.
   &__inspect {
-    padding: 0 $euiSizeXS;
-    font-size: 12px;
-    line-height: 24px;
-    color: $euiColorPrimary;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-
-    &:hover,
-    &:focus-visible,
-    &[aria-pressed="true"] {
-      text-decoration: underline;
-    }
+    flex-shrink: 0;
   }
 }

@@ -43,6 +43,13 @@ jest.mock('./actions/ppl_lint_fix_action', () => ({
   usePPLLintFixAction: jest.fn(),
 }));
 
+jest.mock('../../../../opensearch_dashboards_react/public', () => ({
+  ...jest.requireActual('../../../../opensearch_dashboards_react/public'),
+  useOpenSearchDashboards: () => ({
+    services: { data: { query: { queryString: {} } } },
+  }),
+}));
+
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
   useSelector: jest.fn(),

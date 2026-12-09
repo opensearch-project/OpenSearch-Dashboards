@@ -30,6 +30,7 @@ import { getSaveButtonRun } from './top_nav_links/top_nav_save/top_nav_save';
 import { SavedAgentTraces } from '../../saved_agent_traces';
 import {
   setDateRange,
+  setFoldBuilderAfterRun,
   setHasUserInitiatedQuery,
   setOverallQueryStatus,
 } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
@@ -38,7 +39,7 @@ import { useClearEditors, useEditorRef } from '../../application/hooks';
 import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { abortAllActiveQueries } from '../../application/utils/state_management/actions/query_actions';
 import { QueryExecutionButton } from './query_execution_button';
-import { markBuilderRun } from '../../../../explore/public';
+import { runPPLAnalyzeWithSource } from '../../../../explore/public';
 import { Query, TimeRange } from '../../../../data/common';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 
@@ -155,7 +156,6 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedAgentTraces }: Top
 
   const handleQuerySubmit = useCallback(
     (payload?: { dateRange?: TimeRange; query?: Query }) => {
-      markBuilderRun();
       if (payload?.dateRange) {
         dispatch(setDateRange(payload.dateRange));
       }
@@ -163,8 +163,19 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedAgentTraces }: Top
       // In Builder mode the code editor is unmounted: the draft is in the query string manager.
       const editorText =
         editorRef.current?.getValue() ?? String(queryString.getQuery().query || '');
+      // Everything that comes through here is a run the person asked for (Run, Refresh, Update,
+      // Cmd/Ctrl+Enter, or a range picked from the date picker, which the search bar submits the
+      // same way), so the builder folds when it finishes.
       // @ts-expect-error TS2345 TODO(ts-error): fixme
-      dispatch(onEditorRunActionCreator(services, editorText));
+      dispatch(onEditorRunActionCreator(services, editorText, { foldBuilder: true }));
+
+      // An open Inspect query pane describes what just ran, as it does on the Explore pages.
+      runPPLAnalyzeWithSource({
+        query: { ...queryString.getQuery(), query: editorText },
+        http: services.http,
+        timefilter: services.data.query.timefilter.timefilter,
+        onlyIfOpen: true,
+      });
     },
     [dispatch, services, editorRef, queryString]
   );
@@ -172,6 +183,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedAgentTraces }: Top
   const handleQueryCancel = useCallback(() => {
     abortAllActiveQueries();
     dispatch(setHasUserInitiatedQuery(false));
+    dispatch(setFoldBuilderAfterRun(false));
     // Clear all cached results to ensure refresh works properly after cancel
     dispatch(clearResults());
     // Reset overall query status to UNINITIALIZED to stop spinner immediately

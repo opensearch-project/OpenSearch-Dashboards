@@ -153,6 +153,7 @@ const OperatorPopover: React.FC<{
     <SearchPopoverMenu
       options={options}
       checkable
+      multiSelect={false}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterOperatorSearch', {
         defaultMessage: 'Operator…',
       })}

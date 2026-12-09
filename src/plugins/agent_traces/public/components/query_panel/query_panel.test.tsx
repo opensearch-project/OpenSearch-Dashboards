@@ -32,6 +32,7 @@ jest.mock('../../application/hooks', () => ({
 jest.mock('../../../../explore/public', () => ({
   ModeButtonGroup: () => <div data-test-subj="mode-toggle" />,
   usePromptModeToggle: () => ({ prompt: undefined, onChange: jest.fn() }),
+  getLanguageTitle: (_qs: unknown, id: string) => String(id).toUpperCase(),
   QueryStatusFooter: ({ onInspect }: { onInspect: () => void }) => (
     <button data-test-subj="query-status-footer" onClick={onInspect} />
   ),
@@ -39,6 +40,13 @@ jest.mock('../../../../explore/public', () => ({
 
 jest.mock('./actions/ppl_execute_query_action', () => ({
   usePPLExecuteQueryAction: jest.fn(),
+}));
+
+jest.mock('../../../../opensearch_dashboards_react/public', () => ({
+  ...jest.requireActual('../../../../opensearch_dashboards_react/public'),
+  useOpenSearchDashboards: () => ({
+    services: { data: { query: { queryString: {} } } },
+  }),
 }));
 
 jest.mock('react-redux', () => ({

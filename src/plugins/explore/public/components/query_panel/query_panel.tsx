@@ -22,6 +22,9 @@ import { useEditorFocus, useLanguageSwitch } from '../../application/hooks';
 import { ModeButtonGroup } from '../../application/pages/logs/ppl_builder/mode_button_group';
 import { usePromptModeToggle } from '../../application/pages/logs/ppl_builder/use_prompt_mode_toggle';
 import { QueryStatusFooter } from '../analyze/query_status_footer';
+import { getLanguageTitle } from '../analyze/language_title';
+import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
+import type { ExploreServices } from '../../types';
 import type { AnalyzeQuery } from '../analyze/use_analyze_query';
 import { QueryPanelGeneratedQuery } from './query_panel_generated_query';
 import { usePPLExecuteQueryAction } from './actions/ppl_execute_query_action';
@@ -58,6 +61,7 @@ const QueryPanel = ({
   const isLoading = queryIsLoading || promptToQueryIsLoading;
   const { streaming, isPolling: isStreaming } = usePageStreamingStatus();
 
+  const { services } = useOpenSearchDashboards<ExploreServices>();
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const queryLanguage = useSelector(selectQueryLanguage);
   const isQueryEditorDirty = useSelector(selectIsQueryEditorDirty);
@@ -109,7 +113,7 @@ const QueryPanel = ({
       </div>
       {analyze?.enabled && (
         <QueryStatusFooter
-          language={String(queryLanguage || '').toUpperCase()}
+          language={getLanguageTitle(services.data.query.queryString, queryLanguage)}
           running={isLoading}
           edited={isQueryEditorDirty}
           ranAt={overallQueryStatus?.startTime}

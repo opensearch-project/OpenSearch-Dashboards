@@ -9,9 +9,12 @@ import { EuiPanel, EuiProgress } from '@elastic/eui';
 import {
   ModeButtonGroup,
   QueryStatusFooter,
+  getLanguageTitle,
   usePromptModeToggle,
 } from '../../../../explore/public';
 import type { AnalyzeQuery } from '../../../../explore/public';
+import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
+import { AgentTracesServices } from '../../types';
 import { QueryPanelEditor } from './query_panel_editor';
 import { QueryPanelWidgets } from './query_panel_widgets';
 import {
@@ -45,6 +48,7 @@ const QueryPanel = ({ analyze }: QueryPanelProps) => {
   const promptToQueryIsLoading = useSelector(selectPromptToQueryIsLoading);
   const isLoading = queryIsLoading || promptToQueryIsLoading;
 
+  const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const queryLanguage = useSelector(selectQueryLanguage);
   const isQueryEditorDirty = useSelector(selectIsQueryEditorDirty);
@@ -92,7 +96,7 @@ const QueryPanel = ({ analyze }: QueryPanelProps) => {
       </div>
       {analyze?.enabled && (
         <QueryStatusFooter
-          language={String(queryLanguage || '').toUpperCase()}
+          language={getLanguageTitle(services.data.query.queryString, queryLanguage)}
           running={isLoading}
           edited={isQueryEditorDirty}
           ranAt={overallQueryStatus?.startTime}

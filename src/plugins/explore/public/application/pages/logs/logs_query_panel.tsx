@@ -36,6 +36,7 @@ import {
   selectQueryLanguage,
   selectQueryProgress,
   selectIsQueryEditorDirty,
+  selectFoldBuilderAfterRun,
   selectOverallQueryStatus,
   selectQueryString,
 } from '../../../application/utils/state_management/selectors';
@@ -44,7 +45,10 @@ import {
   QueryExecutionStatus,
   QueryProgress,
 } from '../../../application/utils/state_management/types';
-import { setIsQueryEditorDirty } from '../../../application/utils/state_management/slices/query_editor/query_editor_slice';
+import {
+  setFoldBuilderAfterRun,
+  setIsQueryEditorDirty,
+} from '../../../application/utils/state_management/slices/query_editor/query_editor_slice';
 import { onEditorRunActionCreator } from '../../../application/utils/state_management/actions/query_editor';
 import { PPLBuilder } from './ppl_builder';
 import type { BuilderProfile } from './ppl_builder/profile';
@@ -52,8 +56,8 @@ import { pplVisualBuilder, resolveVisualBuilder } from './ppl_builder/visual_bui
 import { ModeButtonGroup } from './ppl_builder/mode_button_group';
 import { useBuilderMode } from './ppl_builder/use_builder_mode';
 import { usePromptModeToggle } from './ppl_builder/use_prompt_mode_toggle';
-import { markBuilderRun } from './ppl_builder/builder_run_signal';
 import { QueryStatusFooter } from '../../../components/analyze/query_status_footer';
+import { getLanguageTitle } from '../../../components/analyze/language_title';
 import type { AnalyzeQuery } from '../../../components/analyze/use_analyze_query';
 import { useBuilderCollapse } from './ppl_builder/use_builder_collapse';
 import '../../../components/query_panel/query_panel.scss';
@@ -129,6 +133,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // Changes each time a query finishes, so the builder asks its language for fields again (a
   // source can learn fields from results). Null while a query runs.
   const overallQueryStatus = useSelector(selectOverallQueryStatus);
+  const foldBuilderAfterRun = useSelector(selectFoldBuilderAfterRun);
   const isQueryEditorDirty = useSelector(selectIsQueryEditorDirty);
   const fieldsRefreshKey =
     overallQueryStatus?.status === QueryExecutionStatus.LOADING
@@ -183,8 +188,12 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
   const { collapsed, expand, foldBack } = useBuilderCollapse(
     isLoading,
-    overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
-    showBuilder
+    // Only results fold it: a failed, stopped or replaced run leaves it open to be fixed.
+    overallQueryStatus?.status === QueryExecutionStatus.READY ||
+      overallQueryStatus?.status === QueryExecutionStatus.NO_RESULTS,
+    showBuilder,
+    foldBuilderAfterRun,
+    () => dispatch(setFoldBuilderAfterRun(false))
   );
   useEffect(() => {
     onCollapsedChange?.(collapsed);
@@ -230,9 +239,8 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
   // Cmd/Ctrl+Enter runs the current draft. The execution layer
   // (`addPPLSourceClause`) supplies the source clause when the query lacks one.
   const handleRun = useCallback(() => {
-    markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
-    dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
+    dispatch(onEditorRunActionCreator(services, builderQueryRef.current, { foldBuilder: true }));
     analyze?.refresh(builderQueryRef.current);
   }, [dispatch, services, builderQueryRef, analyze]);
 
@@ -296,19 +304,22 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
         </EuiFlexItem>
       </EuiFlexGroup>
 
-      {analyze?.enabled && (
-        <QueryStatusFooter
-          language={String(queryLanguage || '').toUpperCase()}
-          running={isLoading}
-          edited={isQueryEditorDirty}
-          ranAt={overallQueryStatus?.startTime}
-          canInspect={String(queryLanguage).toLowerCase() === 'ppl' && !isPromptMode}
-          inspectOpen={analyze.isOpen}
-          // The builder's draft is not held by the page, so it is handed over; in Code mode the
-          // page analyzes the query it holds, as it always did.
-          onInspect={() => analyze.toggle(showBuilder ? builderQueryRef.current : undefined)}
-        />
-      )}
+      {/* The line stays whether or not Inspect query is on: edited / up to date is the builder's. */}
+      <QueryStatusFooter
+        language={getLanguageTitle(queryString, queryLanguage)}
+        running={isLoading}
+        edited={isQueryEditorDirty}
+        ranAt={overallQueryStatus?.startTime}
+        canInspect={
+          Boolean(analyze?.enabled) &&
+          String(queryLanguage).toLowerCase() === 'ppl' &&
+          !isPromptMode
+        }
+        inspectOpen={Boolean(analyze?.isOpen)}
+        // The builder's draft is not held by the page, so it is handed over; in Code mode the
+        // page analyzes the query it holds, as it always did.
+        onInspect={() => analyze?.toggle(showBuilder ? builderQueryRef.current : undefined)}
+      />
 
       {isStreaming ? (
         <StreamingProgressBar streaming={streaming} />

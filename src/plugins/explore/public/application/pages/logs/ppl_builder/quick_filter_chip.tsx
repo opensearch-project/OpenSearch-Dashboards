@@ -4,9 +4,8 @@
  */
 
 import React from 'react';
-import { EuiIcon, EuiToolTip } from '@elastic/eui';
+import { EuiBadge, EuiIcon, EuiToolTip } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
-import { RemoveButton } from '../../../components/query_builder';
 import { SearchPopoverMenu } from './search_popover_menu';
 
 export interface QuickFilterChipProps {
@@ -43,6 +42,10 @@ export const QuickFilterChip: React.FC<QuickFilterChipProps> = ({
   valueEdit,
   onRemove,
 }) => {
+  const removeLabel = i18n.translate('explore.pplBuilder.removeQuickFilter', {
+    defaultMessage: 'Remove {name}',
+    values: { name: label },
+  });
   const body = (
     <>
       <EuiIcon type="bolt" size="s" className="plqWhereChip__bolt" aria-hidden="true" />
@@ -55,66 +58,65 @@ export const QuickFilterChip: React.FC<QuickFilterChipProps> = ({
       {queryText && <code className="plqQuickTooltip__query">{queryText}</code>}
     </div>
   );
+  // The chip is an OUI badge: its label (when there is a value to change) and its remove icon are
+  // two buttons of it, with the focus and hover styling OUI gives them.
+  const badge = (extra: Partial<React.ComponentProps<typeof EuiBadge>> = {}) => (
+    <EuiBadge
+      color="hollow"
+      className="plqWhereChip plqWhereChip--quick"
+      iconType="cross"
+      iconSide="right"
+      iconOnClick={onRemove}
+      iconOnClickAriaLabel={removeLabel}
+      closeButtonProps={{ 'data-test-subj': `pplBuilderQuickChipRemove-${id}` }}
+      data-test-subj={`pplBuilderQuickChipLabel-${id}`}
+      {...extra}
+    >
+      {body}
+    </EuiBadge>
+  );
+
+  const chip = valueEdit ? (
+    <SearchPopoverMenu
+      searchable={false}
+      checkable
+      multiSelect={false}
+      options={valueEdit.options.map((option) => ({
+        key: option.value,
+        label: option.label,
+        selected: option.value === valueEdit.selected,
+        onSelect: () => valueEdit.onSelect(option.value),
+        dataTestSubj: `pplBuilderQuickChipOption-${id}-${option.value}`,
+      }))}
+      searchPlaceholder=""
+      emptyMessage=""
+      title={valueEdit.title}
+      trigger={(open, isOpen) => ({
+        anchor: (
+          // The tooltip stays out of the way of the open flyout.
+          <EuiToolTip content={isOpen ? undefined : tooltip} position="top">
+            {badge({
+              onClick: open,
+              onClickAriaLabel: i18n.translate('explore.pplBuilder.quickChipEdit', {
+                defaultMessage: 'Change {name}',
+                values: { name: label },
+              }),
+              'aria-haspopup': 'listbox',
+              'aria-expanded': isOpen,
+            } as Partial<React.ComponentProps<typeof EuiBadge>>)}
+          </EuiToolTip>
+        ),
+      })}
+    />
+  ) : (
+    <EuiToolTip content={tooltip} position="top">
+      {badge()}
+    </EuiToolTip>
+  );
 
   return (
-    <span className="plqWhereChip plqWhereChip--quick" data-test-subj={`pplBuilderQuickChip-${id}`}>
-      {valueEdit ? (
-        <SearchPopoverMenu
-          searchable={false}
-          checkable
-          multiSelect={false}
-          options={valueEdit.options.map((option) => ({
-            key: option.value,
-            label: option.label,
-            selected: option.value === valueEdit.selected,
-            onSelect: () => valueEdit.onSelect(option.value),
-            dataTestSubj: `pplBuilderQuickChipOption-${id}-${option.value}`,
-          }))}
-          searchPlaceholder=""
-          emptyMessage=""
-          title={valueEdit.title}
-          trigger={(open, isOpen) => ({
-            anchor: (
-              // The tooltip stays out of the way of the open flyout.
-              <EuiToolTip content={isOpen ? undefined : tooltip} position="top">
-                <button
-                  type="button"
-                  className="plqWhereChip__quickButton"
-                  aria-haspopup="listbox"
-                  aria-expanded={isOpen}
-                  aria-label={i18n.translate('explore.pplBuilder.quickChipEdit', {
-                    defaultMessage: 'Change {name}',
-                    values: { name: label },
-                  })}
-                  onClick={open}
-                  data-test-subj={`pplBuilderQuickChipLabel-${id}`}
-                >
-                  {body}
-                </button>
-              </EuiToolTip>
-            ),
-          })}
-        />
-      ) : (
-        <EuiToolTip content={tooltip} position="top">
-          <span
-            className="plqWhereChip__quickButton plqWhereChip__quickButton--static"
-            tabIndex={0}
-            data-test-subj={`pplBuilderQuickChipLabel-${id}`}
-          >
-            {body}
-          </span>
-        </EuiToolTip>
-      )}
-      <RemoveButton
-        variant="chip"
-        ariaLabel={i18n.translate('explore.pplBuilder.removeQuickFilter', {
-          defaultMessage: 'Remove {name}',
-          values: { name: label },
-        })}
-        onClick={onRemove}
-        dataTestSubj={`pplBuilderQuickChipRemove-${id}`}
-      />
+    <span className="plqWhereChip__quickWrap" data-test-subj={`pplBuilderQuickChip-${id}`}>
+      {chip}
     </span>
   );
 };

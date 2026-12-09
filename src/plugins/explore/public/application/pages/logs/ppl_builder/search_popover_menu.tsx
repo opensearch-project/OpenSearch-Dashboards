@@ -76,6 +76,27 @@ interface SearchPopoverMenuProps {
   searchable?: boolean;
 }
 
+const getItems = (list: HTMLElement | null): HTMLElement[] =>
+  list ? Array.from(list.querySelectorAll<HTMLElement>('[role="option"]')) : [];
+
+const focusItem = (
+  list: HTMLElement | null,
+  where: 'next' | 'previous' | 'first' | 'last',
+  current = -1
+) => {
+  const items = getItems(list);
+  if (!items.length) return;
+  const index =
+    where === 'first'
+      ? 0
+      : where === 'last'
+        ? items.length - 1
+        : where === 'next'
+          ? Math.min(current + 1, items.length - 1)
+          : Math.max(current - 1, 0);
+  items[index].focus();
+};
+
 export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   options,
   trigger,
@@ -98,6 +119,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const firstMatchRef = useRef<SearchMenuOption | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (autoOpen) {
@@ -171,6 +193,27 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   };
 
   const { anchor, leading, wrapperClassName } = trigger(toggleOpen, isOpen);
+
+  // Arrow keys move through the options, as in any listbox; Up from the first goes back to the
+  // search box.
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys: Record<string, 'next' | 'previous' | 'first' | 'last'> = {
+      ArrowDown: 'next',
+      ArrowUp: 'previous',
+      Home: 'first',
+      End: 'last',
+    };
+    const move = keys[e.key];
+    if (!move) return;
+    e.preventDefault();
+    const items = getItems(listRef.current);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (move === 'previous' && index <= 0 && searchable) {
+      listRef.current?.closest('.plqFnPopover')?.querySelector<HTMLElement>('input')?.focus();
+      return;
+    }
+    focusItem(listRef.current, move, index);
+  };
 
   const renderRow = (option: SearchMenuOption) => {
     // An option that is off says why to a screen reader too, not only in a tooltip on hover.
@@ -311,6 +354,10 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !isImeComposing(e)) applyFirst();
               if (e.key === 'Escape') close();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                focusItem(listRef.current, 'first');
+              }
             }}
             placeholder={searchPlaceholder}
             data-test-subj={searchDataTestSubj}
@@ -319,9 +366,12 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
       )}
       {title && <div className="plqFnPopover__title">{title}</div>}
       <div
+        ref={listRef}
         className="plqFnPopover__list"
         role="listbox"
+        tabIndex={-1}
         aria-multiselectable={(multiSelect ?? checkable) || undefined}
+        onKeyDown={onListKeyDown}
       >
         {renderListBody()}
       </div>

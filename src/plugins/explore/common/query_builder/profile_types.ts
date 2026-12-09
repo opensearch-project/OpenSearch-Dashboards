@@ -60,8 +60,8 @@ export interface ProfileFilterPreset {
    * 250ms, 500ms, 1s ...). The preset stays on whatever value is chosen.
    */
   valueEdit?: {
-    /** The chip's name with the value in it, e.g. "Slower than {value}". */
-    chipLabel: string;
+    /** The chip's name with the value in it, e.g. "Slower than 1s". */
+    chipLabel: (value: string) => string;
     /** The flyout's section label, e.g. "Slower than". */
     title: string;
     /** Which value of the condition it sets: 0 for a lower bound, 1 for an upper one. */

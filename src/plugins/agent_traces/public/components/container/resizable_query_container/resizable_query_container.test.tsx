@@ -281,6 +281,39 @@ describe('ResizableQueryContainer', () => {
       expect(queryPanelSize()).toBe(before);
     });
 
+    it('follows a builder that is rebuilt, not the one that was removed', async () => {
+      const panelOf = (key: string) => (
+        <div data-test-subj="query-panel" key={key}>
+          <div className="plqBuilder" data-key={key}>
+            Builder
+          </div>
+        </div>
+      );
+      const { rerender } = renderBuilder(400);
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={panelOf('a')} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      // A saved query loads: the builder is a new element.
+      await act(async () => {
+        rerender(
+          <ResizableQueryContainer queryPanel={panelOf('b')} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      const rebuilt = document.querySelector('.plqBuilder[data-key="b"]') as HTMLElement;
+      Object.defineProperty(rebuilt, 'scrollHeight', { value: 250, configurable: true });
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      act(() => resizeElement(rebuilt));
+      expect(queryPanelSize()).toBe(250);
+    });
+
     it('lets the user drag the resizer smaller than the builder height', () => {
       const { rerender } = renderBuilder(400);
 

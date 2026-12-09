@@ -11,7 +11,7 @@ import {
   PPLBuilder,
   pplVisualBuilder,
   QueryStatusFooter,
-  markBuilderRun,
+  getLanguageTitle,
   usePromptModeToggle,
   useBuilderCollapse,
   useBuilderMode,
@@ -36,6 +36,7 @@ import { useDatasetContext } from '../../application/context';
 import {
   selectIsLoading,
   selectIsQueryEditorDirty,
+  selectFoldBuilderAfterRun,
   selectOverallQueryStatus,
   selectPromptModeIsAvailable,
   selectQueryLanguage,
@@ -43,7 +44,10 @@ import {
   selectPromptToQueryIsLoading,
   selectQueryString,
 } from '../../application/utils/state_management/selectors';
-import { setIsQueryEditorDirty } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
+import {
+  setFoldBuilderAfterRun,
+  setIsQueryEditorDirty,
+} from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
 import { EditorMode, QueryExecutionStatus } from '../../application/utils/state_management/types';
 import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor';
 import './query_panel.scss';
@@ -113,10 +117,15 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
 
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
   const overallQueryStatus = useSelector(selectOverallQueryStatus);
+  const foldBuilderAfterRun = useSelector(selectFoldBuilderAfterRun);
   const { collapsed, expand, foldBack } = useBuilderCollapse(
     isLoading,
-    overallQueryStatus?.status !== QueryExecutionStatus.ERROR,
-    showBuilder
+    // Only results fold it: a failed, stopped or replaced run leaves it open to be fixed.
+    overallQueryStatus?.status === QueryExecutionStatus.READY ||
+      overallQueryStatus?.status === QueryExecutionStatus.NO_RESULTS,
+    showBuilder,
+    foldBuilderAfterRun,
+    () => dispatch(setFoldBuilderAfterRun(false))
   );
 
   useEffect(() => {
@@ -140,9 +149,8 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
 
   // Cmd/Ctrl+Enter runs the current draft.
   const handleRun = useCallback(() => {
-    markBuilderRun();
     // @ts-expect-error TS2345 TODO(ts-error): fixme
-    dispatch(onEditorRunActionCreator(services, builderQueryRef.current));
+    dispatch(onEditorRunActionCreator(services, builderQueryRef.current, { foldBuilder: true }));
     analyze?.refresh(builderQueryRef.current);
   }, [dispatch, services, builderQueryRef, analyze]);
 
@@ -191,19 +199,22 @@ export const QueryBuilderPanel: React.FC<QueryBuilderPanelProps> = ({
           )}
         </EuiFlexItem>
       </EuiFlexGroup>
-      {analyze?.enabled && (
-        <QueryStatusFooter
-          language={String(queryLanguage || '').toUpperCase()}
-          running={isLoading}
-          edited={isQueryEditorDirty}
-          ranAt={overallQueryStatus?.startTime}
-          canInspect={String(queryLanguage).toLowerCase() === 'ppl' && !isPromptMode}
-          inspectOpen={analyze.isOpen}
-          // The builder's draft is not held by the page, so it is handed over; in Code mode the
-          // page analyzes the query it holds.
-          onInspect={() => analyze.toggle(showBuilder ? builderQueryRef.current : undefined)}
-        />
-      )}
+      {/* The line stays whether or not Inspect query is on: edited / up to date is the builder's. */}
+      <QueryStatusFooter
+        language={getLanguageTitle(services.data.query.queryString, queryLanguage)}
+        running={isLoading}
+        edited={isQueryEditorDirty}
+        ranAt={overallQueryStatus?.startTime}
+        canInspect={
+          Boolean(analyze?.enabled) &&
+          String(queryLanguage).toLowerCase() === 'ppl' &&
+          !isPromptMode
+        }
+        inspectOpen={Boolean(analyze?.isOpen)}
+        // The builder's draft is not held by the page, so it is handed over; in Code mode the
+        // page analyzes the query it holds.
+        onInspect={() => analyze?.toggle(showBuilder ? builderQueryRef.current : undefined)}
+      />
       {isLoading && (
         <EuiProgress
           size="xs"

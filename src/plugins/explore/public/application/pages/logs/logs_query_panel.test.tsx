@@ -614,9 +614,16 @@ describe('LogsQueryPanel', () => {
       expect(analyze!.toggle).toHaveBeenLastCalledWith(expect.any(String));
     });
 
-    it('has no footer when the analyze flag is off', () => {
+    it('keeps the status line, without Inspect query, when the analyze flag is off', () => {
       renderPanel('source = logs | sort field', undefined, { analyze: analyzeStub(false) });
-      expect(screen.queryByTestId('exploreQueryStatus')).not.toBeInTheDocument();
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.queryByTestId('exploreAnalyzeButton')).not.toBeInTheDocument();
+    });
+
+    it('keeps the status line when there is no analyze at all', () => {
+      renderPanel('source = logs | sort field');
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.queryByTestId('exploreAnalyzeButton')).not.toBeInTheDocument();
     });
   });
 

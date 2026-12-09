@@ -229,6 +229,30 @@ const traceTestSuite = () => {
         verifyMonacoEditorContent('`status.code` = 2');
       });
 
+      it('collapses to a summary after a run, and opens again when the summary is clicked', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('exploreQueryExecutionButton').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible');
+        cy.getElementByTestId('pplBuilderSummaryWhere').should('contain.text', 'Error');
+        cy.getElementByTestId('pplBuilderCollapsed').click();
+        cy.getElementByTestId('pplBuilderCollapsed').should('not.exist');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Error');
+      });
+
+      it('clears every row with Clear all', () => {
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
+        cy.getElementByTestId('pplBuilderPinnedButton-status').click();
+        cy.getElementByTestId('pplBuilderPinnedOption-status-2').should('be.visible').click();
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderClearAll').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilderPinnedButton-status').should('contain.text', 'Any');
+        cy.getElementByTestId('pplBuilderClearAll').should('be.disabled');
+      });
+
       // Picks the first value a pinned dropdown offers, and returns its text.
       const pickFirstPinnedValue = (id) => {
         cy.getElementByTestId(`pplBuilderPinnedButton-${id}`).click();

@@ -42,6 +42,29 @@ describe('summarizeQuery', () => {
     expect(summarizeQuery(input({ filters: [filter({ values: [] })] })).where).toBe('All spans');
   });
 
+  it('leaves out what the active language would not write, not only what PPL would not', () => {
+    const state = {
+      filters: [filter({ id: 'a', field: 'name', values: ['x'] }), filter({ id: 'b' })],
+    };
+    const summary = summarizeQuery(
+      input(state, { isComplete: (candidate: WhereFilter) => candidate.id === 'a' })
+    );
+    expect(summary.where).toBe('name = x');
+  });
+
+  it('says the operator in words that are translated, and the field and values in one message', () => {
+    const state = {
+      filters: [
+        filter({ field: 'name', operator: 'exists', values: [] }),
+        filter({ id: 'g', field: 'name', operator: 'is_one_of', values: ['a', 'b'] }),
+      ],
+    };
+    expect(summarizeQuery(input(state)).chips.map((chip) => chip.text)).toEqual([
+      'name exists',
+      'name in a, b',
+    ]);
+  });
+
   it('says which percentile, and names a sort on a metric by that metric', () => {
     const state = {
       aggregations: [

@@ -389,7 +389,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
           return {
             id: resolved.preset.id,
             filterIds: matched.map((filter) => filter.id),
-            label: edit ? edit.chipLabel.replace('{value}', valueLabel) : resolved.preset.label,
+            label: edit ? edit.chipLabel(valueLabel) : resolved.preset.label,
             description: resolved.preset.description,
             queryText: matched
               .map((filter) => compileWhereFilter(filter, getFieldType))
@@ -454,7 +454,14 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         scopes: [
           ...scopeGroups.flatMap((group, index) => {
             const active = group.scopes.find((scope) => scope.id === activeScopes[index]);
-            return active && active.filters.length > 0 ? [`${group.label}: ${active.label}`] : [];
+            return active && active.filters.length > 0
+              ? [
+                  i18n.translate('explore.pplBuilder.summary.scope', {
+                    defaultMessage: '{label}: {value}',
+                    values: { label: group.label, value: active.label },
+                  }),
+                ]
+              : [];
           }),
           ...(structuralActive && localized?.structuralToggle
             ? [localized.structuralToggle.summary]
@@ -469,6 +476,8 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
         isShownElsewhere: (filter) =>
           quickChipFilterIds.has(filter.id) || (localized ? isControlledFilter(filter) : false),
         durationFields,
+        // What the active language would write, not only PPL's.
+        isComplete: (filter) => language.filterText(filter, getFieldType) !== null,
         aggregationColumn: language.aggregationColumn,
         everything:
           localized?.summary?.everything ??
@@ -488,6 +497,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
       isControlledFilter,
       durationFields,
       language,
+      getFieldType,
       quickChips,
       quickChipFilterIds,
     ]

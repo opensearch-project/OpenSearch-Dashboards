@@ -270,10 +270,11 @@ export const TRACES_PROFILE: BuilderProfile = {
         { field: 'durationInNanos', operator: 'is_between', values: [ONE_SECOND_NS, ''] },
       ],
       valueEdit: {
-        chipLabel: i18n.translate('explore.tracesBuilder.filter.slowChip', {
-          defaultMessage: 'Slower than {value}',
-          values: { value: '{value}' },
-        }),
+        chipLabel: (value) =>
+          i18n.translate('explore.tracesBuilder.filter.slowChip', {
+            defaultMessage: 'Slower than {value}',
+            values: { value },
+          }),
         title: i18n.translate('explore.tracesBuilder.filter.slowTitle', {
           defaultMessage: 'Slower than',
         }),

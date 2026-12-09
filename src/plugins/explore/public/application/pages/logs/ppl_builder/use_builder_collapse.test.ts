@@ -4,60 +4,80 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { markBuilderRun } from './builder_run_signal';
 import { useBuilderCollapse } from './use_builder_collapse';
 
 interface Props {
   running: boolean;
   ok: boolean;
   enabled: boolean;
+  /** A run the person asked for is under way: what the run itself sets in the store. */
+  fold: boolean;
 }
 
 const setup = (initial: Partial<Props> = {}) => {
+  const onSettled = jest.fn();
+  const defaults: Props = { running: false, ok: true, enabled: true, fold: false };
   const hook = renderHook(
-    ({ running, ok, enabled }: Props) => useBuilderCollapse(running, ok, enabled),
-    { initialProps: { running: false, ok: true, enabled: true, ...initial } }
+    ({ running, ok, enabled, fold }: Props) =>
+      useBuilderCollapse(running, ok, enabled, fold, onSettled),
+    { initialProps: { ...defaults, ...initial } }
   );
-  const set = (next: Partial<Props>) =>
-    act(() => hook.rerender({ running: false, ok: true, enabled: true, ...next }));
-  return { ...hook, set };
+  const set = (next: Partial<Props>) => act(() => hook.rerender({ ...defaults, ...next }));
+  // A run the person asked for: it starts, then settles with the given outcome.
+  const askedRun = (outcome: Partial<Props> = {}, during: Partial<Props> = {}) => {
+    set({ running: true, fold: true, ...during });
+    set({ running: false, fold: true, ...outcome });
+  };
+  return { ...hook, set, askedRun, onSettled };
 };
 
 describe('useBuilderCollapse', () => {
   it('collapses when a run the person asked for finishes, and opens when asked', () => {
-    const { result, set } = setup();
+    const { result, askedRun, onSettled } = setup();
     expect(result.current.collapsed).toBe(false);
-    act(() => markBuilderRun());
-    set({ running: true });
-    set({ running: false });
+    askedRun();
     expect(result.current.collapsed).toBe(true);
+    expect(onSettled).toHaveBeenCalledTimes(1);
     act(() => result.current.expand());
     expect(result.current.collapsed).toBe(false);
   });
 
   it('collapses on each run, however many times it was opened between them', () => {
-    const { result, set } = setup();
-    const run = () => {
-      act(() => markBuilderRun());
-      set({ running: true });
-      set({ running: false });
-    };
-    run();
+    const { result, askedRun } = setup();
+    askedRun();
     act(() => result.current.expand());
-    run();
+    askedRun();
     expect(result.current.collapsed).toBe(true);
   });
 
   it('leaves the builder open when the run fails, so it can be fixed', () => {
-    const { result, set } = setup();
-    act(() => markBuilderRun());
-    set({ running: true });
-    set({ running: false, ok: false });
+    const { result, askedRun, onSettled } = setup();
+    askedRun({ ok: false });
+    expect(result.current.collapsed).toBe(false);
+    // The request is used up either way.
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the builder open when the run is stopped, which settles without results', () => {
+    const { result, askedRun } = setup();
+    // The overall status is reset when a run is stopped, so there is no success to fold for.
+    askedRun({ ok: false });
     expect(result.current.collapsed).toBe(false);
   });
 
   it('ignores queries the page ran on its own, such as an auto-refresh', () => {
-    const { result, set } = setup();
+    const { result, set, onSettled } = setup();
+    set({ running: true });
+    set({ running: false });
+    expect(result.current.collapsed).toBe(false);
+    expect(onSettled).not.toHaveBeenCalled();
+  });
+
+  it('ignores a run that was not asked for after one that was is over', () => {
+    const { result, askedRun, set } = setup();
+    askedRun();
+    act(() => result.current.expand());
+    // The run reset the request, so the refresh that follows is the page's own.
     set({ running: true });
     set({ running: false });
     expect(result.current.collapsed).toBe(false);
@@ -70,19 +90,17 @@ describe('useBuilderCollapse', () => {
   });
 
   it('does not fold for a run made in Code mode, when switching back to the builder', () => {
-    const { result, set } = setup({ enabled: false });
-    act(() => markBuilderRun());
-    set({ running: true, enabled: false });
-    set({ running: true, enabled: true });
-    set({ running: false, enabled: true });
+    const { result, set, onSettled } = setup({ enabled: false });
+    set({ running: true, enabled: false, fold: true });
+    set({ running: true, enabled: true, fold: true });
+    set({ running: false, enabled: true, fold: true });
     expect(result.current.collapsed).toBe(false);
+    expect(onSettled).toHaveBeenCalledTimes(1);
   });
 
   it('comes back open after leaving the builder', () => {
-    const { result, set } = setup();
-    act(() => markBuilderRun());
-    set({ running: true });
-    set({ running: false });
+    const { result, set, askedRun } = setup();
+    askedRun();
     expect(result.current.collapsed).toBe(true);
     set({ enabled: false });
     expect(result.current.collapsed).toBe(false);
@@ -91,13 +109,11 @@ describe('useBuilderCollapse', () => {
   });
 
   it('folds back on Esc when it was opened from the summary, and not otherwise', () => {
-    const { result, set } = setup();
+    const { result, askedRun } = setup();
     act(() => result.current.foldBack());
     expect(result.current.collapsed).toBe(false);
 
-    act(() => markBuilderRun());
-    set({ running: true });
-    set({ running: false });
+    askedRun();
     expect(result.current.collapsed).toBe(true);
     act(() => result.current.expand());
     expect(result.current.collapsed).toBe(false);

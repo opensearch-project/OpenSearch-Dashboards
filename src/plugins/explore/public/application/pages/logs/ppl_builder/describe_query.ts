@@ -41,7 +41,10 @@ const describeCondition = (
     : condition.values;
   const name = fieldLabel(field);
   if (operator === 'exists' || operator === 'not_exists') {
-    return `${name} ${OPERATOR_DEF_MAP[operator].shortLabel}`.trim();
+    return i18n.translate('explore.pplBuilder.summary.exists', {
+      defaultMessage: '{field} {operator}',
+      values: { field: name, operator: OPERATOR_DEF_MAP[operator].shortLabel },
+    });
   }
   if (operator === 'is_between' || operator === 'is_not_between') {
     const [from = '', to = ''] = values;
@@ -82,7 +85,10 @@ const describeCondition = (
   const symbol = single
     ? OPERATOR_DEF_MAP[operator === 'is_one_of' ? 'is' : 'is_not'].shortLabel
     : OPERATOR_DEF_MAP[operator].shortLabel;
-  return `${name} ${symbol} ${valuesText(values)}`;
+  return i18n.translate('explore.pplBuilder.summary.comparison', {
+    defaultMessage: '{field} {operator} {values}',
+    values: { field: name, operator: symbol, values: valuesText(values) },
+  });
 };
 
 /** A condition as a chip: a plain equality is its field, in grey, and the value. */
@@ -163,6 +169,11 @@ export interface QuerySummaryInput {
   pinned: Array<{ label: string; values: string[] }>;
   /** The column an aggregation produces, so a sort on it reads as the aggregation. */
   aggregationColumn?: (agg: Aggregation) => string | null;
+  /**
+   * Whether the language would write the filter into the query: one still being filled in is not
+   * in it, so it is not said either. Defaults to what the PPL builder compiles.
+   */
+  isComplete?: (filter: WhereFilter) => boolean;
   /** A filter another control already shows, so it is not said twice. */
   isShownElsewhere: (filter: WhereFilter) => boolean;
   /** Fields holding a duration in nanoseconds, said as "1s" rather than the raw number. */
@@ -204,6 +215,7 @@ export const summarizeQuery = ({
   quickFilters = [],
   pinned,
   isShownElsewhere,
+  isComplete = (filter) => compileWhereFilter(filter) !== null,
   aggregationColumn,
   durationFields,
   everything,
@@ -236,7 +248,7 @@ export const summarizeQuery = ({
     ),
     ...state.filters
       // Only a filter the query keeps: one still being filled in (no value yet) is not in it.
-      .filter((filter) => compileWhereFilter(filter) !== null)
+      .filter(isComplete)
       .filter((filter) => !isShownElsewhere(filter))
       .map((filter) => ({
         ...conditionChip(filter, fieldLabel, durationFields),

@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import moment from 'moment';
+import { EuiButtonEmpty, EuiHealth } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import './query_status_footer.scss';
 
@@ -21,6 +22,8 @@ export interface QueryStatusFooterProps {
   inspectOpen: boolean;
   onInspect: () => void;
 }
+
+const STATE_COLOR = { running: 'primary', edited: 'warning', upToDate: 'success' } as const;
 
 const useNow = (active: boolean) => {
   const [, setTick] = useState(0);
@@ -69,22 +72,20 @@ export const QueryStatusFooter = ({
     <div className="exploreQueryStatus" data-test-subj="exploreQueryStatus">
       <div className="exploreQueryStatus__state" role="status">
         <span className="exploreQueryStatus__language">{language}</span>
-        <span
-          className={`exploreQueryStatus__dot exploreQueryStatus__dot--${state}`}
-          aria-hidden="true"
-        />
-        <span data-test-subj="exploreQueryStatusText">{text}</span>
+        <EuiHealth color={STATE_COLOR[state]} textSize="xs">
+          <span data-test-subj="exploreQueryStatusText">{text}</span>
+        </EuiHealth>
       </div>
       {canInspect && (
-        <button
-          type="button"
+        <EuiButtonEmpty
+          size="xs"
           className="exploreQueryStatus__inspect"
           aria-pressed={inspectOpen}
           onClick={onInspect}
           data-test-subj="exploreAnalyzeButton"
         >
           {i18n.translate('explore.queryStatus.inspectQuery', { defaultMessage: 'Inspect query' })}
-        </button>
+        </EuiButtonEmpty>
       )}
     </div>
   );
