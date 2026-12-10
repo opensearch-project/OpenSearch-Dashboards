@@ -246,6 +246,7 @@ export default function QueryEditorTopRow({
           filterBar={props.filterBar}
           savedQueryManagement={props.savedQueryManagement}
           queryStatus={props.queryStatus}
+          indexPatterns={props.indexPatterns}
         />
       </EuiFlexItem>
     );
