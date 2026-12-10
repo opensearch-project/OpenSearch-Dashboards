@@ -40,11 +40,15 @@ const QueryPanel = ({ analyzeIsOpen, onToggleAnalyze, hasAnalyzeResult }: QueryP
 
   return (
     <EuiPanel paddingSize="s" borderRadius="none" className="exploreQueryPanel">
-      <QueryPanelWidgets
-        analyzeIsOpen={analyzeIsOpen}
-        onToggleAnalyze={onToggleAnalyze}
-        hasAnalyzeResult={hasAnalyzeResult}
-      />
+      {/* The resizable container measures this row to size the panel, so a toolbar that wraps
+          to more rows grows the panel instead of shrinking the editor. */}
+      <div className="exploreQueryPanel__widgetsRow">
+        <QueryPanelWidgets
+          analyzeIsOpen={analyzeIsOpen}
+          onToggleAnalyze={onToggleAnalyze}
+          hasAnalyzeResult={hasAnalyzeResult}
+        />
+      </div>
       <div className="exploreQueryPanel__editorsWrapper">
         <ExploreQueryPanelEditor />
         <QueryPanelGeneratedQuery />
