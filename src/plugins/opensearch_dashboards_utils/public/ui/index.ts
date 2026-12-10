@@ -29,3 +29,4 @@
  */
 
 export * from './configurable';
+export { sanitizeHtml } from './sanitize_html';
