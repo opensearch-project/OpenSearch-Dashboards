@@ -1,4 +1,15 @@
+// Refresh, Update and Stop take the same width, so the bar around the button does not move when
+// the label changes. The selector is as specific, and `!important`, as it is to win over the
+// `min-width: 0 !important` the top nav sets on every first child of its update-button wrapper.
+.exploreQueryRunStopButton.exploreQueryRunStopButton.exploreQueryRunStopButton {
+  min-width: 104px !important;
+}
+
 @include euiBreakpoint("xs", "s") {
+  .exploreQueryRunStopButton.exploreQueryRunStopButton.exploreQueryRunStopButton {
+    min-width: 0 !important;
+  }
+
   .exploreQueryRunStopButton__text {
     display: none;
   }

@@ -18,6 +18,7 @@ import {
 import {
   setIndividualQueryStatus,
   setOverallQueryStatus,
+  setPromptModeIsAvailable,
 } from '../../utils/state_management/slices/query_editor/query_editor_slice';
 import { QueryExecutionStatus, QueryProgress } from '../../utils/state_management/types';
 import {
@@ -167,10 +168,13 @@ jest.mock('../../utils/state_management/actions/query_editor', () => ({
 // Shared editor-text state so the Code round-trip is realistic: what the builder
 // pushes via setEditorText is what getEditorText reads back.
 const mockEditorText = { current: '' };
+const mockSwitchEditorMode = jest.fn();
 jest.mock('../../../application/hooks', () => ({
   useSetEditorTextWithQuery: () => jest.fn(),
   useEditorRef: () => ({ current: null }),
   useEditorText: () => () => mockEditorText.current,
+  useEditorFocus: () => jest.fn(),
+  useLanguageSwitch: () => mockSwitchEditorMode,
 }));
 jest.mock(
   '../../../application/hooks/editor_hooks/use_set_editor_text/use_set_editor_text',
@@ -278,6 +282,32 @@ describe('LogsQueryPanel', () => {
     fireEvent.click(screen.getByTestId('pplBuilderModeToggle-code'));
     expect(screen.getByTestId('code-editor-stub')).toBeInTheDocument();
     expect(screen.queryByTestId('pplBuilderStub')).not.toBeInTheDocument();
+  });
+
+  describe('Prompt option', () => {
+    const renderWithPrompt = (available: boolean) => {
+      const store = makeStore('source = logs service="web-store"');
+      act(() => {
+        store.dispatch(setPromptModeIsAvailable(available));
+      });
+      render(
+        <Provider store={store}>
+          <LogsQueryPanel />
+        </Provider>
+      );
+    };
+
+    it('hides the Prompt option when AI is not available', () => {
+      renderWithPrompt(false);
+      expect(screen.queryByTestId('pplBuilderModeToggle-prompt')).not.toBeInTheDocument();
+    });
+
+    it('shows the Prompt option and enters prompt mode when it is selected', () => {
+      renderWithPrompt(true);
+      expect(screen.getByTestId('pplBuilderModeToggle-prompt')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('seg-pplBuilderModeToggle-prompt'));
+      expect(mockSwitchEditorMode).toHaveBeenCalledWith('prompt');
+    });
   });
 
   // Renders the panel while a query is loading, optionally with the progress a source reported.
@@ -550,24 +580,50 @@ describe('LogsQueryPanel', () => {
       expect(onModeChange).toHaveBeenLastCalledWith(true);
     });
 
-    it('passes analyze props to the widgets in code mode', () => {
-      renderPanel('source = logs | sort field', undefined, {
-        analyzeIsOpen: false,
-        onToggleAnalyze: noop,
-        hasAnalyzeResult: false,
-      });
-      expect(screen.getByTestId('widgets-analyze-enabled')).toBeInTheDocument();
+    const analyzeStub = (enabled = true) =>
+      ({
+        enabled,
+        isOpen: false,
+        hasResult: false,
+        isLoading: false,
+        result: undefined,
+        isShown: false,
+        toggle: jest.fn(),
+        refresh: jest.fn(),
+        close: jest.fn(),
+      }) as React.ComponentProps<typeof LogsQueryPanel>['analyze'];
+
+    it('no longer puts Inspect query in the top row: it is in the footer', () => {
+      renderPanel('source = logs | sort field', undefined, { analyze: analyzeStub() });
+      expect(screen.queryByTestId('widgets-analyze-enabled')).not.toBeInTheDocument();
     });
 
-    it('does not pass analyze props to the widgets in visual builder mode', () => {
-      renderPanel('source = logs service="web-store"', undefined, {
-        analyzeIsOpen: false,
-        onToggleAnalyze: noop,
-        hasAnalyzeResult: false,
-      });
-      // Switch into the visual builder, where analyze props are gated to undefined.
+    it('shows the status footer with Inspect query in code mode and in the visual builder', () => {
+      const analyze = analyzeStub();
+      renderPanel('source = logs service="web-store"', undefined, { analyze });
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.getByTestId('exploreAnalyzeButton')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('exploreAnalyzeButton'));
+      // Code mode: the page analyzes the query it holds.
+      expect(analyze!.toggle).toHaveBeenLastCalledWith(undefined);
+
       fireEvent.click(screen.getByTestId('pplBuilderModeToggle-builder'));
-      expect(screen.queryByTestId('widgets-analyze-enabled')).not.toBeInTheDocument();
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('exploreAnalyzeButton'));
+      // Builder mode: the builder's draft is handed over.
+      expect(analyze!.toggle).toHaveBeenLastCalledWith(expect.any(String));
+    });
+
+    it('keeps the status line, without Inspect query, when the analyze flag is off', () => {
+      renderPanel('source = logs | sort field', undefined, { analyze: analyzeStub(false) });
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.queryByTestId('exploreAnalyzeButton')).not.toBeInTheDocument();
+    });
+
+    it('keeps the status line when there is no analyze at all', () => {
+      renderPanel('source = logs | sort field');
+      expect(screen.getByTestId('exploreQueryStatus')).toBeInTheDocument();
+      expect(screen.queryByTestId('exploreAnalyzeButton')).not.toBeInTheDocument();
     });
   });
 

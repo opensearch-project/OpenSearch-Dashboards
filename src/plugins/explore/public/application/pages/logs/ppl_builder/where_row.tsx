@@ -11,6 +11,7 @@ import { BuilderAction } from './build_ppl';
 import { WhereFilter, WhereOperator } from './types';
 import { OPERATOR_DEF_MAP, operatorArity, operatorsForFieldType } from './where_operators';
 import { SearchPopoverMenu, SearchMenuOption } from './search_popover_menu';
+import { QuickFilterChip, QuickFilterChipProps } from './quick_filter_chip';
 import {
   defaultFilterOperatorFor,
   filterOperatorsFor,
@@ -35,6 +36,10 @@ interface WhereRowProps {
   dispatch: React.Dispatch<BuilderAction>;
   /** Filters another control already shows (a profile's scope); they get no chip. */
   isHidden?: (filter: WhereFilter) => boolean;
+  /** The page offers quick filters, which the empty hint then points to. */
+  hasQuickFilters?: boolean;
+  /** The quick filters that are on, as one chip each, ahead of the filters that were added. */
+  quickChips?: QuickFilterChipProps[];
 }
 
 const NOT_FROM_SOURCE = () => false;
@@ -111,6 +116,7 @@ const AddFilterMenu: React.FC<{
       options={options}
       rankByQuery
       allowCreate={{ onCreate: onPick, dataTestSubj: 'pplBuilderFilterFieldOptionCreate' }}
+      title={i18n.translate('explore.pplBuilder.filterFieldTitle', { defaultMessage: 'Field' })}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterFieldSearch', {
         defaultMessage: 'Filter on field…',
       })}
@@ -147,6 +153,7 @@ const OperatorPopover: React.FC<{
     <SearchPopoverMenu
       options={options}
       checkable
+      multiSelect={false}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterOperatorSearch', {
         defaultMessage: 'Operator…',
       })}
@@ -753,6 +760,23 @@ const WhereChip: React.FC<{
   );
 };
 
+/** Starts a condition on a field the person picks, with the language's usual operator for it. */
+const useAddFilter = (
+  getFieldType: (field: string) => string | undefined,
+  isUntypedSourceField: (field: string) => boolean,
+  dispatch: React.Dispatch<BuilderAction>
+) => {
+  const language = useVisualBuilder();
+  return (field: string) => {
+    const operator = defaultFilterOperatorFor(
+      language,
+      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
+    );
+    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
+  };
+};
+
+/** The conditions of the Where row as chips, or a short hint when there are none. */
 export const WhereRow: React.FC<WhereRowProps> = ({
   filters,
   fieldNames,
@@ -761,43 +785,30 @@ export const WhereRow: React.FC<WhereRowProps> = ({
   getValues,
   dispatch,
   isHidden,
+  hasQuickFilters = false,
+  quickChips = [],
 }) => {
-  const language = useVisualBuilder();
-  const addFilter = (field: string) => {
-    const operator = defaultFilterOperatorFor(
-      language,
-      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
-    );
-    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
-  };
-
   // Filters a profile's scope control stands for aren't shown again as chips.
   const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
 
-  if (visibleCount === 0) {
+  if (visibleCount === 0 && quickChips.length === 0) {
     return (
-      <span className="plqWhere" data-test-subj="pplBuilderWhere">
-        <AddFilterMenu
-          fieldNames={fieldNames}
-          onPick={addFilter}
-          anchor={(toggle) => (
-            <GhostAddButton
-              label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-              onClick={toggle}
-              dataTestSubj="pplBuilderAddFilter"
-            />
-          )}
-        />
+      <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
+        {hasQuickFilters
+          ? i18n.translate('explore.pplBuilder.whereEmptyWithQuickFilters', {
+              defaultMessage: 'No conditions yet. Pick a quick filter or a field above.',
+            })
+          : i18n.translate('explore.pplBuilder.whereEmpty', {
+              defaultMessage: 'No conditions yet. Add a filter above.',
+            })}
       </span>
     );
   }
-
   return (
-    <ControlGroup
-      className="plqGroup--wrap"
-      label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-      dataTestSubj="pplBuilderWhere"
-    >
+    <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
+      {quickChips.map((chip) => (
+        <QuickFilterChip key={chip.id} {...chip} />
+      ))}
       {filters.map((filter, index) =>
         isHidden?.(filter) ? null : (
           <WhereChip
@@ -813,23 +824,29 @@ export const WhereRow: React.FC<WhereRowProps> = ({
           />
         )
       )}
-      <AddFilterMenu
-        fieldNames={fieldNames}
-        onPick={addFilter}
-        anchor={(toggle) => (
-          <EuiButtonIcon
-            className="plqIconBtn plqIconBtn--ghost plqWhere__add"
-            iconType="plus"
-            color="text"
-            size="s"
-            aria-label={i18n.translate('explore.pplBuilder.addFilterCondition', {
-              defaultMessage: 'Add filter condition',
-            })}
-            onClick={toggle}
-            data-test-subj="pplBuilderAddFilterCondition"
-          />
-        )}
-      />
     </ControlGroup>
+  );
+};
+
+/** "+ Add filter": picks a field and adds a condition on it to the Where filters. */
+export const AddFilterButton: React.FC<{
+  fieldNames: string[];
+  getFieldType: (field: string) => string | undefined;
+  isUntypedSourceField?: (field: string) => boolean;
+  dispatch: React.Dispatch<BuilderAction>;
+}> = ({ fieldNames, getFieldType, isUntypedSourceField = NOT_FROM_SOURCE, dispatch }) => {
+  const addFilter = useAddFilter(getFieldType, isUntypedSourceField, dispatch);
+  return (
+    <AddFilterMenu
+      fieldNames={fieldNames}
+      onPick={addFilter}
+      anchor={(toggle) => (
+        <GhostAddButton
+          label={i18n.translate('explore.pplBuilder.addFilter', { defaultMessage: 'Add filter' })}
+          onClick={toggle}
+          dataTestSubj="pplBuilderAddFilter"
+        />
+      )}
+    />
   );
 };

@@ -205,6 +205,18 @@ const agentTracesTestSuite = () => {
     });
 
     describe('query builder', () => {
+      // The scope and root controls are dropdowns: open one, then pick its option.
+      const pickScope = (id, suffix = '') => {
+        cy.getElementByTestId(`pplBuilderScopeButton${suffix}`).click();
+        cy.getElementByTestId(`pplBuilderScope${suffix}-${id}`).should('be.visible').click();
+      };
+      const pickRoots = (only) => {
+        cy.getElementByTestId('pplBuilderStructuralButton').click();
+        cy.getElementByTestId(
+          only ? 'pplBuilderStructuralToggle' : 'pplBuilderStructuralToggleOff'
+        ).click();
+      };
+
       const switchToBuilder = () => {
         cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
         cy.getElementByTestId('pplBuilder').should('be.visible');
@@ -236,14 +248,13 @@ const agentTracesTestSuite = () => {
             expect(text).to.include(expected);
           });
 
-      it('has an Operation row and a Span kind row that combine', () => {
+      it('has an AI operation dropdown and a Span kind dropdown that combine', () => {
         selectDatasetAndWaitForData();
         switchToBuilder();
-        cy.getElementByTestId('pplBuilderScope').should('have.length', 2);
-        cy.getElementByTestId('pplBuilderScope').first().should('contain.text', 'Operation');
-        cy.getElementByTestId('pplBuilderScope').last().should('contain.text', 'Span kind');
-        cy.getElementByTestId('pplBuilderScopeSecond-client').click();
-        cy.getElementByTestId('pplBuilderStructuralToggle').click();
+        cy.getElementByTestId('pplBuilderScope').should('contain.text', 'AI operation');
+        cy.getElementByTestId('pplBuilderScopeSecond').should('contain.text', 'Span kind');
+        pickScope('client', 'Second');
+        pickRoots(true);
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         expectEditorToContain("`kind` = 'SPAN_KIND_CLIENT'");
@@ -257,10 +268,7 @@ const agentTracesTestSuite = () => {
         cy.getElementByTestId('pplBuilderQuickFilterOption-failedToolCalls').click();
         cy.get('body').type('{esc}');
         // The operation is the Tool button of the row, and the status is the one filter left.
-        cy.getElementByTestId('pplBuilderScope-tool').should(
-          'have.class',
-          'euiButtonGroupButton-isSelected'
-        );
+        cy.getElementByTestId('pplBuilderScopeButton').should('contain.text', 'Tool');
         cy.getElementByTestId('pplBuilderModeToggle-code').click();
         expectEditorToContain('execute_tool');
         expectEditorToContain('`status.code` = 2');
@@ -280,16 +288,13 @@ const agentTracesTestSuite = () => {
         cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').click({ force: true });
         cy.get('body').type('{esc}');
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
-        cy.getElementByTestId('pplBuilderScopeSecond-all').should(
-          'have.class',
-          'euiButtonGroupButton-isSelected'
-        );
+        cy.getElementByTestId('pplBuilderScopeButtonSecond').should('contain.text', 'All');
       });
 
       it('scopes to agent spans and offers token metrics', () => {
         selectDatasetAndWaitForData();
         switchToBuilder();
-        cy.getElementByTestId('pplBuilderScope-agent').click();
+        pickScope('agent');
         cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
 
         cy.getElementByTestId('pplBuilderAddAggregation').click();
@@ -341,7 +346,9 @@ const agentTracesTestSuite = () => {
         // The metrics bar still describes the spans the aggregation is over.
         cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
 
-        // Dropping the aggregation brings the traces list back.
+        // The run folded the builder to its summary: open it, then drop the aggregation, which
+        // brings the traces list back.
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible').click();
         cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
         cy.updateTopNav({ log: false });
         cy.osd.waitForLoader(true);

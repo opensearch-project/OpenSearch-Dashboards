@@ -24,6 +24,8 @@ import { useInitPage } from '../../../application/utils/hooks/use_page_initializ
 import { EXPLORE_PATTERNS_TAB_ID, EXPLORE_VISUALIZATION_TAB_ID } from '../../../../common';
 import { setActiveTab } from '../../utils/state_management/slices';
 import { selectDataset } from '../../utils/state_management/selectors';
+import { RootState } from '../../utils/state_management/store';
+import { AnalyzeResultPane, useAnalyzeQuery } from '../../../components/analyze';
 import { LogsQueryPanel } from '../logs/logs_query_panel';
 import { TRACES_PROFILE } from '../logs/ppl_builder/profile';
 import { TraceFlyout } from './trace_flyout/trace_flyout';
@@ -76,6 +78,16 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
   const dataset = useSelector(selectDataset);
   // The builder reports its live mode up so the container can size the panel to it.
   const [isBuilderCodeMode, setIsBuilderCodeMode] = useState(true);
+  const [isBuilderCollapsed, setIsBuilderCollapsed] = useState(false);
+
+  // Inspect query (PPL analyze), behind `explore.pplAnalyze.enabled`.
+  const queryState = useSelector((state: RootState) => state.query);
+  const analyze = useAnalyzeQuery({
+    enabled: services.pplAnalyzeEnabled,
+    query: queryState,
+    http: services.http,
+    timefilter: services.data.query.timefilter.timefilter,
+  });
 
   return (
     <EuiErrorBoundary>
@@ -90,17 +102,24 @@ export const TracesPage: React.FC<Partial<Pick<AppMountParameters, 'setHeaderAct
                   queryBuilderEnabled ? (
                     <LogsQueryPanel
                       key={dataset?.id}
+                      analyze={analyze}
                       onModeChange={setIsBuilderCodeMode}
+                      onCollapsedChange={setIsBuilderCollapsed}
                       builderProfile={TRACES_PROFILE}
                     />
                   ) : (
-                    <QueryPanel />
+                    <QueryPanel analyze={analyze} promptInModeToggle />
                   )
                 }
                 builderActive={queryBuilderEnabled && !isBuilderCodeMode}
+                builderCollapsed={isBuilderCollapsed}
               >
-                {/* Main content area with resizable panels under QueryPanel */}
-                <BottomContainer />
+                {analyze.isShown ? (
+                  <AnalyzeResultPane {...analyze} />
+                ) : (
+                  /* Main content area with resizable panels under QueryPanel */
+                  <BottomContainer />
+                )}
               </ResizableQueryContainer>
             </EuiPageBody>
           </EuiPage>

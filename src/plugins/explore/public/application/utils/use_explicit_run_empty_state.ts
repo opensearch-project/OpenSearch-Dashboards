@@ -39,7 +39,7 @@ export const useExplicitRunEmptyState = (onDefaultRefresh: () => void): Explicit
       onDefaultRefresh();
       return;
     }
-    runEditorQuery(dispatch, services, editorRef);
+    runEditorQuery(dispatch, services, editorRef, { foldBuilder: true });
   };
   return { requiresExplicitRun, onRefresh };
 };

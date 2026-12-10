@@ -93,7 +93,11 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       if (!autocomplete) return;
       const scheduleSuggest = () => {
         window.clearTimeout(suggestTimerRef.current);
-        suggestTimerRef.current = window.setTimeout(() => triggerSuggest(editor), 0);
+        suggestTimerRef.current = window.setTimeout(() => {
+          // Only while someone is typing: a reset from outside, such as Clear all, changes the
+          // text too, and must not pop the suggestions open on an editor nobody is in.
+          if (editor.hasTextFocus()) triggerSuggest(editor);
+        }, 0);
       };
       editor.onDidChangeModelContent(() => {
         scheduleSuggest();
@@ -221,7 +225,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       hideCursorInOverviewRuler: true,
       renderLineHighlight: 'none',
       scrollbar: { vertical: 'hidden', horizontal: 'hidden', horizontalScrollbarSize: 0 },
-      fontSize: 12,
+      fontSize: 13,
       lineHeight: LINE_HEIGHT,
       fixedOverflowWidgets: true,
       suggest: { showWords: false },

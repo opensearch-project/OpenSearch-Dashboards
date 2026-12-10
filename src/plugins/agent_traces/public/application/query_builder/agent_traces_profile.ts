@@ -16,6 +16,14 @@ import {
 import { SpanCategory, getOperationNamesForCategory } from '../../services/span_categorization';
 
 const FIVE_SECONDS_NS = '5000000000';
+
+const DURATION_OPTIONS = [
+  { value: '1000000000', label: '1s' },
+  { value: '2000000000', label: '2s' },
+  { value: FIVE_SECONDS_NS, label: '5s' },
+  { value: '10000000000', label: '10s' },
+  { value: '30000000000', label: '30s' },
+];
 const OPERATION = 'attributes.gen_ai.operation.name';
 
 /** A scope for one kind of GenAI work, made of the operations the Kind column puts in it. */
@@ -37,8 +45,14 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   searchPlaceholder: i18n.translate('agentTraces.queryBuilder.searchPlaceholder', {
     defaultMessage: 'Search agent spans: an agent, model, tool or any text',
   }),
+  summary: {
+    everything: i18n.translate('agentTraces.queryBuilder.summary.everything', {
+      defaultMessage: 'All spans',
+    }),
+    items: i18n.translate('agentTraces.queryBuilder.summary.items', { defaultMessage: 'Spans' }),
+  },
   scopeLabel: i18n.translate('agentTraces.queryBuilder.scopeLabel', {
-    defaultMessage: 'Operation',
+    defaultMessage: 'AI operation',
   }),
   scopeHint: i18n.translate('agentTraces.queryBuilder.scopeHint', {
     defaultMessage:
@@ -53,6 +67,18 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   },
   // The root span of a trace: one row per agent run, so "root + error" lists the runs that failed.
   structuralToggle: ROOT_SPANS_TOGGLE,
+  pinnedFilters: [
+    {
+      id: 'agent',
+      label: i18n.translate('agentTraces.queryBuilder.pinned.agent', { defaultMessage: 'Agent' }),
+      field: 'attributes.gen_ai.agent.name',
+    },
+    {
+      id: 'model',
+      label: i18n.translate('agentTraces.queryBuilder.pinned.model', { defaultMessage: 'Model' }),
+      field: 'attributes.gen_ai.request.model',
+    },
+  ],
   matchHint: i18n.translate('agentTraces.queryBuilder.matchHint', {
     defaultMessage:
       'Each filter matches individual spans, so the Traces tab lists the traces that contain a matching span.',
@@ -199,11 +225,23 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'Slower than 5 seconds',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.slowDescription', {
-        defaultMessage: 'Duration ≥ 5s, editable',
+        defaultMessage: 'Duration ≥ 5s. Edit the value in the chip.',
       }),
       conditions: [
         { field: 'durationInNanos', operator: 'is_between', values: [FIVE_SECONDS_NS, ''] },
       ],
+      valueEdit: {
+        chipLabel: (value) =>
+          i18n.translate('agentTraces.queryBuilder.filter.slowChip', {
+            defaultMessage: 'Slower than {value}',
+            values: { value },
+          }),
+        title: i18n.translate('agentTraces.queryBuilder.filter.slowTitle', {
+          defaultMessage: 'Slower than',
+        }),
+        valueIndex: 0,
+        options: DURATION_OPTIONS,
+      },
     },
     {
       id: 'highTokenUsage',
@@ -211,7 +249,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
         defaultMessage: 'High token usage',
       }),
       description: i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageDescription', {
-        defaultMessage: 'input_tokens ≥ 10k, editable',
+        defaultMessage: 'input_tokens ≥ 10k. Edit the value in the chip.',
       }),
       conditions: [
         {
@@ -220,6 +258,24 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
           values: ['10000', ''],
         },
       ],
+      valueEdit: {
+        chipLabel: (value) =>
+          i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageChip', {
+            defaultMessage: 'Input tokens ≥ {value}',
+            values: { value },
+          }),
+        title: i18n.translate('agentTraces.queryBuilder.filter.highTokenUsageTitle', {
+          defaultMessage: 'Input tokens at least',
+        }),
+        valueIndex: 0,
+        options: [
+          { value: '1000', label: '1k' },
+          { value: '5000', label: '5k' },
+          { value: '10000', label: '10k' },
+          { value: '50000', label: '50k' },
+          { value: '100000', label: '100k' },
+        ],
+      },
     },
     {
       id: 'inConversation',
@@ -350,7 +406,7 @@ export const AGENT_TRACES_PROFILE: BuilderProfile = {
   durationFields: ['durationInNanos'],
   fieldLabels: {
     [OPERATION]: i18n.translate('agentTraces.queryBuilder.field.operation', {
-      defaultMessage: 'Operation',
+      defaultMessage: 'AI operation',
     }),
     'attributes.gen_ai.agent.name': i18n.translate('agentTraces.queryBuilder.field.agent', {
       defaultMessage: 'Agent',

@@ -55,6 +55,19 @@ export interface ProfileFilterPreset {
   conditions: PresetCondition[];
   /** The scope this preset narrows to as well (e.g. external calls are client spans). */
   scopeId?: string;
+  /**
+   * A value of the first condition the person can change from the preset's chip ("Slower than 1s":
+   * 250ms, 500ms, 1s ...). The preset stays on whatever value is chosen.
+   */
+  valueEdit?: {
+    /** The chip's name with the value in it, e.g. "Slower than 1s". */
+    chipLabel: (value: string) => string;
+    /** The flyout's section label, e.g. "Slower than". */
+    title: string;
+    /** Which value of the condition it sets: 0 for a lower bound, 1 for an upper one. */
+    valueIndex: number;
+    options: Array<{ value: string; label: string }>;
+  };
 }
 
 /** A quick filter resolved against a dataset: what it adds, or why it can't be offered. */
@@ -91,9 +104,20 @@ export interface BuilderProfile {
   /** A second, independent row of scopes under the first, e.g. the span kind under the operation. */
   secondaryScopes?: { label: string; scopes: ProfileScope[] };
   /** A structural condition kept apart from the kinds, e.g. root spans, so it combines with them. */
-  structuralToggle?: { label: string; filter: FilterShape; requiresFields?: string[] };
+  structuralToggle?: {
+    label: string;
+    /** The two choices, for a control that is on or off: "Included" and "Only". */
+    includedLabel: string;
+    onlyLabel: string;
+    /** What the collapsed builder says when it is on, e.g. "Root spans only". */
+    summary: string;
+    filter: FilterShape;
+    requiresFields?: string[];
+  };
   /** Fields worth a row of their own, with their values to pick from, e.g. the service. */
   pinnedFilters?: ProfilePinnedFilter[];
+  /** The words for a collapsed builder: what the query covers with nothing narrowing it, and what it shows. */
+  summary?: { everything: string; items: string };
   /** What a filter in this builder is matched against, for a tooltip. */
   matchHint?: string;
   filterPresets: ProfileFilterPreset[];

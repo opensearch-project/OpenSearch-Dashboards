@@ -28,6 +28,7 @@ import { getSaveButtonRun } from './top_nav_links/top_nav_save/top_nav_save';
 import { SavedExplore } from '../../saved_explore';
 import {
   setDateRange,
+  setFoldBuilderAfterRun,
   setHasUserInitiatedQuery,
   setOverallQueryStatus,
 } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
@@ -162,7 +163,11 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
       }
 
       // Runs the editor's text and refreshes the analyze panel if it is open.
-      runEditorQuery(dispatch, services, editorRef);
+      // Everything that comes through here is a run the person asked for (Run, Refresh, Update,
+      // Cmd/Ctrl+Enter, or a range picked from the date picker, which the search bar submits the
+      // same way), so the builder folds when it finishes. The page's own queries (auto-refresh,
+      // a dataset change) do not come through here.
+      runEditorQuery(dispatch, services, editorRef, { foldBuilder: true });
     },
     [dispatch, services, editorRef]
   );
@@ -173,6 +178,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
     const stoppedStreaming = abortAllStreamingQueries();
     cancelPPLAnalyze();
     dispatch(setHasUserInitiatedQuery(false));
+    dispatch(setFoldBuilderAfterRun(false));
 
     // A stopped streaming query keeps the rows it already rendered, and each run publishes its own
     // terminal status with how far it got, so clearing results or resetting the status here would

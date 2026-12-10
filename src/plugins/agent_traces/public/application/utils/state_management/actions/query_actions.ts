@@ -13,7 +13,10 @@ import {
 } from '../../../../../../../../src/plugins/data/common';
 import { QueryExecutionStatus } from '../types';
 import { setResults, ISearchResult } from '../slices';
-import { setIndividualQueryStatus } from '../slices/query_editor/query_editor_slice';
+import {
+  setFoldBuilderAfterRun,
+  setIndividualQueryStatus,
+} from '../slices/query_editor/query_editor_slice';
 import { AgentTracesServices } from '../../../../types';
 import { indexPatterns as indexPatternUtils } from '../../../../../../data/public';
 import { AGENT_TRACES_VISUALIZATION_TAB_ID, SAMPLE_SIZE_SETTING } from '../../../../../common';
@@ -195,6 +198,7 @@ export const executeQueries = createAsyncThunk<
 
   // Early exit if query should be skipped
   if (shouldSkipQueryExecution(query)) {
+    dispatch(setFoldBuilderAfterRun(false));
     return;
   }
 

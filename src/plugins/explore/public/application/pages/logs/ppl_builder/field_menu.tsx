@@ -114,7 +114,9 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
   return (
     <SearchPopoverMenu
       options={menuOptions}
+      title={i18n.translate('explore.pplBuilder.fieldTitle', { defaultMessage: 'Field' })}
       checkable
+      multiSelect={Boolean(props.multi)}
       rankByQuery
       keepOpenOnSelect={props.multi}
       autoOpen={autoOpen}
@@ -129,7 +131,7 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
         defaultMessage: 'No matching field',
       })}
       searchDataTestSubj={dataTestSubj ? `${dataTestSubj}-search` : undefined}
-      trigger={(toggle) => {
+      trigger={(toggle, isOpen) => {
         if (renderTrigger) {
           return {
             wrapperClassName: 'plqPills',
@@ -141,6 +143,8 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
                 color="text"
                 size="s"
                 aria-label={caretAriaLabel}
+                aria-haspopup="listbox"
+                aria-expanded={isOpen}
                 onClick={toggle}
               />
             ),
@@ -152,6 +156,8 @@ export const FieldMenu: React.FC<FieldMenuProps> = (props) => {
               type="button"
               className={triggerClassName}
               onClick={toggle}
+              aria-haspopup="listbox"
+              aria-expanded={isOpen}
               aria-label={caretAriaLabel ?? placeholder}
               data-test-subj={dataTestSubj}
             >

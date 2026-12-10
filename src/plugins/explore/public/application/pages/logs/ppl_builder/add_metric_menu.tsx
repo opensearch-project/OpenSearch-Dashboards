@@ -29,7 +29,7 @@ export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   dataTestSubj,
 }) => {
   const addMetricLabel = i18n.translate('explore.pplBuilder.addMetric', {
-    defaultMessage: 'Aggregation',
+    defaultMessage: 'Add aggregation',
   });
 
   const language = useVisualBuilder();
@@ -68,6 +68,7 @@ export const AddMetricMenu: React.FC<AddMetricMenuProps> = ({
   return (
     <SearchPopoverMenu
       options={options}
+      title={i18n.translate('explore.pplBuilder.measureTitle', { defaultMessage: 'Measure' })}
       searchPlaceholder={i18n.translate('explore.pplBuilder.searchAggregations', {
         defaultMessage: 'Search aggregations…',
       })}

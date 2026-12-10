@@ -9,9 +9,9 @@ import { i18n } from '@osd/i18n';
 import { EuiButtonEmpty, EuiButtonIcon, EuiIcon, EuiIconTip, EuiToolTip } from '@elastic/eui';
 import { ProfileScope, ResolvedFilterPreset } from './profile';
 import { SearchMenuOption, SearchPopoverMenu } from './search_popover_menu';
-import { SegmentedButtons } from './segmented_buttons';
 
-const STRUCTURAL_ID = 'structural-toggle';
+const STRUCTURAL_ON = 'structural-on';
+const STRUCTURAL_OFF = 'structural-off';
 
 /** What a missing field means to the user, for a tooltip on an option that is off. */
 export const missingFieldsTooltip = (missing: string[]) =>
@@ -30,6 +30,8 @@ interface ScopeSwitchProps {
   onChange: (scopeId: string) => void;
   structuralToggle?: {
     label: string;
+    includedLabel: string;
+    onlyLabel: string;
     active: boolean;
     missingFields?: string[];
     onChange: (on: boolean) => void;
@@ -37,6 +39,103 @@ interface ScopeSwitchProps {
 }
 
 /** One row of choices for which spans a query is about, ending with an on/off button (e.g. roots). */
+/**
+ * A short list of choices with its name in front, as one dropdown ("Span kind | All"): the same
+ * control as the pinned filters, for a choice with a few options, one of them the default.
+ */
+const ChoiceDropdown: React.FC<{
+  label: string;
+  hint?: string;
+  options: Array<{
+    id: string;
+    label: string;
+    testId: string;
+    disabled?: boolean;
+    reason?: string;
+  }>;
+  selectedId: string;
+  /** What it is when nothing narrows: the dropdown only reads as "set" when it is not this. */
+  defaultId: string;
+  onChange: (id: string) => void;
+  testId: string;
+  buttonTestId: string;
+  /** Why no choice can be made, when none can: the trigger is off, and this is read out and shown. */
+  unavailableReason?: string;
+}> = ({
+  label,
+  hint,
+  options,
+  selectedId,
+  defaultId,
+  onChange,
+  testId,
+  buttonTestId,
+  unavailableReason,
+}) => {
+  const selected = options.find((option) => option.id === selectedId) ?? options[0];
+  const isSet = selected.id !== defaultId;
+  return (
+    <div className="plqScope plqScope--dropdown" data-test-subj={testId}>
+      <span className="plqRow__label">
+        {label}
+        {hint && (
+          <EuiToolTip content={hint} anchorClassName="plqScope__hint">
+            <EuiIcon type="iInCircle" size="s" tabIndex={0} aria-label={hint} />
+          </EuiToolTip>
+        )}
+      </span>
+      <SearchPopoverMenu
+        searchable={false}
+        checkable
+        multiSelect={false}
+        options={options.map((option) => ({
+          key: option.id,
+          label: option.label,
+          selected: option.id === selected.id,
+          disabled: option.disabled,
+          tooltip: option.reason,
+          onSelect: () => onChange(option.id),
+          dataTestSubj: option.testId,
+        }))}
+        searchPlaceholder=""
+        emptyMessage=""
+        trigger={(openMenu, isOpen) => ({
+          anchor: (
+            <EuiToolTip content={unavailableReason}>
+              <span className="plqScope__trigger">
+                {unavailableReason && (
+                  <span id={`plqChoiceReason-${testId}`} className="euiScreenReaderOnly">
+                    {unavailableReason}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={`${label}: ${selected.label}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={isOpen}
+                  // Not natively disabled, so it stays focusable and its reason is read out.
+                  aria-disabled={!!unavailableReason}
+                  aria-describedby={unavailableReason ? `plqChoiceReason-${testId}` : undefined}
+                  className={classNames('plqPinned__button', {
+                    'plqPinned__button--set': isSet,
+                    'plqPinned__button--disabled': !!unavailableReason,
+                  })}
+                  onClick={unavailableReason ? undefined : openMenu}
+                  data-test-subj={buttonTestId}
+                >
+                  <span className="plqPinned__text">{selected.label}</span>
+                  <EuiIcon type="arrowDown" size="s" />
+                </button>
+              </span>
+            </EuiToolTip>
+          ),
+        })}
+      />
+    </div>
+  );
+};
+
+/** The scope choices (Operation, Span kind) and the root spans choice, as dropdowns. */
 export const ScopeSwitch: React.FC<ScopeSwitchProps> = ({
   label,
   idSuffix = '',
@@ -46,81 +145,75 @@ export const ScopeSwitch: React.FC<ScopeSwitchProps> = ({
   onChange,
   structuralToggle,
 }) => {
-  // OUI's button group has no tooltip on an option, so what is off, and why, is said once here.
-  const unavailable = [
-    ...scopes.filter((scope) => scope.missingFields?.length),
-    ...(structuralToggle?.missingFields?.length
-      ? [{ label: structuralToggle.label, missingFields: structuralToggle.missingFields }]
-      : []),
-  ];
-  const unavailableText = unavailable.length
-    ? i18n.translate('explore.pplBuilder.scopeUnavailable', {
-        defaultMessage: 'Not available for this dataset: {items}',
-        values: {
-          items: unavailable
-            .map((item) => `${item.label} (no ${(item.missingFields ?? []).join(', ')})`)
-            .join('; '),
-        },
-      })
+  const rootMissing = structuralToggle?.missingFields?.length
+    ? missingFieldsTooltip(structuralToggle.missingFields)
     : undefined;
+  const defaultScope = scopes.find((scope) => scope.filters.length === 0)?.id ?? scopes[0].id;
   return (
-    <div className="plqScope" data-test-subj="pplBuilderScope">
-      <span className="plqRow__label">
-        {label}
-        {hint && (
-          <EuiIconTip
-            className="plqScope__hint"
-            type="iInCircle"
-            size="s"
-            content={hint}
-            aria-label={hint}
-          />
-        )}
-      </span>
-      <SegmentedButtons
-        legend={label}
+    <>
+      <ChoiceDropdown
+        label={label}
+        hint={hint}
         options={scopes.map((scope) => ({
           id: scope.id,
           label: scope.label,
           testId: `pplBuilderScope${idSuffix}-${scope.id}`,
           disabled: !!scope.missingFields?.length,
+          reason: scope.missingFields?.length
+            ? missingFieldsTooltip(scope.missingFields)
+            : undefined,
         }))}
-        selected={[activeId]}
+        selectedId={activeId}
+        defaultId={defaultScope}
         onChange={onChange}
+        testId={idSuffix ? 'pplBuilderScopeSecond' : 'pplBuilderScope'}
+        buttonTestId={`pplBuilderScopeButton${idSuffix}`}
       />
       {structuralToggle && (
-        <>
-          <span className="plqScope__divider" aria-hidden="true" />
-          <SegmentedButtons
-            legend={structuralToggle.label}
-            options={[
-              {
-                id: STRUCTURAL_ID,
-                label: structuralToggle.label,
-                testId: 'pplBuilderStructuralToggle',
-                disabled: !!structuralToggle.missingFields?.length,
-              },
-            ]}
-            multi
-            selected={structuralToggle.active ? [STRUCTURAL_ID] : []}
-            onChange={() => structuralToggle.onChange(!structuralToggle.active)}
-          />
-        </>
-      )}
-      {unavailableText && (
-        <EuiIconTip
-          className="plqScope__hint"
-          type="alert"
-          color="warning"
-          size="s"
-          content={unavailableText}
-          aria-label={unavailableText}
-          data-test-subj="pplBuilderScopeUnavailable"
+        <ChoiceDropdown
+          label={structuralToggle.label}
+          options={[
+            {
+              id: STRUCTURAL_OFF,
+              label: structuralToggle.includedLabel,
+              testId: 'pplBuilderStructuralToggleOff',
+              disabled: !!rootMissing,
+              reason: rootMissing,
+            },
+            {
+              id: STRUCTURAL_ON,
+              label: structuralToggle.onlyLabel,
+              testId: 'pplBuilderStructuralToggle',
+              disabled: !!rootMissing,
+              reason: rootMissing,
+            },
+          ]}
+          selectedId={structuralToggle.active ? STRUCTURAL_ON : STRUCTURAL_OFF}
+          defaultId={STRUCTURAL_OFF}
+          onChange={(id) => structuralToggle.onChange(id === STRUCTURAL_ON)}
+          testId="pplBuilderStructural"
+          buttonTestId="pplBuilderStructuralButton"
+          unavailableReason={rootMissing}
         />
       )}
-    </div>
+    </>
   );
 };
+
+/** A row of the builder: a small label on the left, and what goes in it. */
+export const LabeledRow: React.FC<{ label: string; testId?: string }> = ({
+  label,
+  testId,
+  children,
+}) => (
+  <div className="plqLRow" data-test-subj={testId}>
+    <span className="plqLRow__label">{label}</span>
+    <div className="plqLRow__body">{children}</div>
+  </div>
+);
+
+/** One line inside a row that has more than one: the row's label stays by the first. */
+export const RowLine: React.FC = ({ children }) => <div className="plqLRow__line">{children}</div>;
 
 interface PinnedFilterProps {
   id: string;
@@ -217,6 +310,7 @@ export const PinnedFilter: React.FC<PinnedFilterProps> = ({
       <span className="plqRow__label">{label}</span>
       <SearchPopoverMenu
         options={options}
+        title={label}
         checkable
         keepOpenOnSelect
         loading={loading}
@@ -328,7 +422,7 @@ export const QuickFilterMenu: React.FC<QuickFilterMenuProps> = ({
           key: resolved.preset.id,
           label: resolved.preset.label,
           description: resolved.preset.description,
-          filterText: resolved.preset.label,
+          filterText: `${resolved.preset.label} ${resolved.preset.description ?? ''}`,
           plainLabel: true,
           selected: resolved.active,
           disabled: unavailable,
@@ -364,7 +458,7 @@ export const QuickFilterMenu: React.FC<QuickFilterMenuProps> = ({
             <EuiButtonEmpty
               size="xs"
               iconType="bolt"
-              className="plqGhostAdd"
+              className="plqGhostAdd plqQuickFilters"
               onClick={toggle}
               data-test-subj="pplBuilderQuickFilters"
               aria-describedby={checkFailed ? 'plqFieldCheckFailed' : undefined}

@@ -66,7 +66,7 @@ describe('AGENT_TRACES_PROFILE', () => {
   });
 
   it('offers the span kind as a second row under the operation', () => {
-    expect(AGENT_TRACES_PROFILE.scopeLabel).toBe('Operation');
+    expect(AGENT_TRACES_PROFILE.scopeLabel).toBe('AI operation');
     expect(AGENT_TRACES_PROFILE.secondaryScopes?.label).toBe('Span kind');
     expect(AGENT_TRACES_PROFILE.secondaryScopes?.scopes.map((scope) => scope.id)).toEqual([
       'all',
@@ -183,5 +183,14 @@ describe('AGENT_TRACES_PROFILE', () => {
         },
       ]);
     });
+  });
+
+  it('pins the agent and the model, as dropdowns of the values the data has', () => {
+    expect(AGENT_TRACES_PROFILE.pinnedFilters?.map((pinned) => [pinned.id, pinned.field])).toEqual([
+      ['agent', 'attributes.gen_ai.agent.name'],
+      ['model', 'attributes.gen_ai.request.model'],
+    ]);
+    // No fixed choices: the dropdown lists what the data holds.
+    expect(AGENT_TRACES_PROFILE.pinnedFilters?.every((pinned) => !pinned.options)).toBe(true);
   });
 });

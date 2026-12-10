@@ -279,6 +279,39 @@ describe('ResizableQueryContainer', () => {
       expect(queryPanelSize()).toBe(before);
     });
 
+    it('follows a builder that is rebuilt, not the one that was removed', async () => {
+      const panelOf = (key: string) => (
+        <div data-test-subj="query-panel" key={key}>
+          <div className="plqBuilder" data-key={key}>
+            Builder
+          </div>
+        </div>
+      );
+      const { rerender } = renderBuilder(400);
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={panelOf('a')} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      // A saved query loads: the builder is a new element.
+      await act(async () => {
+        rerender(
+          <ResizableQueryContainer queryPanel={panelOf('b')} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      const rebuilt = document.querySelector('.plqBuilder[data-key="b"]') as HTMLElement;
+      Object.defineProperty(rebuilt, 'scrollHeight', { value: 250, configurable: true });
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      act(() => resizeElement(rebuilt));
+      expect(queryPanelSize()).toBe(250);
+    });
+
     it('lets the user drag the resizer smaller than the builder height', () => {
       const { rerender } = renderBuilder(400);
 
@@ -336,6 +369,30 @@ describe('ResizableQueryContainer', () => {
         );
       });
       expect(queryPanelSize()).toBe(afterDrag);
+
+      // Folding the builder to its summary is a new shape for the panel: it follows the builder
+      // again, even after a drag, and shrinks to it (never below one line of the editor).
+      const builderEl = document.querySelector('.plqBuilder') as HTMLElement;
+      Object.defineProperty(builderEl, 'scrollHeight', { value: 60, configurable: true });
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={builderPanel} builderActive builderCollapsed>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      expect(queryPanelSize()).toBe(72);
+
+      // Opening it again grows the panel back to the rows.
+      Object.defineProperty(builderEl, 'scrollHeight', { value: 400, configurable: true });
+      act(() => {
+        rerender(
+          <ResizableQueryContainer queryPanel={builderPanel} builderActive>
+            {content}
+          </ResizableQueryContainer>
+        );
+      });
+      expect(queryPanelSize()).toBe(400);
     });
   });
 
@@ -399,7 +456,7 @@ describe('ResizableQueryContainer', () => {
       expect(queryPanelSize()).toBe(96);
     });
 
-    it('keeps the dragged height after switching to the builder and back', () => {
+    it('starts again from the default height after switching modes, instead of keeping a drag', () => {
       const panelWithBuilder = (
         <div data-test-subj="query-panel">
           <div className="exploreQueryPanel__widgetsRow">Widgets</div>
@@ -454,13 +511,9 @@ describe('ResizableQueryContainer', () => {
           </ResizableQueryContainer>
         );
       });
-      act(() => {
-        rerender(
-          <ResizableQueryContainer queryPanel={panelWithBuilder}>{content}</ResizableQueryContainer>
-        );
-      });
-
-      expect(queryPanelSize()).toBe(dragged);
+      // The drag was made in the other mode: the builder opens at its own height, its content (400).
+      expect(dragged).not.toBe(400);
+      expect(queryPanelSize()).toBe(400);
     });
   });
 

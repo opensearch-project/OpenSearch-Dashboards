@@ -16,6 +16,12 @@ export interface QueryRunStopButtonProps {
   isRunning: boolean;
   onRun?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onStop?: () => void;
+  /** The test id of the run button. Defaults to the Explore one. */
+  runTestSubj?: string;
+  /** The test id of the button while it reads Stop. Defaults to the Explore one. */
+  stopTestSubj?: string;
+  /** Whether Stop is on screen before any query has run, as on a page that loads with one under way. */
+  showStopInitially?: boolean;
 }
 
 /**
@@ -29,8 +35,11 @@ export const QueryRunStopButton: React.FC<QueryRunStopButtonProps> = ({
   isRunning,
   onRun,
   onStop,
+  runTestSubj = 'exploreQueryExecutionButton',
+  stopTestSubj = 'exploreQueryStopButton',
+  showStopInitially = false,
 }) => {
-  const showStop = useCancelButtonTiming(isRunning && Boolean(onStop), false);
+  const showStop = useCancelButtonTiming(isRunning && Boolean(onStop), showStopInitially);
 
   const [refreshLabel, updateLabel, clickToApplyTooltip, cannotUpdateTooltip] = useEuiI18n(
     [
@@ -78,7 +87,7 @@ export const QueryRunStopButton: React.FC<QueryRunStopButtonProps> = ({
         fill={!isDisabled}
         isDisabled={isDisabled}
         onClick={handleClick}
-        data-test-subj={showStop ? 'exploreQueryStopButton' : 'exploreQueryExecutionButton'}
+        data-test-subj={showStop ? stopTestSubj : runTestSubj}
         aria-label={
           showStop
             ? i18n.translate('explore.topNav.queryExecutionButton.stopAriaLabel', {

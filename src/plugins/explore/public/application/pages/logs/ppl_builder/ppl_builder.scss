@@ -14,8 +14,14 @@
   position: relative;
   width: 100%;
   border: 1px solid $plqBorder;
-  border-radius: $plqRadius;
+  border-radius: 6px;
+
+  // 34px tall in every mode, the query being the strongest thing in the card.
+  min-height: 34px;
   padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   background: $plqCtlBg;
 
   &:hover,
@@ -26,12 +32,14 @@
   &__placeholder {
     position: absolute;
     z-index: 1;
-    top: 7px;
+    top: 0;
+    bottom: 0;
     left: 10px;
     right: 10px;
+    display: flex;
+    align-items: center;
     overflow: hidden;
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 13px;
     color: $plqSub;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -121,32 +129,9 @@
 .plqBuilder {
   padding: 8px 10px;
 
-  // The first label of every row is one width, so the controls start on one line.
-  .plqRow > .plqRow__label,
-  .plqRow > .plqScope > .plqRow__label,
-  .plqRow--pinned > .plqScope:first-child > .plqRow__label {
-    min-width: 88px;
-  }
-
-  // Side by side on one line, only the first label needs to line up with the rows below.
-  .plqRow--scopes > .plqScope + .plqScope > .plqRow__label {
-    min-width: 0;
-  }
-
-  .plqRow + .plqRow {
-    margin-top: 6px;
-  }
-
-  // The groups here (Where, Aggregations, Group by) carry a small caption that rises about 6px into
-  // the row above them, so these rows have 2px more above them than the others.
-  .plqRow + .plqRow--builder,
-  .plqRow + .plqRow--where {
-    margin-top: 8px;
-  }
-
   // One compact line: 24px for the labels and pinned dropdowns, 28px for the groups and add buttons.
   .plqRow__label,
-  .plqScope:not(.plqScope--search),
+  .plqScope,
   .plqPinned__button,
   .plqPinned__control {
     height: 24px;
@@ -154,13 +139,6 @@
 
   .plqRow__label {
     padding: 0 10px;
-  }
-
-  // The toggle rows hold OUI's compressed button group (30px, as on the Metrics page), so their
-  // labels match it.
-  .plqRow--scopes .plqRow__label,
-  .plqRow--scopes .plqScope {
-    height: 30px;
   }
 
   // The dashed add buttons sit in a row with the 28px groups, and match them.
@@ -200,41 +178,347 @@
   }
 }
 
-.plqRow--scopes {
-  flex-wrap: wrap;
-  gap: 6px 16px;
-}
-
-.plqScope--search {
-  flex: 1 1 320px;
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.plqRow--pinned {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-
-  // The search box in this row is 28px, taller than the 24px labels and dropdowns beside it, so
-  // the row keeps its height instead of the box spilling into the one below.
-  min-height: 28px;
-}
-
 .plqScope {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 
+  // The info icon sits on the label's text line, not above it.
   &__hint {
+    display: inline-flex;
+    align-items: center;
     margin-left: 4px;
+    line-height: 0;
+  }
+}
+
+// The builder after a run: one line of chips, which opens it again when clicked.
+.plqSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: $plqRadius;
+  animation: plqFold 180ms ease-out;
+
+  &:hover {
+    background: $plqPrimarySoft;
   }
 
-  &__divider {
-    align-self: stretch;
-    border-left: $euiBorderThin;
-    margin: 4px 0;
+  &:focus-visible {
+    outline: 2px solid $plqPrimary;
+    outline-offset: -2px;
+  }
+
+  // One line while it fits; it wraps before it would cut a condition off.
+  &__line {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-width: 0;
+  }
+
+  &__chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  &__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 13px;
+    line-height: 24px;
+    color: $plqInk;
+    white-space: nowrap;
+    background: $plqCtlBg;
+    border: 1px solid $plqBorder;
+    border-radius: 6px;
+
+    strong {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    &--scope {
+      background: $plqLabelChip;
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    &--quick {
+      font-weight: 400;
+    }
+
+    &--metric {
+      font-weight: 600;
+    }
+  }
+
+  &__field {
+    color: $plqSub;
+  }
+
+  &__bolt {
+    color: $plqPrimary;
+  }
+
+  &__arrow,
+  &__by,
+  &__sorted {
+    color: $plqSub;
+    font-size: 13px;
+  }
+
+  &__edit {
+    flex-shrink: 0;
+    color: $plqSub;
+  }
+
+  &:hover &__edit {
+    color: $plqPrimary;
+  }
+}
+
+@keyframes plqFold {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+// The builder as labeled rows: a small label on the left of each, a line between them.
+.plqBuilder.plqBuilder--labeled {
+  padding: 0;
+  background: $plqCtlBg;
+}
+
+// The Where row with nothing in it: a quiet hint, not a value.
+.plqWhere--empty {
+  font-size: 12px;
+  line-height: 20px;
+  color: $euiColorDarkShade;
+  opacity: 0.75;
+}
+
+.plqLRow {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 12px;
+
+  & + & {
+    border-top: 1px solid $plqBorderSoft;
+  }
+
+  &__label {
+    font-size: 12px;
+    font-weight: 500;
+    color: $plqSub;
+  }
+
+  &__body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  // The lines of a row; a row with one line is that line.
+  &__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.plqBuilder--labeled {
+  // Where the chips go, and nothing around them: the row is the box.
+  .plqGroup--flat {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    row-gap: 6px;
+  }
+
+  // "+ Add filter", "+ Add group by" and "+ Sort" are links; Quick filters is a button.
+  .plqGhostAdd.euiButtonEmpty {
+    height: 24px;
+    min-height: 24px;
+    border: none;
+    border-radius: $plqRadius;
+  }
+
+  .plqGhostAdd .euiButtonEmpty__text {
+    color: $plqPrimary;
+  }
+
+  .plqQuickFilters.euiButtonEmpty {
+    border-radius: 6px;
+    border: 1px solid $plqBorder;
+    background: $plqCtlBg;
+  }
+
+  .plqQuickFilters .euiButtonEmpty__text {
+    color: $plqInk;
+  }
+
+  // A small label inside a row ("Group by", "Span kind"), not the row's own.
+  .plqRow__label--inline {
+    background: transparent;
+    padding: 0 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: $plqSub;
+  }
+
+  // A dropdown with its name in front of it: one control, "Service | Any".
+  [data-test-subj^="pplBuilderPinned-"],
+  .plqScope--dropdown {
+    // The label and the value share one box with a rounded outline. Both stretch to fill it, so
+    // the label's shade reaches the border on every side.
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    height: 26px;
+    border: 1px solid $plqBorder;
+    border-radius: 6px;
+    background: $plqCtlBg;
+    overflow: hidden;
+
+    .plqRow__label {
+      height: auto;
+      border-radius: 0;
+      border-right: 1px solid $plqBorder;
+    }
+
+    .euiPopover,
+    .euiPopover__anchor,
+    .euiToolTipAnchor,
+    .plqScope__trigger {
+      display: flex;
+      height: 100%;
+    }
+
+    .plqPinned__button {
+      height: 100%;
+      border: none;
+      border-radius: 0;
+    }
+  }
+}
+
+// A small-caps label over a menu that edits one value ("Slower than").
+.plqFnPopover__title {
+  padding: 8px 12px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: $plqSub;
+}
+
+// A quick filter in the Where line is an OUI badge, set to the same white, outlined look as the
+// Quick filters button above it, with its bolt and name, so it reads as what came from there.
+.plqBuilder .plqWhereChip__quickWrap {
+  display: inline-flex;
+}
+
+.plqBuilder .plqWhereChip--quick {
+  height: 26px;
+  line-height: 24px;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: $plqInk;
+
+  .plqWhereChip__bolt {
+    margin-right: 6px;
+    color: $plqPrimary;
+  }
+}
+
+.plqQuickTooltip {
+  max-width: 520px;
+
+  &__query {
+    display: block;
+    margin-top: 4px;
+    font-size: 11px;
+    white-space: normal;
+    word-break: break-word;
+    background: transparent;
+    color: inherit;
+  }
+}
+
+// The filters that were added, as in the spec: white, outlined, 13px, the field in grey and the
+// value in bold.
+.plqBuilder .plqWhereChip:not(.plqWhereChip--quick) {
+  height: 26px;
+  padding-left: 8px;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 4px;
+  font-size: 13px;
+
+  .plqWhereChip__field,
+  .plqWhereChip__op,
+  .plqWhereChip__valText {
+    font-size: 13px;
+    line-height: 24px;
+  }
+
+  .plqWhereChip__field,
+  .plqWhereChip__op {
+    font-weight: 400;
+    color: $plqSub;
+  }
+
+  .plqWhereChip__valText {
+    font-weight: 600;
+    color: $plqInk;
+  }
+}
+
+// An aggregation or a group as a chip like the filters: white, outlined, 13px, the name in bold.
+.plqBuilder .plqAggChip {
+  min-height: 26px;
+  padding-left: 8px;
+  background: $plqCtlBg;
+  border: 1px solid $plqBorder;
+  border-radius: 4px;
+  font-size: 13px;
+
+  .plqAggTrigger__label {
+    font-size: 13px;
+    font-weight: 600;
+    color: $plqInk;
   }
 }
