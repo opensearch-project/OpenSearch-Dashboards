@@ -115,6 +115,28 @@ exports.getWebpackConfig = ({ dev = false } = {}) => ({
         ],
       },
       {
+        // uuid@11 ships optional chaining, nullish coalescing and logical
+        // assignment, which the acorn parser in webpack 4 cannot read. Only
+        // lower that syntax: the OSD preset includes
+        // babel-plugin-add-module-exports, which breaks uuid's CommonJS files.
+        test: /\.js$/,
+        include: /[\\\/]node_modules[\\\/]uuid[\\\/]/,
+        use: [
+          {
+            loader: 'babel-loader',
+            options: {
+              babelrc: false,
+              configFile: false,
+              plugins: [
+                require.resolve('@babel/plugin-transform-optional-chaining'),
+                require.resolve('@babel/plugin-transform-nullish-coalescing-operator'),
+                require.resolve('@babel/plugin-transform-logical-assignment-operators'),
+              ],
+            },
+          },
+        ],
+      },
+      {
         test: !dev ? /[\\\/]@elastic[\\\/]eui[\\\/].*\.js$/ : () => false,
         use: [
           {
@@ -170,6 +192,13 @@ exports.getWebpackConfig = ({ dev = false } = {}) => ({
     }),
     new webpack.DefinePlugin({
       'process.env.NODE_ENV': dev ? '"development"' : '"production"',
+    }),
+    // @elastic/charts reads a default export that uuid@11 no longer has,
+    // see uuid_default_compat.js.
+    new webpack.NormalModuleReplacementPlugin(/^uuid$/, (resource) => {
+      if (/[\\\/]node_modules[\\\/]@elastic[\\\/]charts[\\\/]/.test(resource.context)) {
+        resource.request = require.resolve('./uuid_default_compat');
+      }
     }),
     ...(dev
       ? []

@@ -240,6 +240,28 @@ export function getWebpackConfig(bundle: Bundle, bundleRefs: BundleRefs, worker:
           },
         },
         {
+          /* uuid@11 uses optional chaining, nullish coalescing and logical
+           * assignment, which webpack v4 cannot parse. Only lower that syntax:
+           * the full preset includes babel-plugin-add-module-exports, which
+           * would replace module.exports of uuid's CommonJS files and leave
+           * every named export undefined.
+           */
+          test: /\.js$/,
+          include: /[\/\\]node_modules[\/\\]uuid[\/\\]/,
+          use: {
+            loader: 'babel-loader',
+            options: {
+              babelrc: false,
+              configFile: false,
+              plugins: [
+                '@babel/plugin-transform-optional-chaining',
+                '@babel/plugin-transform-nullish-coalescing-operator',
+                '@babel/plugin-transform-logical-assignment-operators',
+              ],
+            },
+          },
+        },
+        {
           test: /\.js$/,
           /* reactflow and some of its dependencies don't have es5 builds
            * so we need to build from source and transpile for webpack v4
