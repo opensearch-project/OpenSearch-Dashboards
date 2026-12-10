@@ -1,0 +1,2 @@
+feat:
+- Visualize a text field in Discover through its keyword multi-field ([#13368](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13368))
