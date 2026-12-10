@@ -499,6 +499,7 @@ export class ExploreEmbeddable
     };
 
     searchProps.onFilter = async (field, value, operator) => {
+      if (this.input.disableTriggers) return;
       let filters = opensearchFilters.generateFilters(
         this.filterManager,
         field,
@@ -517,6 +518,7 @@ export class ExploreEmbeddable
     };
 
     searchProps.onExpressionEvent = async (e: ExpressionRendererEvent) => {
+      if (this.input.disableTriggers) return;
       if (e.name === 'applyFilter') {
         await this.executeTriggerActions(APPLY_FILTER_TRIGGER, {
           embeddable: this,
@@ -526,7 +528,7 @@ export class ExploreEmbeddable
     };
 
     searchProps.onSelectTimeRange = async (range?: TimeRange) => {
-      if (!range) {
+      if (!range || this.input.disableTriggers) {
         return;
       }
       await this.executeTriggerActions(APPLY_FILTER_TRIGGER, {
