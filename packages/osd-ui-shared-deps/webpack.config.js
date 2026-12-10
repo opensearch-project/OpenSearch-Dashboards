@@ -116,7 +116,9 @@ exports.getWebpackConfig = ({ dev = false } = {}) => ({
       },
       {
         // uuid@11 ships optional chaining, nullish coalescing and logical
-        // assignment, which the acorn parser in webpack 4 cannot read.
+        // assignment, which the acorn parser in webpack 4 cannot read. Only
+        // lower that syntax: the OSD preset includes
+        // babel-plugin-add-module-exports, which breaks uuid's CommonJS files.
         test: /\.js$/,
         include: /[\\\/]node_modules[\\\/]uuid[\\\/]/,
         use: [
@@ -124,7 +126,12 @@ exports.getWebpackConfig = ({ dev = false } = {}) => ({
             loader: 'babel-loader',
             options: {
               babelrc: false,
-              presets: [require.resolve('@osd/babel-preset/webpack_preset')],
+              configFile: false,
+              plugins: [
+                require.resolve('@babel/plugin-transform-optional-chaining'),
+                require.resolve('@babel/plugin-transform-nullish-coalescing-operator'),
+                require.resolve('@babel/plugin-transform-logical-assignment-operators'),
+              ],
             },
           },
         ],

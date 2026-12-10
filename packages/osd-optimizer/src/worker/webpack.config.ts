@@ -219,11 +219,9 @@ export function getWebpackConfig(bundle: Bundle, bundleRefs: BundleRefs, worker:
           test: /\.(js|tsx?)$/,
           exclude: [
             /* vega-lite and some of its dependencies don't have es5 builds
-             * so we need to build from source and transpile for webpack v4.
-             * uuid@11 uses optional chaining, nullish coalescing and logical
-             * assignment, which webpack v4 cannot parse either.
+             * so we need to build from source and transpile for webpack v4
              */
-            /[\/\\]node_modules[\/\\](?!(vega[\/\\]|vega-(lite-next|lite|label|functions|scenegraph|canvas)[\/\\]|uuid[\/\\]))/,
+            /[\/\\]node_modules[\/\\](?!(vega[\/\\]|vega-(lite-next|lite|label|functions|scenegraph|canvas)[\/\\]))/,
 
             // Don't attempt to look into release artifacts of the plugins
             /[\/\\]plugins[\/\\][^\/\\]+[\/\\]build[\/\\]/,
@@ -237,6 +235,28 @@ export function getWebpackConfig(bundle: Bundle, bundleRefs: BundleRefs, worker:
               plugins: [
                 '@babel/plugin-transform-optional-chaining',
                 '@babel/plugin-transform-nullish-coalescing-operator',
+              ],
+            },
+          },
+        },
+        {
+          /* uuid@11 uses optional chaining, nullish coalescing and logical
+           * assignment, which webpack v4 cannot parse. Only lower that syntax:
+           * the full preset includes babel-plugin-add-module-exports, which
+           * would replace module.exports of uuid's CommonJS files and leave
+           * every named export undefined.
+           */
+          test: /\.js$/,
+          include: /[\/\\]node_modules[\/\\]uuid[\/\\]/,
+          use: {
+            loader: 'babel-loader',
+            options: {
+              babelrc: false,
+              configFile: false,
+              plugins: [
+                '@babel/plugin-transform-optional-chaining',
+                '@babel/plugin-transform-nullish-coalescing-operator',
+                '@babel/plugin-transform-logical-assignment-operators',
               ],
             },
           },
