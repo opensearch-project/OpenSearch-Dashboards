@@ -108,6 +108,16 @@ const run = async () => {
     ])
   );
 
+  // uuid 11's typings re-export its option types with `export type *`, which
+  // needs TypeScript 5.0. Name them instead, which TypeScript 3.8+ accepts.
+  promises.push(
+    patchFile('node_modules/uuid/dist/cjs/index.d.ts', {
+      from: "export type * from './types.js';",
+      to:
+        "export type { UUIDTypes, Version1Options, Version4Options, Version6Options, Version7Options } from './types.js';",
+    })
+  );
+
   // serialize-javascript 7.x uses globalThis.crypto which is not available in
   // webpack 4 worker contexts. Patch to use Node.js require('crypto') instead.
   promises.push(
