@@ -160,6 +160,7 @@
     "**/js-cookie": "^3.0.8",
     "**/fast-uri": "^3.1.9",
     "**/ip-address": "^10.7.4",
+    "**/cookie": "^0.7.2",
     "**/extract-zip": "file:./scripts/extract_zip_shim",
     "**/decode-uri-component": "file:./scripts/decode_uri_component_shim",
     "**/follow-redirects": "^1.16.2",
