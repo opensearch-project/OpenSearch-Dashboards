@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CharStream, CommonTokenStream, TokenStream } from 'antlr4ng';
+import { CharStream, CommonTokenStream, Token, TokenStream } from 'antlr4ng';
 import { CodeCompletionCore } from 'antlr4-c3';
 import { monaco } from '@osd/monaco';
 import {
@@ -42,6 +42,9 @@ const findCursorIndex = (
 
   return undefined;
 };
+
+// a quote or a backslash inside a DQL phrase is escaped with a backslash
+const escapePhraseValue = (value: unknown) => String(value).replace(/[\\"]/g, '\\$&');
 
 const findValueSuggestions = async (
   index: IndexPattern,
@@ -142,6 +145,7 @@ export const getSuggestions = async ({
     interface FoundLastValue {
       field: string | undefined;
       value: string | undefined;
+      phrase?: Token;
     }
 
     // visitor for parsing the current query
@@ -173,11 +177,12 @@ export const getSuggestions = async ({
 
         // keep as empty string to intentionally return so if no value is found in value()
         let foundValue = '';
-        const getTextWithoutQuotes = (text: string | undefined) =>
-          text?.replace(/^["']|["']$/g, '');
+        let foundPhrase: Token | undefined;
+        const getTextWithoutQuotes = (text: string | undefined) => text?.replace(/^"|"$/g, '');
 
         if (ctx.value()?.PHRASE()) {
-          const phraseText = getTextWithoutQuotes(ctx.value()?.PHRASE()?.getText());
+          foundPhrase = ctx.value()?.PHRASE()?.symbol;
+          const phraseText = getTextWithoutQuotes(foundPhrase?.text);
           if (phraseText) foundValue = phraseText;
         } else if (ctx.value()?.tokenSearch()) {
           const valueText = ctx.value()?.getText();
@@ -188,23 +193,26 @@ export const getSuggestions = async ({
           // only pull value off of groupRes, field should be undefined
           const lastGroupContent = getTextWithoutQuotes(groupRes.value);
           if (lastGroupContent) foundValue = lastGroupContent;
+          foundPhrase = groupRes.phrase;
         }
-        return { field: ctx.field().getText(), value: foundValue };
+        return { field: ctx.field().getText(), value: foundValue, phrase: foundPhrase };
       };
 
-      public visitGroupExpression = (ctx: GroupExpressionContext) => {
+      public visitGroupExpression = (ctx: GroupExpressionContext): FoundLastValue => {
         let foundValue = '';
+        let foundPhrase: Token | undefined;
 
         // within the multiple group contents, call visitor on each one
         ctx.groupContent().forEach((child) => {
           const ret = this.visitGroupContent(child);
           if (ret.value) foundValue = ret.value;
+          if (ret.phrase) foundPhrase = ret.phrase;
         });
 
-        return { field: undefined, value: foundValue };
+        return { field: undefined, value: foundValue, phrase: foundPhrase };
       };
 
-      public visitGroupContent = (ctx: GroupContentContext) => {
+      public visitGroupContent = (ctx: GroupContentContext): FoundLastValue => {
         const startPos = ctx.start?.start ?? -1;
         const endPos = ctx.stop?.stop ?? -1;
 
@@ -215,17 +223,20 @@ export const getSuggestions = async ({
           return { field: undefined, value: undefined };
 
         // trigger group expression to find content within
-        const foundValue = !!ctx.groupExpression()
-          ? this.visitGroupExpression(ctx.groupExpression()!).value
-          : ctx.getText();
+        const groupExpression = ctx.groupExpression();
+        if (groupExpression) return this.visitGroupExpression(groupExpression);
 
-        return { field: undefined, value: foundValue };
+        return { field: undefined, value: ctx.getText(), phrase: ctx.value()?.PHRASE()?.symbol };
       };
     }
 
     const visitor = new QueryVisitor();
     // find suggested values for the last found field (only for kvexpression rule)
-    const { field: lastField = '', value: lastValue = '' } = visitor.visit(tree) ?? {};
+    const {
+      field: lastField = '',
+      value: lastValue = '',
+      phrase: lastPhrase,
+    } = visitor.visit(tree) ?? {};
     if (!!lastField && candidates.tokens.has(DQLParser.PHRASE)) {
       const values = await findValueSuggestions(
         indexPattern,
@@ -236,19 +247,23 @@ export const getSuggestions = async ({
         signal
       );
       if (!!values) {
+        // inside a phrase, keep its opening quote and replace the rest of the token,
+        // closing quote included
+        const replaceStart = lastPhrase
+          ? lastPhrase.column + 2
+          : cursorColumn - lastValue.length + 1;
+        const replaceEnd = lastPhrase
+          ? lastPhrase.column + (lastPhrase.text?.length ?? 0) + 1
+          : cursorColumn + 1;
         completions.push(
           ...values?.map((val: any) => {
+            const phraseValue = escapePhraseValue(val);
             return {
               text: val,
               type: monaco.languages.CompletionItemKind.Value,
               detail: SuggestionItemDetailsTags.Value,
-              replacePosition: new monaco.Range(
-                cursorLine,
-                cursorColumn - lastValue.length + 1,
-                cursorLine,
-                cursorColumn + 1
-              ),
-              insertText: `"${val}" `,
+              replacePosition: new monaco.Range(cursorLine, replaceStart, cursorLine, replaceEnd),
+              insertText: lastPhrase ? `${phraseValue}" ` : `"${phraseValue}" `,
             };
           })
         );

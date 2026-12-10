@@ -1,0 +1,2 @@
+fix:
+- Keep one pair of quotes when completing a DQL phrase value ([#13366](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13366))
