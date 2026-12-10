@@ -341,7 +341,7 @@ export const SaveVisButton = () => {
         }),
         text: i18n.translate('explore.editor.saveVisualization.emptyQueryText', {
           defaultMessage:
-            'Changing the dataset or the language emptied the query, and the visualization needs one. Write a query and run it, or discard the changes.',
+            'The query is empty, and the visualization needs one. Write a query and run it, or discard the changes.',
         }),
         'data-test-subj': 'saveVisualizationEmptyQueryWarning',
       });

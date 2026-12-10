@@ -63,7 +63,8 @@ jest.mock('../../../visualizations/public', () => ({
 describe('ExploreEmbeddableComponent', () => {
   const mockSearchProps: SearchProps = {
     columns: ['column1', 'column2'],
-    indexPattern: { id: 'test-index' } as any,
+    // A data view (it has getFieldByName); a dataset that couldn't be hydrated is a string.
+    indexPattern: { id: 'test-index', getFieldByName: () => undefined } as any,
     onAddColumn: jest.fn(),
     onFilter: jest.fn(),
     onMoveColumn: jest.fn(),
@@ -251,6 +252,23 @@ describe('ExploreEmbeddableComponent', () => {
     render(<ExploreEmbeddableComponent searchProps={minimalProps as any} />);
 
     expect(screen.getByTestId('osdExploreContainer')).toBeInTheDocument();
+  });
+
+  test("shows the request error when the panel's dataset couldn't be hydrated", () => {
+    // createSearchSource leaves the index as the dataset's id string when hydration fails, e.g. an
+    // index that was deleted. Column processing must not read fields off it while rendering.
+    mockUiSettings['discover:modifyColumnsOnSwitch'] = true;
+    const props = {
+      ...mockSearchProps,
+      indexPattern: 'my-index',
+      columns: [],
+      rows: [],
+      error: { name: 'Error', message: 'index not found' },
+    } as any;
+
+    render(<ExploreEmbeddableComponent searchProps={props} />);
+
+    expect(screen.getByTestId('mockRequestError')).toHaveTextContent('index not found');
   });
 
   test('renders error message when searchProps.error is present', () => {
