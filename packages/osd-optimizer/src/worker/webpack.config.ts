@@ -219,9 +219,11 @@ export function getWebpackConfig(bundle: Bundle, bundleRefs: BundleRefs, worker:
           test: /\.(js|tsx?)$/,
           exclude: [
             /* vega-lite and some of its dependencies don't have es5 builds
-             * so we need to build from source and transpile for webpack v4
+             * so we need to build from source and transpile for webpack v4.
+             * uuid@11 uses optional chaining, nullish coalescing and logical
+             * assignment, which webpack v4 cannot parse either.
              */
-            /[\/\\]node_modules[\/\\](?!(vega[\/\\]|vega-(lite-next|lite|label|functions|scenegraph|canvas)[\/\\]))/,
+            /[\/\\]node_modules[\/\\](?!(vega[\/\\]|vega-(lite-next|lite|label|functions|scenegraph|canvas)[\/\\]|uuid[\/\\]))/,
 
             // Don't attempt to look into release artifacts of the plugins
             /[\/\\]plugins[\/\\][^\/\\]+[\/\\]build[\/\\]/,
