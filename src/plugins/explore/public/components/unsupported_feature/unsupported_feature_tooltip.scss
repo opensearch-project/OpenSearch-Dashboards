@@ -1,0 +1,11 @@
+// A control for an unsupported feature looks disabled but stays focusable (aria-disabled), so
+// keyboard users can reach it and read the reason.
+.exploreUnsupportedFeature[aria-disabled="true"] {
+  &,
+  &:hover,
+  &:focus {
+    color: $ouiColorDisabledText;
+    cursor: not-allowed;
+    text-decoration: none;
+  }
+}

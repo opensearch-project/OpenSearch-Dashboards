@@ -31,6 +31,8 @@ import { useVisualizationBuilder } from '../hooks/use_visualization_builder';
 
 import '../visualization_editor.scss';
 import { useTransformationService, TransformPanel } from '../../../components/data_transformations';
+import { useDatasetFeatureSupport } from '../../utils/hooks/use_dataset_feature_support';
+import { UnsupportedFeatureTooltip } from '../../../components/unsupported_feature/unsupported_feature_tooltip';
 
 type ActiveTab = 'QUERY_TAB' | 'TRANSFORM_TAB';
 
@@ -52,11 +54,17 @@ const transformTabLabel = i18n.translate('explore.bottomPanel.transformTab', {
 });
 
 export const ResizableQueryPanelAndVisualization = () => {
-  const { queryBuilder, queryEditorState } = useQueryBuilderState();
+  const { queryBuilder, queryEditorState, queryState } = useQueryBuilderState();
   const queryStatus = queryEditorState.queryStatus;
   const [activeTab, setActiveTab] = useState<ActiveTab>(
     queryEditorState.activeBottomPanelTab ?? 'QUERY_TAB'
   );
+  // Only editing is blocked: a saved pipeline still applies to the visualization.
+  const transformations = useDatasetFeatureSupport(
+    queryState?.dataset,
+    'visualization.transformations'
+  );
+  const showTransformTab = transformations.supported && activeTab === 'TRANSFORM_TAB';
   const { visualizationBuilderForEditor } = useVisualizationBuilder();
 
   const transformServices = useTransformationService(visualizationBuilderForEditor, {
@@ -66,8 +74,13 @@ export const ResizableQueryPanelAndVisualization = () => {
   });
 
   useEffect(() => {
+    // A dataset that doesn't support Transformations opens on the Query tab.
+    if (!transformations.supported && activeTab === 'TRANSFORM_TAB') {
+      setActiveTab('QUERY_TAB');
+      return;
+    }
     queryBuilder.updateQueryEditorState({ activeBottomPanelTab: activeTab });
-  }, [activeTab, queryBuilder]);
+  }, [activeTab, queryBuilder, transformations.supported]);
 
   const renderVis = () => {
     if (queryStatus.status === QueryExecutionStatus.NO_RESULTS) {
@@ -142,27 +155,33 @@ export const ResizableQueryPanelAndVisualization = () => {
               >
                 <EuiTabs size="s">
                   <EuiTab
-                    isSelected={activeTab === 'QUERY_TAB'}
+                    isSelected={!showTransformTab}
                     onClick={() => setActiveTab('QUERY_TAB')}
                     data-test-subj="queryPanelTab"
                   >
                     {queryTabLabel}
                   </EuiTab>
-                  <EuiTab
-                    isSelected={activeTab === 'TRANSFORM_TAB'}
-                    onClick={() => setActiveTab('TRANSFORM_TAB')}
-                    data-test-subj="transformPanelTab"
-                  >
-                    {transformTabLabel}
-                  </EuiTab>
+                  {transformations.supported ? (
+                    <EuiTab
+                      isSelected={showTransformTab}
+                      onClick={() => setActiveTab('TRANSFORM_TAB')}
+                      data-test-subj="transformPanelTab"
+                    >
+                      {transformTabLabel}
+                    </EuiTab>
+                  ) : (
+                    <UnsupportedFeatureTooltip reason={transformations.reason}>
+                      <EuiTab data-test-subj="transformPanelTab">{transformTabLabel}</EuiTab>
+                    </UnsupportedFeatureTooltip>
+                  )}
                 </EuiTabs>
 
-                {activeTab === 'QUERY_TAB' ? (
-                  <QueryPanel queryEditorState$={queryBuilder.queryEditorState$} />
-                ) : (
+                {showTransformTab ? (
                   <EuiPanel hasBorder={false} hasShadow={false} paddingSize="s">
                     <TransformPanel transformationService={transformServices} />
                   </EuiPanel>
+                ) : (
+                  <QueryPanel queryEditorState$={queryBuilder.queryEditorState$} />
                 )}
               </EuiPanel>
             </EuiResizablePanel>
