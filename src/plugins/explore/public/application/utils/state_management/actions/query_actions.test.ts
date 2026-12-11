@@ -1941,6 +1941,137 @@ describe('Query Actions - Comprehensive Test Suite', () => {
       });
     });
 
+    describe('a histogram counted from the streamed rows', () => {
+      let streamSpy: jest.SpyInstance;
+      let outcome: unknown;
+      const UNAVAILABLE = { error: { name: 'PPLStreamUnavailableError' } };
+
+      const services = () =>
+        ({
+          uiSettings: { get: jest.fn((key: string) => key === 'explore:enableStreamingResults') },
+          capabilities: { queryEnhancements: { pplStreaming: true } },
+          data: {
+            query: {
+              timefilter: { timefilter: { getTime: () => ({ from: 'now-15m', to: 'now' }) } },
+            },
+            dataViews: { get: jest.fn().mockResolvedValue({ timeFieldName: 'ts' }) },
+          },
+          tabRegistry: { getTab: jest.fn() },
+        }) as any;
+
+      const run = async (breakdownField?: string) => {
+        jest.mocked(utilsModule.createHistogramConfigWithInterval).mockReturnValueOnce({
+          aggs: { '2': { date_histogram: { field: 'ts' } } },
+          finalInterval: '5m',
+        } as any);
+        mockGetState.mockReturnValue({
+          query: {
+            query: 'source=logs',
+            language: 'PPL',
+            dataset: {
+              id: 'ds',
+              title: 'logs',
+              type: 'INDEX_PATTERN',
+              timeFieldName: 'ts',
+              dataSource: { engineType: 'OpenSearch' },
+            },
+          },
+          ui: { activeTabId: '' },
+          results: {},
+          legacy: { interval: '1h' },
+          queryEditor: { breakdownField, queryStatusMap: {} },
+        });
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, mockGetState, undefined) : action
+        );
+        await executeQueries({ services: services() })(dispatch as any, mockGetState, undefined);
+        return dispatch;
+      };
+
+      const histogramQueries = (dispatch: jest.Mock) =>
+        dispatch.mock.calls.filter(
+          ([action]: any[]) => action?.type === 'query/executeHistogramQuery/pending'
+        ).length;
+      const streamArgs = () => streamSpy.mock.calls.map(([args]) => args);
+
+      beforeEach(() => {
+        outcome = {};
+        streamSpy = jest.spyOn(streamingQueryActions, 'executeStreamingQuery').mockImplementation(
+          // A stand-in thunk, so it cannot satisfy the real AsyncThunkAction type.
+          ((args: any) => () =>
+            Object.assign(Promise.resolve(outcome), { abort: jest.fn() })) as any
+        );
+      });
+
+      afterEach(() => {
+        streamSpy.mockRestore();
+        abortAllStreamingQueries();
+      });
+
+      // The histogram query still runs, on the standard path: its total is the hit count.
+      it('counts the chart from the table stream and still runs the histogram query', async () => {
+        const dispatch = await run();
+
+        expect(streamArgs()).toHaveLength(1);
+        const { histogram } = streamArgs()[0];
+        expect(histogram).toMatchObject({ aggId: '2', timeFieldName: 'ts' });
+        expect(histogram.cacheKey).toMatch(/^rowHistogram:1h:/);
+        expect(histogram.bucketStart(Date.UTC(2026, 8, 14, 19, 7))).toBe(
+          Date.UTC(2026, 8, 14, 19, 5)
+        );
+        expect(histogramQueries(dispatch)).toBe(1);
+      });
+
+      it('runs the histogram query once when the stream is unavailable', async () => {
+        outcome = UNAVAILABLE;
+
+        const dispatch = await run();
+
+        expect(histogramQueries(dispatch)).toBe(1);
+      });
+
+      // A superseded run stops writing its statuses, so a key it last left LOADING would hold Stop on
+      // screen unless the newer query clears it, as it does the table key.
+      it("clears an earlier query's counted histogram when a new query supersedes it", async () => {
+        streamSpy.mockImplementation(
+          ((args: any) => () =>
+            Object.assign(new Promise(() => undefined), { abort: jest.fn() })) as any
+        );
+        const first = run();
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const earlierKey = streamArgs()[0].histogram.cacheKey;
+
+        jest.mocked(utilsModule.createHistogramConfigWithInterval).mockReturnValueOnce({
+          aggs: { '2': { date_histogram: { field: 'ts' } } },
+          finalInterval: '5m',
+        } as any);
+        // Another key for the same query, as a different query would have.
+        mockGetState.mockReturnValue({ ...mockGetState(), legacy: { interval: 'auto' } });
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, mockGetState, undefined) : action
+        );
+        void executeQueries({ services: services() })(dispatch as any, mockGetState, undefined);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'queryEditor/clearQueryStatusMapByKey',
+            payload: earlierKey,
+          })
+        );
+        expect(earlierKey).not.toBe(streamArgs()[1].histogram.cacheKey);
+        void first;
+      });
+
+      it('leaves a breakdown histogram to its own query', async () => {
+        const dispatch = await run('service');
+
+        expect(streamArgs()[0].histogram).toBeUndefined();
+        expect(histogramQueries(dispatch)).toBe(1);
+      });
+    });
+
     // A streamed table run lasts as long as its query, so dependants start on its first rows.
     describe('while the table is still streaming', () => {
       const flavorModule = jest.requireMock('../../../../helpers/get_flavor_from_app_id');
@@ -1992,7 +2123,7 @@ describe('Query Actions - Comprehensive Test Suite', () => {
           // A stand-in thunk, so it cannot satisfy the real AsyncThunkAction type.
           .mockImplementation(((args: any) => () => {
             const done = new Promise((resolve) => (finishTable = () => resolve({})));
-            if (!args.asHistogram && tableRows === 'some') {
+            if (tableRows === 'some') {
               Promise.resolve().then(() => {
                 state.results['source=test-dataset'] = { hasResults: true };
                 args.onFirstRows?.();
