@@ -85,6 +85,7 @@ export const AgentTracesEmbeddableComponent = ({ searchProps }: AgentTracesEmbed
           sessions={searchProps.sessions}
           total={searchProps.agentTotal}
           error={searchProps.agentError}
+          warnings={searchProps.agentWarnings}
           formatTs={searchProps.formatTs ?? ((ts) => ts)}
           onOpenTrace={searchProps.onOpenTrace ?? (() => {})}
           onOpenSession={searchProps.onOpenSession ?? (() => {})}

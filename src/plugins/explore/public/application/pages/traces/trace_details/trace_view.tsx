@@ -19,6 +19,9 @@ import './trace_view.scss';
 import { TraceTopNavMenu } from './public/top_nav_buttons';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { TracePPLService } from './server/ppl_request_trace';
+import { warningsOfResponse } from './server/ppl_request_helpers';
+import { QueryWarning } from '../../../utils/state_management/slices';
+import { QueryWarningsCallout } from '../../../../components/data_table/query_warnings_callout';
 import { MountPoint } from '../../../../../../../core/public';
 import {
   transformPPLDataToTraceHits,
@@ -236,6 +239,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   const [datasetLogs, setDatasetLogs] = useState<Record<string, LogHit[]>>({});
   const [logHitCount, setLogHitCount] = useState<number>(0);
   const [isLogsLoading, setIsLogsLoading] = useState<boolean>(false);
+  const [logWarnings, setLogWarnings] = useState<QueryWarning[]>([]);
   const [fieldValidation, setFieldValidation] = useState<{
     isValid: boolean;
     missingFields: string[];
@@ -290,6 +294,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           setLogDatasets(result.logDatasets);
           setDatasetLogs(result.datasetLogs);
           setLogHitCount(result.logHitCount);
+          setLogWarnings(result.warnings);
         })
         .catch((error) => {
           // eslint-disable-next-line no-console
@@ -302,6 +307,11 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   }, [dataset, correlationService, data, traceId]);
 
   const isLoading = prevTraceId !== traceId && traceId !== undefined;
+  // The Related logs tab shows the logs queries' warnings; the other tabs show the spans query's.
+  const traceWarnings = useMemo(
+    () => (activeTab === TraceDetailTab.LOGS ? logWarnings : warningsOfResponse(pplQueryData)),
+    [activeTab, logWarnings, pplQueryData]
+  );
 
   useEffect(() => {
     const fetchData = async (filters: SpanFilter[] = []) => {
@@ -720,6 +730,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           <NoMatchMessage traceId={traceId} />
         ) : (
           <TraceDependenciesContext.Provider value={traceDependencies}>
+            <QueryWarningsCallout warnings={traceWarnings} />
             <div className="exploreTraceView__tabsContainer">
               <EuiPanel paddingSize="none" color="transparent" hasBorder={false}>
                 <TraceDetailTabs

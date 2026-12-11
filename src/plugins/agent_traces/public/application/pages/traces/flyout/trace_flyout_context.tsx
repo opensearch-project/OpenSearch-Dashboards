@@ -11,6 +11,7 @@ import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards
 import { AgentTracesServices } from '../../../../types';
 import { SessionFlyoutHost } from '../../sessions/session_flyout_host';
 import { SessionRow } from '../../sessions/session_utils';
+import type { QueryWarning } from '../../../../../../explore/public';
 import {
   EMPTY_HISTORY,
   FlyoutHistory,
@@ -97,14 +98,26 @@ export const TraceFlyoutProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   const updateFlyoutFullTree = useCallback(
-    (traceId: string, fullTree: TraceRow[] | undefined, isLoading: boolean, error?: string) => {
+    (
+      traceId: string,
+      fullTree: TraceRow[] | undefined,
+      isLoading: boolean,
+      error?: string,
+      warnings?: QueryWarning[]
+    ) => {
       setHistory((prev) => ({
         ...prev,
         // Only that trace's entries, shown or not: its fetch may finish after the user moved
         // on, and other traces in the history keep their own trees.
         entries: prev.entries.map((entry) =>
           entry.kind === 'trace' && entry.trace.traceId === traceId
-            ? { ...entry, fullTree, isLoadingFullTree: isLoading, fullTreeError: error }
+            ? {
+                ...entry,
+                fullTree,
+                isLoadingFullTree: isLoading,
+                fullTreeError: error,
+                fullTreeWarnings: warnings,
+              }
             : entry
         ),
       }));
@@ -146,6 +159,7 @@ export const TraceFlyoutProvider: React.FC<{ children: React.ReactNode }> = ({ c
           fullTree={view.fullTree}
           isLoadingFullTree={view.isLoadingFullTree}
           fullTreeError={view.fullTreeError}
+          fullTreeWarnings={view.fullTreeWarnings}
           onOpenSession={(session) => openSession(session, { fromTrace: true })}
           navigation={navigation}
         />

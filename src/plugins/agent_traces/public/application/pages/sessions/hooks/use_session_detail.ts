@@ -4,6 +4,8 @@
  */
 
 import { useEffect, useState } from 'react';
+import type { QueryWarning } from '../../../../../../explore/public';
+import { warningsOfResponse } from '../../traces/trace_details/data_fetching/ppl_request_helpers';
 import { usePPLQueryDeps } from '../../traces/hooks/use_ppl_query_deps';
 import { transformPPLDataToTraceHits } from '../../traces/trace_details/traces/ppl_to_trace_hits';
 import { TraceRow, buildFullSpanTree, hitsToAgentSpans } from '../../traces/hooks/tree_utils';
@@ -24,6 +26,8 @@ export interface UseSessionDetailResult {
   traces: SessionTrace[];
   loading: boolean;
   error: string | null;
+  /** Partial-result warnings of the span query (the session may be missing spans). */
+  warnings: QueryWarning[];
 }
 
 const flatten = (rows: TraceRow[], out: TraceRow[] = []): TraceRow[] => {
@@ -43,11 +47,13 @@ export const useSessionDetail = (
   const [traces, setTraces] = useState<SessionTrace[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<QueryWarning[]>([]);
   const key = traceIds ? traceIds.join(',') : '';
 
   useEffect(() => {
     if (!traceIds || traceIds.length === 0 || !pplService || !datasetParam || !baseQueryString) {
       setTraces([]);
+      setWarnings([]);
       return;
     }
     let cancelled = false;
@@ -93,7 +99,10 @@ export const useSessionDetail = (
         }
         result.sort((a, b) => rawStart(a.root).localeCompare(rawStart(b.root)));
 
-        if (!cancelled) setTraces(result);
+        if (!cancelled) {
+          setTraces(result);
+          setWarnings(warningsOfResponse(response));
+        }
       } catch (err) {
         if (!cancelled) setError((err as Error).message || 'Failed to load session');
       } finally {
@@ -107,5 +116,5 @@ export const useSessionDetail = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, pplService, datasetParam, baseQueryString, formatTs]);
 
-  return { traces, loading, error };
+  return { traces, loading, error, warnings };
 };

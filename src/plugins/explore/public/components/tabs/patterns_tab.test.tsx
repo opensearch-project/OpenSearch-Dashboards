@@ -9,6 +9,10 @@ import { PatternsTab } from './patterns_tab';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 
 // Mock the dependencies
+jest.mock('./tab_query_warnings', () => ({
+  TabQueryWarnings: () => null,
+}));
+
 jest.mock('./action_bar/action_bar', () => ({
   ActionBar: (props: React.HTMLAttributes<HTMLDivElement>) => (
     <div data-testid="mocked-action-bar" {...props} />

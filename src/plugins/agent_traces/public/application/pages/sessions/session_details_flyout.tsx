@@ -30,6 +30,7 @@ import {
 import { TraceRow } from '../traces/hooks/tree_utils';
 import { useTraceFlyout } from '../traces/flyout/trace_flyout_state';
 import { TokenIcon } from '../../../components/data_table/table_cell/trace_utils/trace_utils';
+import { QueryWarningsCallout } from '../../../../../explore/public';
 import { SessionTrace, useSessionDetail } from './hooks/use_session_detail';
 import { SessionSpansTable } from './session_spans_table';
 import {
@@ -230,7 +231,7 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
   onClose,
   navigation,
 }) => {
-  const { traces, loading, error } = useSessionDetail(session.traceIds, formatTs);
+  const { traces, loading, error, warnings } = useSessionDetail(session.traceIds, formatTs);
   const { openFlyout, updateFlyoutFullTree } = useTraceFlyout();
 
   const [view, setView] = useState<'overview' | 'all'>(sessionView?.view ?? 'overview');
@@ -382,6 +383,7 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
       </EuiFlyoutHeader>
 
       <EuiFlyoutBody>
+        <QueryWarningsCallout warnings={warnings} />
         {error && (
           <EuiCallOut
             color="danger"

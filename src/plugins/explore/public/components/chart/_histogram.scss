@@ -93,8 +93,18 @@
   }
 
   &__title {
+    // Centers the partial-result icon on the title's text line
+    display: flex;
+    align-items: center;
+    justify-content: center;
     margin: 0;
     font-size: 14px;
     font-weight: 600;
+
+    .exploreChart__TimechartHeader__titleAppend {
+      display: inline-flex;
+      align-items: center;
+      vertical-align: baseline;
+    }
   }
 }

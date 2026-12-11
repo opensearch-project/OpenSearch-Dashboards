@@ -5,6 +5,7 @@
 
 import { DataPublicPluginStart } from '../../../../../../../data/public';
 import { Dataset } from '../../../../../../../data/common';
+import { QueryWarning } from '../../../../utils/state_management/slices';
 
 export interface PPLQueryParams {
   traceId: string;
@@ -118,6 +119,13 @@ export const executePPLQuery = async (
 
   return response;
 };
+
+/**
+ * The partial-result warnings a PPL search response carries. The response is a data frame whose
+ * `meta.warnings` is set by the PPL search strategy; a bare frame body is accepted as well.
+ */
+export const warningsOfResponse = (response: any): QueryWarning[] =>
+  response?.body?.meta?.warnings ?? response?.meta?.warnings ?? [];
 
 // Escape a value for use in PPL queries
 /** Escape backslashes first, then quotes, so a value cannot close the PPL string literal. */

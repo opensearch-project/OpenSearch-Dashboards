@@ -170,6 +170,7 @@ export const SpansDataTable: React.FC = () => {
           hitsCount={hits.length}
           totalCount={traceMetrics?.filteredSpans ?? hits.length}
           elapsedMs={results?.elapsedMs}
+          warnings={results?.warnings}
           entityName="span"
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}

@@ -12,6 +12,9 @@ import { TRACE_ID_FIELD_PATHS, SPAN_ID_FIELD_PATHS } from '../../../utils/trace_
 import { SpanDetailPanel } from '../../../application/pages/traces/trace_details/public/traces/span_detail_panel';
 import { DocViewRenderProps } from '../../../types/doc_views_types';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
+import { QueryWarning } from '../../../application/utils/state_management/slices';
+import { QueryWarningsCallout } from '../../data_table/query_warnings_callout';
+import { warningsOfResponse } from '../../../application/pages/traces/trace_details/server/ppl_request_helpers';
 import { TracePPLService } from '../../../application/pages/traces/trace_details/server/ppl_request_trace';
 import { DataExplorerServices } from '../../../../../data_explorer/public';
 import { useDatasetContext } from '../../../application/context';
@@ -62,6 +65,7 @@ const isOnTracesFlavor = (): boolean => {
 export function TraceDetailsView({ hit }: DocViewRenderProps) {
   const [transformedHits, setTransformedHits] = useState<TraceHit[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [warnings, setWarnings] = useState<QueryWarning[]>([]);
 
   const {
     services: { data, chrome },
@@ -159,6 +163,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
           return hasUnixNano || hasRegularTime;
         });
         setTransformedHits(transformed);
+        setWarnings(warningsOfResponse(response));
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch trace data:', err);
@@ -213,6 +218,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
 
   return (
     <div className="exploreTraceDetailsView">
+      {!isLoading && <QueryWarningsCallout warnings={warnings} />}
       {isLoading ? (
         <div className="exploreTraceDetailsView__loadingContainer">
           <EuiFlexGroup direction="column" alignItems="center" gutterSize="s">

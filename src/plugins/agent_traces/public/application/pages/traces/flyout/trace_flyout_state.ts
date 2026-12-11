@@ -6,6 +6,7 @@
 import { createContext, useContext } from 'react';
 import { TraceRow } from '../hooks/tree_utils';
 import { SessionRow } from '../../sessions/session_utils';
+import type { QueryWarning } from '../../../../../../explore/public';
 
 /**
  * One flyout slot for Agent Traces: either a trace or a session, never both stacked.
@@ -23,6 +24,8 @@ export type FlyoutView =
       fullTree?: TraceRow[];
       isLoadingFullTree?: boolean;
       fullTreeError?: string;
+      /** Partial-result warnings of the query that fetched the tree. */
+      fullTreeWarnings?: QueryWarning[];
     }
   | {
       kind: 'session';
@@ -196,7 +199,8 @@ export interface TraceFlyoutContextValue {
     traceId: string,
     fullTree: TraceRow[] | undefined,
     isLoading: boolean,
-    error?: string
+    error?: string,
+    warnings?: QueryWarning[]
   ) => void;
   /** Id of the session shown in the flyout, if a session is open. */
   activeSessionId?: string;

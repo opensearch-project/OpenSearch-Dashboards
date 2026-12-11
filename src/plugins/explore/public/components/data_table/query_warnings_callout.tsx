@@ -35,6 +35,14 @@ const defaultTitle = i18n.translate('explore.queryWarnings.defaultTitle', {
   defaultMessage: 'Warning',
 });
 
+const showErrorDetailsLabel = i18n.translate('explore.queryWarnings.showErrorDetails', {
+  defaultMessage: 'Show error details',
+});
+
+const hideErrorDetailsLabel = i18n.translate('explore.queryWarnings.hideErrorDetails', {
+  defaultMessage: 'Hide error details',
+});
+
 const detailsLabel = i18n.translate('explore.queryWarnings.details', {
   defaultMessage: 'Details',
 });
@@ -121,16 +129,12 @@ export const shardCountsOf = (detail?: string): string | undefined => {
 };
 
 /**
- * The raw detail is shown when it says more than the shard counts row: failure reasons, skipped
- * clusters, or a shape the counts can't be read from.
+ * Identity of a warning. The shard counts in the detail are left out: queries of one view
+ * (rows, count, charts) report the same shortfall with different "skipped" counts, and those
+ * differences should not list it twice. Anything after the counts (failures, clusters) still counts.
  */
-export const hasMoreDetail = (detail?: string): boolean => {
-  if (!detail) return false;
-  const shards = detail.match(SHARD_COUNTS);
-  return !shards || detail.slice(shards[0].length).trim() !== '';
-};
-
-const keyOf = (w: QueryWarning) => `${w.type}\u0000${w.message}\u0000${w.detail ?? ''}`;
+const keyOf = (w: QueryWarning) =>
+  `${w.type}\u0000${w.message}\u0000${(w.detail ?? '').replace(SHARD_COUNTS, '')}`;
 
 export const distinctWarnings = (warnings?: QueryWarning[]): QueryWarning[] =>
   Array.from(new Map((warnings ?? []).map((w) => [keyOf(w), w])).values());
@@ -148,6 +152,7 @@ export const hasPartialResult = (warnings?: QueryWarning[]): boolean =>
 
 const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
   const counts = shardCountsOf(warning.detail);
+  const [showErrors, setShowErrors] = useState(false);
 
   return (
     <>
@@ -177,18 +182,30 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
           </EuiFlexGroup>
         </>
       ) : null}
-      {hasMoreDetail(warning.detail) ? (
+      {warning.detail ? (
         <>
           <EuiHorizontalRule margin="s" className="exploreQueryWarnings__rule" />
-          <EuiCodeBlock
-            fontSize="s"
-            paddingSize="s"
-            whiteSpace="pre-wrap"
-            className="exploreQueryWarnings__errors"
-            data-test-subj="queryWarningsErrors"
+          <EuiLink
+            onClick={() => setShowErrors(!showErrors)}
+            aria-expanded={showErrors}
+            data-test-subj="queryWarningsErrorsToggle"
           >
-            {warning.detail}
-          </EuiCodeBlock>
+            {showErrors ? hideErrorDetailsLabel : showErrorDetailsLabel}
+          </EuiLink>
+          {showErrors ? (
+            <>
+              <EuiSpacer size="s" />
+              <EuiCodeBlock
+                fontSize="s"
+                paddingSize="s"
+                whiteSpace="pre-wrap"
+                className="exploreQueryWarnings__errors"
+                data-test-subj="queryWarningsErrors"
+              >
+                {warning.detail}
+              </EuiCodeBlock>
+            </>
+          ) : null}
         </>
       ) : null}
     </>
@@ -243,6 +260,12 @@ interface QueryWarningsCalloutProps {
   warnings: QueryWarning[];
 }
 
+/** Warnings the user closed, by content; shared by every callout until the next query run. */
+const dismissedKeys = new Set<string>();
+
+/** Brings back every dismissed warning line; call when a new query run starts. */
+export const resetDismissedQueryWarnings = () => dismissedKeys.clear();
+
 /**
  * One 32px line above the results. The query succeeded and the rows are usable, so the line
  * carries only the cause; shard counts and the raw exception sit behind "Details". Dismissing it
@@ -255,9 +278,11 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
   // warnings in a new array on every poll, which must not reopen a dismissed line or close an open
   // Details. New content simply doesn't match the stored key, so it starts fresh in the same render.
   const contentKey = distinct.map(keyOf).join('\u0001');
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  // Dismissal outlives the component: each tab mounts its own callout, and switching tabs
+  // must not bring back a line the user closed. A new run (see resetDismissedQueryWarnings) does.
+  const [, setDismissals] = useState(0);
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const dismissed = dismissedKey === contentKey;
+  const dismissed = dismissedKeys.has(contentKey);
   const detailsOpen = openKey === contentKey;
 
   if (!hasWarnings || dismissed) {
@@ -316,7 +341,10 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
               color="text"
               size="xs"
               aria-label={dismissLabel}
-              onClick={() => setDismissedKey(contentKey)}
+              onClick={() => {
+                dismissedKeys.add(contentKey);
+                setDismissals((count) => count + 1);
+              }}
               data-test-subj="queryWarningsDismiss"
             />
           </EuiFlexItem>

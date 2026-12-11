@@ -5,6 +5,8 @@
 
 import { AGENT_TRACES_SESSION_ID_FIELD } from '../../../../common';
 import { Dataset } from '../../../../../data/common';
+import type { QueryWarning } from '../../../../../explore/public';
+import { warningsOfResponse } from '../traces/trace_details/data_fetching/ppl_request_helpers';
 import { extractSpanFilterQuery, splitPplCommands } from '../traces/table_shared';
 import {
   PPLResponse,
@@ -57,6 +59,8 @@ export interface FetchSessionsResult {
   partial: boolean;
   /** With `onlyWithErrors`: only the most recent `maxTraces` session traces were checked. */
   errorsPartial: boolean;
+  /** Partial-result warnings of the queries behind the list (any of them can be incomplete). */
+  warnings: QueryWarning[];
 }
 
 export interface FetchSessionsOptions {
@@ -107,7 +111,7 @@ export const fetchSessionFacets = async (
  * 4. Root spans of those traces: first/last message, tokens, user id.
  */
 export const fetchSessions = async (
-  ppl: PPLQueryRunner,
+  basePpl: PPLQueryRunner,
   dataset: Dataset,
   baseQueryString: string,
   formatTs: (ts: string) => string,
@@ -115,6 +119,16 @@ export const fetchSessions = async (
 ): Promise<FetchSessionsResult> => {
   const { whereQuery, ignoredCommands, hasFilter } = sessionFilterFor(baseQueryString);
   const source = getSourceCommand(whereQuery);
+
+  // Every query behind the list can come back partial, so keep each one's warnings.
+  const warnings: QueryWarning[] = [];
+  const ppl: PPLQueryRunner = {
+    executeQuery: async (queryDataset, pplQuery) => {
+      const response = await basePpl.executeQuery(queryDataset, pplQuery);
+      warnings.push(...warningsOfResponse(response));
+      return response;
+    },
+  };
 
   const wholeSession = withoutTimeRange(dataset);
   await ensureAiRootFieldChecked(ppl, dataset, source);
@@ -252,5 +266,6 @@ export const fetchSessions = async (
     hasFilter,
     partial,
     errorsPartial,
+    warnings,
   };
 };

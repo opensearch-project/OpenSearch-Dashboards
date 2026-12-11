@@ -49,7 +49,27 @@ describe('field_stats_queries', () => {
         setField: jest.fn(),
         setParent: jest.fn(),
         fetch: jest.fn().mockResolvedValue({}),
+        getDataFrame: jest.fn(),
       });
+    });
+
+    it('keeps the partial-result warnings of the response', async () => {
+      const warning = {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 1 of 4 shards did not return data.',
+        detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+      };
+      (mockServices.data.search.searchSource.create as jest.Mock).mockResolvedValue({
+        setFields: jest.fn(),
+        setField: jest.fn(),
+        setParent: jest.fn(),
+        fetch: jest.fn().mockResolvedValue({ hits: { total: 1 } }),
+        getDataFrame: jest.fn().mockReturnValue({ meta: { warnings: [warning] } }),
+      });
+
+      const result = await executeFieldStatsQuery(mockServices, 'source = test', 'test-id');
+
+      expect(result.warnings).toEqual([warning]);
     });
 
     it('executes query successfully', async () => {
@@ -59,6 +79,7 @@ describe('field_stats_queries', () => {
         setField: jest.fn(),
         setParent: jest.fn(),
         fetch: jest.fn().mockResolvedValue(mockResults),
+        getDataFrame: jest.fn(),
       };
       (mockServices.data.search.searchSource.create as jest.Mock).mockResolvedValue(
         mockSearchSource
@@ -72,7 +93,7 @@ describe('field_stats_queries', () => {
 
       expect(mockServices.data.search.searchSource.create).toHaveBeenCalled();
       expect(mockSearchSource.fetch).toHaveBeenCalled();
-      expect(result).toEqual(mockResults);
+      expect(result).toEqual({ ...mockResults, warnings: undefined });
     });
 
     it('sets correct searchSource fields', async () => {
@@ -81,6 +102,7 @@ describe('field_stats_queries', () => {
         setField: jest.fn(),
         setParent: jest.fn(),
         fetch: jest.fn().mockResolvedValue({}),
+        getDataFrame: jest.fn(),
       };
       (mockServices.data.search.searchSource.create as jest.Mock).mockResolvedValue(
         mockSearchSource

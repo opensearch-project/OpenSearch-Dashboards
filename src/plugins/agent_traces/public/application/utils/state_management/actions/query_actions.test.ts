@@ -4,6 +4,10 @@
  */
 
 // Mock moment-timezone BEFORE any imports to prevent loading issues
+jest.mock('../../../../../../explore/public', () => ({
+  resetDismissedQueryWarnings: jest.fn(),
+}));
+
 jest.mock('moment-timezone', () => {
   const moment = jest.requireActual('moment');
   if (!moment) {

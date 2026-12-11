@@ -39,6 +39,7 @@ export const SessionsTab = () => {
     totalSessions,
     partial,
     errorsPartial,
+    warnings,
   } = useSessions(formatTs, onlyWithErrors);
   const [wrapCellText, setWrapCellText] = useState(false);
   // Sessions open in the shared Agent Traces flyout slot (no stacking with trace flyouts).
@@ -136,6 +137,7 @@ export const SessionsTab = () => {
           totalCount={totalSessions ?? sessions.length}
           elapsedMs={elapsedMs ?? undefined}
           entityName="session"
+          warnings={warnings}
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}
         />

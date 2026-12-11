@@ -44,6 +44,12 @@ import { selectIsLoading } from '../../utils/state_management/selectors/query_ed
 import { RootState } from '../../utils/state_management/store';
 import { useTraceMetricsContext } from './hooks/use_trace_metrics';
 import { isMarkedAiRoot } from '../../utils/ai_root';
+import {
+  QueryWarningsCallout,
+  PartialResultBadge,
+  hasPartialResult,
+} from '../../../../../explore/public';
+import type { QueryWarning } from '../../../../../explore/public';
 
 /** Maps UI column field names to PPL index field names */
 export const PPL_SORT_FIELDS: Record<string, string> = {
@@ -364,6 +370,8 @@ interface DataTableInfoBarProps {
   entityName: 'span' | 'trace' | 'agentRun' | 'session';
   wrapCellText: boolean;
   onWrapCellTextChange: (v: boolean) => void;
+  /** Partial-result warnings of the query behind the rows. */
+  warnings?: QueryWarning[];
 }
 
 interface InfoBarCountProps {
@@ -492,6 +500,7 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
   entityName,
   wrapCellText,
   onWrapCellTextChange,
+  warnings,
 }) => {
   const CountMessage =
     entityName === 'span'
@@ -503,39 +512,51 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
           : TraceCountMessage;
 
   return (
-    <EuiFlexGroup
-      className="agentTracesTable__infoBar"
-      alignItems="center"
-      justifyContent="spaceBetween"
-      gutterSize="m"
-    >
-      <EuiFlexItem grow={false}>
-        <EuiText size="s">
-          <CountMessage
-            hasHead={hasHead}
-            hitsCount={hitsCount}
-            totalCount={totalCount}
-            elapsedMs={elapsedMs}
+    <>
+      <EuiFlexGroup
+        className="agentTracesTable__infoBar"
+        alignItems="center"
+        justifyContent="spaceBetween"
+        gutterSize="m"
+      >
+        <EuiFlexItem grow={false}>
+          <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+            <EuiFlexItem grow={false}>
+              <EuiText size="s">
+                <CountMessage
+                  hasHead={hasHead}
+                  hitsCount={hitsCount}
+                  totalCount={totalCount}
+                  elapsedMs={elapsedMs}
+                />
+              </EuiText>
+            </EuiFlexItem>
+            {hasPartialResult(warnings) && (
+              <EuiFlexItem grow={false}>
+                <PartialResultBadge warnings={warnings} />
+              </EuiFlexItem>
+            )}
+          </EuiFlexGroup>
+        </EuiFlexItem>
+        <EuiFlexItem grow={false}>
+          <EuiSwitch
+            label={
+              entityName === 'span'
+                ? i18n.translate('agentTraces.spansDataTable.wrapCellText', {
+                    defaultMessage: 'Wrap cell text',
+                  })
+                : i18n.translate('agentTraces.tracesDataTable.wrapCellText', {
+                    defaultMessage: 'Wrap cell text',
+                  })
+            }
+            checked={wrapCellText}
+            onChange={(e) => onWrapCellTextChange(e.target.checked)}
+            data-test-subj="agentTracesWrapCellTextSwitch"
+            compressed
           />
-        </EuiText>
-      </EuiFlexItem>
-      <EuiFlexItem grow={false}>
-        <EuiSwitch
-          label={
-            entityName === 'span'
-              ? i18n.translate('agentTraces.spansDataTable.wrapCellText', {
-                  defaultMessage: 'Wrap cell text',
-                })
-              : i18n.translate('agentTraces.tracesDataTable.wrapCellText', {
-                  defaultMessage: 'Wrap cell text',
-                })
-          }
-          checked={wrapCellText}
-          onChange={(e) => onWrapCellTextChange(e.target.checked)}
-          data-test-subj="agentTracesWrapCellTextSwitch"
-          compressed
-        />
-      </EuiFlexItem>
-    </EuiFlexGroup>
+        </EuiFlexItem>
+      </EuiFlexGroup>
+      <QueryWarningsCallout warnings={warnings ?? []} />
+    </>
   );
 };

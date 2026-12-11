@@ -63,6 +63,8 @@ jest.mock('./use_trace_logs', () => ({
 }));
 
 jest.mock('../../../../../../explore/public', () => ({
+  QueryWarningsCallout: ({ warnings }: { warnings: unknown[] }) =>
+    warnings.length > 0 ? <div data-test-subj="mock-query-warnings" /> : null,
   TraceLogsTab: ({
     traceId,
     onSpanClick,
@@ -284,5 +286,18 @@ describe('sessionIdOf', () => {
     expect(tab).toHaveTextContent('Related logs');
     fireEvent.click(tab);
     expect(screen.getByTestId('mock-trace-logs')).toHaveTextContent('logs for trace-id-abc');
+  });
+
+  it('shows the partial-result warning of the trace fetch above the tree', () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+    const { rerender } = render(<TraceDetailsFlyout {...defaultProps} />);
+    expect(screen.queryByTestId('mock-query-warnings')).not.toBeInTheDocument();
+
+    rerender(<TraceDetailsFlyout {...defaultProps} fullTreeWarnings={[warning]} />);
+    expect(screen.getByTestId('mock-query-warnings')).toBeInTheDocument();
   });
 });

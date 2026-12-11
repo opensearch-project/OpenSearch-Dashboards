@@ -6,6 +6,7 @@
 import { createAsyncThunk } from '@reduxjs/toolkit';
 import { i18n } from '@osd/i18n';
 import moment from 'moment';
+import { resetDismissedQueryWarnings } from '../../../../../../explore/public';
 import {
   Query,
   DataView,
@@ -186,6 +187,8 @@ export const executeQueries = createAsyncThunk<
   { services: AgentTracesServices },
   { state: RootState }
 >('query/executeQueries', async ({ services }, { getState, dispatch }) => {
+  // A new run's warnings are news again, even when the text matches one the user closed.
+  resetDismissedQueryWarnings();
   const state = getState();
   const query = state.query;
   const activeTabId = state.ui.activeTabId;
@@ -375,6 +378,7 @@ const executeQueryBase = async (
       ...rawResults,
       elapsedMs: inspectorRequest.getTime()!,
       fieldSchema: searchSource.getDataFrame()?.schema,
+      warnings: searchSource.getDataFrame()?.meta?.warnings,
     };
 
     dispatch(setResults({ cacheKey, results: rawResultsWithMeta }));

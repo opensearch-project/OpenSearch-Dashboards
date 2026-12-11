@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { ActionBar } from './action_bar/action_bar';
 import { PatternsContainer } from '../patterns_table/patterns_container';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
+import { TabQueryWarnings } from './tab_query_warnings';
 
 export const PatternsTab = () => {
   const [filteredRowsCount, setFilteredRowsCount] = useState<number | undefined>(undefined);
@@ -27,6 +28,7 @@ export const PatternsTab = () => {
           <ActionBar data-test-subj="patternsTabActionBar" filteredRowsCount={filteredRowsCount} />,
           slot
         )}
+      <TabQueryWarnings />
       <PatternsContainer
         data-test-subj="patternsTabContainer"
         onFilteredCountChange={handleFilteredCountChange}

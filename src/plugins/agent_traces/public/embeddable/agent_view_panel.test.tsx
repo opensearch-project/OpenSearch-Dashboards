@@ -54,6 +54,19 @@ describe('AgentViewPanel', () => {
     expect(isAgentView('visualization')).toBe(false);
   });
 
+  it('marks a partial result with the icon next to the count', () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+    const { rerender } = render(<AgentViewPanel {...base} view="traces" rows={[trace]} />);
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+
+    rerender(<AgentViewPanel {...base} view="traces" rows={[trace]} warnings={[warning]} />);
+    expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
+  });
+
   it('renders traces and opens a trace on click', () => {
     const onOpenTrace = jest.fn();
     render(<AgentViewPanel {...base} view="traces" rows={[trace]} onOpenTrace={onOpenTrace} />);
