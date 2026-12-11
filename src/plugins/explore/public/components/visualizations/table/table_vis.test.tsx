@@ -35,6 +35,7 @@ interface CustomEuiContextMenuPanelDescriptor {
 // Mock EuiDataGrid component
 jest.mock('@elastic/eui', () => {
   const actualEui = jest.requireActual('@elastic/eui');
+  const mockReact = jest.requireActual('react');
   return {
     ...actualEui,
     EuiDataGrid: jest.fn(
@@ -44,6 +45,7 @@ jest.mock('@elastic/eui', () => {
         columnVisibility,
         rowCount,
         pagination,
+        sorting,
         renderCellValue,
         renderFooterCellValue,
       }: {
@@ -52,6 +54,10 @@ jest.mock('@elastic/eui', () => {
         columnVisibility: { visibleColumns: string[] };
         rowCount: number;
         pagination: { pageSize: number; pageIndex: number };
+        sorting?: {
+          columns: Array<{ id: string; direction: 'asc' | 'desc' }>;
+          onSort: (columns: Array<{ id: string; direction: 'asc' | 'desc' }>) => void;
+        };
         renderCellValue: (props: {
           rowIndex: number;
           columnId: string;
@@ -61,47 +67,61 @@ jest.mock('@elastic/eui', () => {
           columnId: string;
           setCellProps: (props: any) => void;
         }) => any;
-      }) => (
-        <div data-test-subj="mockEuiDataGrid" aria-label={ariaLabel}>
-          <div data-test-subj="mockColumns">
-            {JSON.stringify(columns.map((c) => ({ id: c.id, displayAsText: c.displayAsText })))}
-          </div>
-          <div data-test-subj="mockColumnDisplays">
-            {columns.map((c, index) => (
-              <div key={index} data-test-subj={`mockColumn-${c.id}`}>
-                {c.display}
-              </div>
-            ))}
-          </div>
-          <div data-test-subj="mockVisibleColumns">
-            {JSON.stringify(columnVisibility.visibleColumns)}
-          </div>
-          <div data-test-subj="mockRowCount">{rowCount}</div>
-          <div data-test-subj="mockPageSize">{pagination.pageSize}</div>
-          <div data-test-subj="mockPageIndex">{pagination.pageIndex}</div>
-          <div data-test-subj="mockCellValues">
-            {columns.map((col) =>
-              Array.from({ length: Math.min(rowCount, pagination.pageSize) }).map((_, rowIndex) => (
-                <div
-                  key={`${rowIndex}-${col.id}`}
-                  data-test-subj={`cellValue-${rowIndex}-${col.id}`}
-                >
-                  {renderCellValue({ rowIndex, columnId: col.id, setCellProps: jest.fn() })}
+      }) => {
+        mockReact.useEffect(() => {
+          if (!sorting) return;
+
+          const availableColumnIds = new Set(columns.map(({ id }) => id));
+          const nextSortingColumns = sorting.columns.filter(({ id }) => availableColumnIds.has(id));
+          if (nextSortingColumns.length !== sorting.columns.length) {
+            sorting.onSort(nextSortingColumns);
+          }
+        }, [columns, sorting]);
+
+        return (
+          <div data-test-subj="mockEuiDataGrid" aria-label={ariaLabel}>
+            <div data-test-subj="mockColumns">
+              {JSON.stringify(columns.map((c) => ({ id: c.id, displayAsText: c.displayAsText })))}
+            </div>
+            <div data-test-subj="mockColumnDisplays">
+              {columns.map((c, index) => (
+                <div key={index} data-test-subj={`mockColumn-${c.id}`}>
+                  {c.display}
                 </div>
-              ))
-            )}
+              ))}
+            </div>
+            <div data-test-subj="mockVisibleColumns">
+              {JSON.stringify(columnVisibility.visibleColumns)}
+            </div>
+            <div data-test-subj="mockRowCount">{rowCount}</div>
+            <div data-test-subj="mockPageSize">{pagination.pageSize}</div>
+            <div data-test-subj="mockPageIndex">{pagination.pageIndex}</div>
+            <div data-test-subj="mockCellValues">
+              {columns.map((col) =>
+                Array.from({ length: Math.min(rowCount, pagination.pageSize) }).map(
+                  (_, rowIndex) => (
+                    <div
+                      key={`${rowIndex}-${col.id}`}
+                      data-test-subj={`cellValue-${rowIndex}-${col.id}`}
+                    >
+                      {renderCellValue({ rowIndex, columnId: col.id, setCellProps: jest.fn() })}
+                    </div>
+                  )
+                )
+              )}
+            </div>
+            <div data-test-subj="mockFooterCellValue">
+              {typeof renderFooterCellValue === 'function'
+                ? columns.map((col) => (
+                    <div key={col.id} data-test-subj={`footerCell-${col.id}`}>
+                      {renderFooterCellValue({ columnId: col.id, setCellProps: jest.fn() })}
+                    </div>
+                  ))
+                : 'no-footer'}
+            </div>
           </div>
-          <div data-test-subj="mockFooterCellValue">
-            {typeof renderFooterCellValue === 'function'
-              ? columns.map((col) => (
-                  <div key={col.id} data-test-subj={`footerCell-${col.id}`}>
-                    {renderFooterCellValue({ columnId: col.id, setCellProps: jest.fn() })}
-                  </div>
-                ))
-              : 'no-footer'}
-          </div>
-        </div>
-      )
+        );
+      }
     ),
     EuiPopover: jest.fn(({ button, isOpen, closePopover, children }) => (
       <div data-test-subj="mockEuiPopover" data-is-open={isOpen}>
@@ -603,6 +623,173 @@ describe('TableVis', () => {
 
     await waitFor(() => {
       expect(setPopoverOpenCellMock).toHaveBeenCalledWith({ rowIndex: 0, columnId: 'column1' });
+    });
+  });
+
+  describe('column sort', () => {
+    const sortRows = [
+      { column1: 10, column2: 'b' },
+      { column1: null, column2: 'a' },
+      { column1: 30, column2: 'c' },
+      { column1: 20, column2: 'a' },
+    ];
+    const lastGridProps = () => {
+      const calls = (jest.mocked(EuiDataGrid) as jest.Mock).mock.calls;
+      return calls[calls.length - 1][0];
+    };
+    const columnValues = (columnId: string, count: number) =>
+      Array.from({ length: count }).map(
+        (_, i) => screen.getByTestId(`cellValue-${i}-${columnId}`).textContent
+      );
+
+    test('applies saved sort by column name with empty values last', () => {
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={{
+            ...defaultTableChartStyles,
+            sortColumns: [{ field: 'Column 1', direction: 'desc' }],
+          }}
+          onStyleChange={jest.fn()}
+        />
+      );
+      expect(lastGridProps().sorting.columns).toEqual([{ id: 'column1', direction: 'desc' }]);
+      expect(lastGridProps().toolbarVisibility.showSortSelector).toBe(true);
+      // must not mutate the column definitions passed in
+      expect(mockColumns.map((c) => c.name)).toEqual(['Column 1', 'Column 2']);
+      expect(columnValues('column1', 4)).toEqual(['30', '20', '10', '']);
+    });
+
+    test('preserves saved sort when a sorted column temporarily disappears', () => {
+      const onStyleChange = jest.fn();
+      const columnsWithoutColumn1 = mockColumns.filter((column) => column.column !== 'column1');
+      const styleOptions = {
+        ...defaultTableChartStyles,
+        sortColumns: [{ field: 'Column 1', direction: 'desc' as const }],
+      };
+      const { rerender } = render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={styleOptions}
+          onStyleChange={onStyleChange}
+        />
+      );
+
+      rerender(
+        <TableVis
+          rows={sortRows}
+          columns={columnsWithoutColumn1}
+          styleOptions={styleOptions}
+          onStyleChange={onStyleChange}
+        />
+      );
+
+      expect(lastGridProps().sorting.columns).toEqual([]);
+      expect(onStyleChange).not.toHaveBeenCalledWith({ sortColumns: [] });
+
+      rerender(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={styleOptions}
+          onStyleChange={onStyleChange}
+        />
+      );
+
+      expect(lastGridProps().sorting.columns).toEqual([{ id: 'column1', direction: 'desc' }]);
+    });
+
+    test('sorts by multiple columns in priority order', () => {
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={{
+            ...defaultTableChartStyles,
+            sortColumns: [
+              { field: 'Column 2', direction: 'asc' },
+              { field: 'Column 1', direction: 'desc' },
+            ],
+          }}
+          onStyleChange={jest.fn()}
+        />
+      );
+      expect(columnValues('column2', 4)).toEqual(['a', 'a', 'b', 'c']);
+      expect(columnValues('column1', 4)).toEqual(['20', '', '10', '30']);
+    });
+
+    test('ignores saved sort entries for columns that no longer exist', () => {
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={{
+            ...defaultTableChartStyles,
+            sortColumns: [{ field: 'Missing', direction: 'asc' }],
+          }}
+          onStyleChange={jest.fn()}
+        />
+      );
+      expect(lastGridProps().sorting.columns).toEqual([]);
+      expect(columnValues('column1', 4)).toEqual(['10', '', '30', '20']);
+    });
+
+    test('onSort saves sort columns by column name', () => {
+      const onStyleChange = jest.fn();
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={defaultTableChartStyles}
+          onStyleChange={onStyleChange}
+        />
+      );
+      act(() => {
+        lastGridProps().sorting.onSort([{ id: 'column2', direction: 'asc' }]);
+      });
+      expect(onStyleChange).toHaveBeenCalledWith({
+        sortColumns: [{ field: 'Column 2', direction: 'asc' }],
+      });
+    });
+
+    test('sorts with local state when changes cannot be saved (e.g. raw table)', () => {
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={{
+            ...defaultTableChartStyles,
+            sortColumns: [{ field: 'Column 2', direction: 'desc' }],
+          }}
+        />
+      );
+      expect(lastGridProps().toolbarVisibility.showSortSelector).toBe(true);
+      // initial sort comes from styleOptions
+      expect(columnValues('column2', 4)).toEqual(['c', 'b', 'a', 'a']);
+
+      act(() => {
+        lastGridProps().sorting.onSort([{ id: 'column1', direction: 'asc' }]);
+      });
+      expect(lastGridProps().sorting.columns).toEqual([{ id: 'column1', direction: 'asc' }]);
+      expect(columnValues('column1', 4)).toEqual(['10', '20', '30', '']);
+    });
+
+    test('applies saved sort without sort UI when read-only (e.g. dashboard embeddable)', () => {
+      render(
+        <TableVis
+          rows={sortRows}
+          columns={mockColumns}
+          styleOptions={{
+            ...defaultTableChartStyles,
+            sortColumns: [{ field: 'Column 1', direction: 'asc' }],
+          }}
+          disableActions={true}
+        />
+      );
+      expect(lastGridProps().toolbarVisibility).toBe(false);
+      expect(columnValues('column1', 4)).toEqual(['10', '20', '30', '']);
     });
   });
 });
