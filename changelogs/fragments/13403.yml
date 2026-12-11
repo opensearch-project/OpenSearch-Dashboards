@@ -1,0 +1,2 @@
+feat:
+- Show partial-result warnings in Explore Traces (RED charts, trace details, spans flyout) and Agent Traces (traces, spans and sessions tables) ([#13400](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13403))
