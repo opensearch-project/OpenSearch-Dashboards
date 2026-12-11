@@ -4,6 +4,14 @@
  */
 
 const fs = require('fs');
+const { execFileSync } = require('child_process');
+
+// puppeteer >= 25 returns a Promise from executablePath(), but this config must be synchronous
+const chromePath = execFileSync(
+  process.execPath,
+  ['-e', "require('puppeteer').executablePath().then(console.log)"],
+  { encoding: 'utf8' }
+).trim();
 
 const baseline = JSON.parse(fs.readFileSync('baselines/lighthouse_baseline.json', 'utf8'));
 
@@ -21,7 +29,7 @@ module.exports = {
       startServerCommand: 'yarn start --no-base-path',
       numberOfRuns: 1,
       settings: {
-        chromePath: require('puppeteer').executablePath(),
+        chromePath,
         chromeFlags: '--no-sandbox --disable-gpu --headless',
         formFactor: 'desktop', // This will enforce the desktop view
         viewport: {
