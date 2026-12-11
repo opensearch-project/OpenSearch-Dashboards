@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { QueryWarning } from '../../../../../../../explore/public';
 import { DataPublicPluginStart } from '../../../../../../../data/public';
 import { Dataset, TimeRange } from '../../../../../../../data/common';
 
@@ -90,6 +91,18 @@ export const buildPPLQueryRequest = (
   }
 
   return request;
+};
+
+/**
+ * The partial-result warnings a PPL search response carries. The response is a data frame whose
+ * `meta.warnings` is set by the PPL search strategy; a bare frame is accepted as well.
+ */
+export const warningsOfResponse = (response: unknown): QueryWarning[] => {
+  const frame = response as {
+    body?: { meta?: { warnings?: QueryWarning[] } };
+    meta?: { warnings?: QueryWarning[] };
+  };
+  return frame?.body?.meta?.warnings ?? frame?.meta?.warnings ?? [];
 };
 
 export const executePPLQuery = async (

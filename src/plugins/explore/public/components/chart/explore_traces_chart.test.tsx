@@ -370,4 +370,38 @@ describe('ExploreTracesChart - Field Missing Error Messages', () => {
     expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
+
+  it('marks only the charts whose query came back partial', () => {
+    const partial = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 2 of 10 shards did not return data.',
+      detail: '_shards: total 10, successful 8, skipped 0, failed 0',
+    };
+    render(
+      <Provider store={mockStore}>
+        <ExploreTracesChart
+          {...defaultProps}
+          requestChartData={{ values: [{ x: 1, y: 10 }], xAxisOrderedValues: [] } as any}
+          errorChartData={{ values: [{ x: 1, y: 2 }], xAxisOrderedValues: [] } as any}
+          latencyChartData={{ values: [{ x: 1, y: 1.5 }], xAxisOrderedValues: [] } as any}
+          requestWarnings={[partial]}
+        />
+      </Provider>
+    );
+
+    expect(screen.getAllByTestId('explorePartialResultIcon')).toHaveLength(1);
+  });
+
+  it('shows no icon when no chart query came back partial', () => {
+    render(
+      <Provider store={mockStore}>
+        <ExploreTracesChart
+          {...defaultProps}
+          requestChartData={{ values: [{ x: 1, y: 10 }], xAxisOrderedValues: [] } as any}
+        />
+      </Provider>
+    );
+
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+  });
 });

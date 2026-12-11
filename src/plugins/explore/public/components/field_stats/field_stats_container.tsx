@@ -10,6 +10,8 @@ import { FieldStatsItem, FieldDetailsMap } from './utils/field_stats_types';
 import { useDatasetContext } from '../../application/context/dataset_context/dataset_context';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../types';
+import { QueryWarning } from '../../application/utils/state_management/slices';
+import { QueryWarningsCallout } from '../data_table/query_warnings_callout';
 import {
   getTotalDocCountQuery,
   getFieldStatsQuery,
@@ -34,6 +36,7 @@ export const FieldStatsContainer = () => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { dataset } = useDatasetContext();
   const [fieldStats, setFieldStats] = useState<Record<string, FieldStatsItem>>({});
+  const [warnings, setWarnings] = useState<QueryWarning[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [fieldDetails, setFieldDetails] = useState<FieldDetailsMap>({});
@@ -49,6 +52,7 @@ export const FieldStatsContainer = () => {
 
     const fetchAllFieldStats = async () => {
       setIsLoading(true);
+      const collectedWarnings: QueryWarning[] = [];
 
       try {
         // Step 1: fetch total document count
@@ -61,6 +65,7 @@ export const FieldStatsContainer = () => {
               dataset.id || '',
               dataset.type
             );
+            collectedWarnings.push(...(totalCountResult?.warnings ?? []));
             const totalHits = totalCountResult?.hits?.hits || [];
             const totalFirstHit = totalHits[0]?._source || {};
             return totalFirstHit.total_count || 0;
@@ -80,6 +85,8 @@ export const FieldStatsContainer = () => {
                 dataset.id || '',
                 dataset.type
               );
+
+              collectedWarnings.push(...(result?.warnings ?? []));
 
               return {
                 name: field.name,
@@ -110,6 +117,7 @@ export const FieldStatsContainer = () => {
         });
 
         setFieldStats(allFieldStats);
+        setWarnings(collectedWarnings);
       } finally {
         setIsLoading(false);
       }
@@ -145,13 +153,16 @@ export const FieldStatsContainer = () => {
   }
 
   return (
-    <FieldStatsTable
-      items={sortedFieldStats}
-      expandedRows={expandedRows}
-      fieldDetails={fieldDetails}
-      onRowExpand={handleRowExpand}
-      isLoading={isLoading}
-      detailsLoading={detailsLoading}
-    />
+    <>
+      <QueryWarningsCallout warnings={warnings} />
+      <FieldStatsTable
+        items={sortedFieldStats}
+        expandedRows={expandedRows}
+        fieldDetails={fieldDetails}
+        onRowExpand={handleRowExpand}
+        isLoading={isLoading}
+        detailsLoading={detailsLoading}
+      />
+    </>
   );
 };

@@ -29,6 +29,7 @@ import { VisualizationContainer } from '../visualizations/visualization_containe
 import { useTabResults } from '../../application/utils/hooks/use_tab_results';
 import { ExploreMetricsRawTable } from '../data_table/explore_metrics_raw_table';
 import { ActionBar } from './action_bar/action_bar';
+import { TabQueryWarnings } from './tab_query_warnings';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
 import { getVisualizationBuilder } from '../visualizations/visualization_builder';
 import { shouldSkipQueryExecution } from '../../application/utils/state_management/actions/query_actions';
@@ -256,6 +257,7 @@ export const MetricsVisTab = React.memo(() => {
   return (
     <div className="metricsVisTab">
       {slot && createPortal(<ActionBar />, slot)}
+      <TabQueryWarnings />
       <div className="metricsVisTab__chartArea">
         <div className="metricsVisTab__collapsedLayout">
           <div className="metricsVisTab__collapsedChart">

@@ -8,6 +8,7 @@ import { VisualizationContainer } from '../visualizations/visualization_containe
 import { ActionBar } from './action_bar/action_bar';
 import { RunningResultCallout } from '../streaming/running_result_callout';
 import { EXPLORE_ACTION_BAR_SLOT_ID } from './tabs';
+import { TabQueryWarnings } from './tab_query_warnings';
 
 export const VisTab = () => {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -19,6 +20,7 @@ export const VisTab = () => {
   return (
     <div className="explore-vis-tab tab-container">
       {slot && createPortal(<ActionBar />, slot)}
+      <TabQueryWarnings />
       <RunningResultCallout />
       <VisualizationContainer />
     </div>

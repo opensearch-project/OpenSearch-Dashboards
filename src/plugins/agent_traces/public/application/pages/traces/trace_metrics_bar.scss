@@ -15,3 +15,8 @@
 .agentTracesMetrics__content {
   padding-top: 2px;
 }
+
+// Centers the partial-result icon on the collapse toggle
+.agentTracesMetrics__partial {
+  padding-top: $ouiSizeXS;
+}

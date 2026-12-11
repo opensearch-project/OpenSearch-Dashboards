@@ -16,6 +16,7 @@ import { DataTable } from '../components/data_table/data_table';
 import { getLegacyDisplayedColumns } from '../helpers/data_table_helper';
 import { SAMPLE_SIZE_SETTING } from '../../common';
 import { AgentViewPanel } from './agent_view_panel';
+import { PartialResultIcon, hasPartialResult } from '../../../explore/public';
 
 interface AgentTracesEmbeddableProps {
   searchProps: SearchProps;
@@ -85,6 +86,7 @@ export const AgentTracesEmbeddableComponent = ({ searchProps }: AgentTracesEmbed
           sessions={searchProps.sessions}
           total={searchProps.agentTotal}
           error={searchProps.agentError}
+          warnings={searchProps.agentWarnings}
           formatTs={searchProps.formatTs ?? ((ts) => ts)}
           onOpenTrace={searchProps.onOpenTrace ?? (() => {})}
           onOpenSession={searchProps.onOpenSession ?? (() => {})}
@@ -136,6 +138,12 @@ export const AgentTracesEmbeddableComponent = ({ searchProps }: AgentTracesEmbed
       data-test-subj="embeddedSavedAgentTraces"
       style={{ overflowX: 'auto' }}
     >
+      {/* The agent tables carry their own icon; any other panel body gets one here. */}
+      {!searchProps.agentView && hasPartialResult(searchProps.agentWarnings) && (
+        <EuiFlexItem grow={false} data-test-subj="agentTracesEmbeddablePartial">
+          <PartialResultIcon warnings={searchProps.agentWarnings} />
+        </EuiFlexItem>
+      )}
       <EuiFlexItem style={{ minHeight: 0 }} data-test-subj="osdAgentTracesContainer">
         {getEmbeddableContent()}
       </EuiFlexItem>

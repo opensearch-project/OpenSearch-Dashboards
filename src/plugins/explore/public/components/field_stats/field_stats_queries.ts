@@ -68,7 +68,8 @@ export const executeFieldStatsQuery = async (
 
     const results = await searchSource.fetch();
 
-    return results;
+    // A partial result has no error to throw; keep the warning so the view can show it.
+    return { ...results, warnings: searchSource.getDataFrame()?.meta?.warnings };
   } catch (error) {
     throw error;
   }

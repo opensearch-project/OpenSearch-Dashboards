@@ -9,6 +9,7 @@ import moment from 'moment';
 import semver from 'semver';
 import { IUiSettingsClient } from 'opensearch-dashboards/public';
 import { SearchResponse } from 'elasticsearch';
+import { resetDismissedQueryWarnings } from '../../../../components/data_table/query_warnings_callout';
 import {
   IBucketDateHistogramAggConfig,
   Query,
@@ -499,6 +500,8 @@ export const executeQueries = createAsyncThunk<
   { services: ExploreServices },
   { state: RootState }
 >('query/executeQueries', async ({ services }, { getState, dispatch }) => {
+  // A new run's warnings are news again, even when the text matches one the user closed.
+  resetDismissedQueryWarnings();
   const state = getState();
   const query = state.query;
   const activeTabId = state.ui.activeTabId;

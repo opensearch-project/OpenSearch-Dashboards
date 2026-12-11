@@ -270,6 +270,37 @@ describe('table_shared', () => {
       onWrapCellTextChange: jest.fn(),
     };
 
+    it('shows the one-line warning and a Partial badge for a partial result', () => {
+      render(
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTableInfoBar
+            {...defaultProps}
+            warnings={[
+              {
+                type: 'PARTIAL_RESULT',
+                message: 'Results are partial: 1 of 4 shards did not return data.',
+                detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+              },
+            ]}
+          />
+        </IntlProvider>
+      );
+      expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
+      expect(screen.getByTestId('explorePartialResultBadge')).toBeInTheDocument();
+    });
+
+    it('shows no warning or badge without warnings', () => {
+      render(
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTableInfoBar {...defaultProps} />
+        </IntlProvider>
+      );
+      expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('explorePartialResultBadge')).not.toBeInTheDocument();
+    });
+
     it('renders count with total for spans', () => {
       render(
         // @ts-expect-error TS2769 TODO(ts-error): fixme

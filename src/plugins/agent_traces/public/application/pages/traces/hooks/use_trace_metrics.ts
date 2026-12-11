@@ -13,7 +13,8 @@ import {
   useRef,
 } from 'react';
 import { useSelector } from 'react-redux';
-import { PPLService } from '../trace_details/data_fetching/ppl_request_helpers';
+import { PPLService, warningsOfResponse } from '../trace_details/data_fetching/ppl_request_helpers';
+import type { QueryWarning } from '../../../../../explore/public';
 import { Dataset } from '../../../../../../data/common';
 import { usePPLQueryDeps, useTimeVersion } from './use_ppl_query_deps';
 import { RootState } from '../../../utils/state_management/store';
@@ -42,6 +43,8 @@ export interface TraceMetrics {
   errorSpans: number;
   /** Distinct gen_ai.conversation.id values; null when unavailable (e.g. field not mapped). */
   totalSessions: number | null;
+  /** Partial-result warnings of the queries behind these numbers (the counts may be low). */
+  warnings?: QueryWarning[];
 }
 
 export interface UseTraceMetricsResult {
@@ -139,8 +142,12 @@ const doFetchMetrics = async (
     `${aiRoots}${exclusion.clause}`,
     `${aiRoots}${(filteredExclusion ?? exclusion).clause}`
   );
-  const run = async (query: string) =>
-    parseStatsResponse(await pplService.executeQuery(datasetParam, query));
+  const warnings: QueryWarning[] = [];
+  const run = async (query: string) => {
+    const response = await pplService.executeQuery(datasetParam, query);
+    warnings.push(...warningsOfResponse(response));
+    return parseStatsResponse(response);
+  };
 
   // Run all queries in parallel
   // Note: User non-where commands (head, sort, etc.) are intentionally excluded from stats queries.
@@ -172,6 +179,7 @@ const doFetchMetrics = async (
     errorTraces: errorStats.error_traces ?? 0,
     errorSpans: spanStats.error_spans ?? 0,
     totalSessions: sessionStats.total_sessions ?? null,
+    warnings,
   };
 };
 

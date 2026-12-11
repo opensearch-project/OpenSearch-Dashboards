@@ -47,6 +47,8 @@ import { TraceLogsNotices } from './trace_logs_notices';
 import { readAttribute } from '../hooks/genai_message_preview';
 import { SessionRow } from '../../sessions/session_utils';
 import { aiRootsOf, isAiRootRow } from '../../../utils/ai_root';
+import { QueryWarningsCallout } from '../../../../../../explore/public';
+import type { QueryWarning } from '../../../../../../explore/public';
 import './trace_details_flyout.scss';
 
 export interface TraceDetailsProps {
@@ -55,6 +57,8 @@ export interface TraceDetailsProps {
   fullTree?: TraceRow[];
   isLoadingFullTree?: boolean;
   fullTreeError?: string;
+  /** Partial-result warnings of the query that fetched the tree. */
+  fullTreeWarnings?: QueryWarning[];
   /** Open this trace's session (replaces this flyout with the session flyout). */
   onOpenSession?: (session: SessionRow | string) => void;
   /** Back to the flyout the user came from. */
@@ -102,6 +106,7 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
   fullTree,
   isLoadingFullTree,
   fullTreeError,
+  fullTreeWarnings,
   onOpenSession,
   navigation,
 }) => {
@@ -377,6 +382,7 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
       </EuiFlyoutHeader>
 
       <EuiFlyoutBody>
+        <QueryWarningsCallout warnings={fullTreeWarnings ?? []} />
         <EuiResizableContainer direction="horizontal">
           {(EuiResizablePanel, EuiResizableButton) => (
             <>

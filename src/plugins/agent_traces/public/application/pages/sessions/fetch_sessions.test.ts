@@ -21,6 +21,34 @@ describe('fetchSessions', () => {
     expect(sessionFilterFor('source = t').hasFilter).toBe(false);
   });
 
+  it('collects the partial-result warnings of every query behind the list', async () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+    const executeQuery = jest.fn(async (_dataset: unknown, query: string) => {
+      if (query.includes('as total_sessions')) return ppl(['total_sessions'], [[1]]);
+      if (query.includes('as last_seen')) return ppl([SESSION, 'last_seen'], [['s1', 'x']]);
+      // Only the stats query came back partial.
+      if (query.includes('as total_traces'))
+        return {
+          ...ppl([SESSION, 'total_traces'], [['s1', 1]]),
+          body: { meta: { warnings: [warning] } },
+        };
+      return ppl([], []);
+    });
+    const dataset = { id: 'd', title: 'spans', type: 'INDEX_PATTERN', timeFieldName: 'endTime' };
+
+    const result = await fetchSessions(
+      { executeQuery },
+      dataset as never,
+      'source = spans',
+      (t) => t
+    );
+    expect(result.warnings).toEqual([warning]);
+  });
+
   it('selects sessions under the time range and totals them over the whole session', async () => {
     const executeQuery = jest.fn(async (_dataset: { timeFieldName?: string }, query: string) => {
       if (query.includes('as total_sessions')) return ppl(['total_sessions'], [[7]]);
