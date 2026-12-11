@@ -14,6 +14,8 @@ export const CHART_METADATA: Record<ChartType, ChartMetadata> = {
   pie: { type: 'pie', name: 'Pie', icon: 'visPie' },
   heatmap: { type: 'heatmap', name: 'Heatmap', icon: 'heatmap' },
   sankey: { type: 'sankey', name: 'Sankey', icon: 'graphApp' },
+  tree: { type: 'tree', name: 'Tree', icon: 'graphApp' },
+  sunburst: { type: 'sunburst', name: 'Sunburst', icon: 'visPie' },
   metric: { type: 'metric', name: 'Metric', icon: 'visMetric' },
   scatter: { type: 'scatter', name: 'Scatter', icon: '' },
   table: { type: 'table', name: 'Table', icon: 'visTable' },
