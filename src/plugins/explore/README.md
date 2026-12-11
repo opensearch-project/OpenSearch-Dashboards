@@ -124,10 +124,11 @@ explore.sourceTypes.register({
         filterText: (filter, getFieldType) => '...', // one filter as written, for its tooltip
         // Optional:
         aggregations: ['count', 'sum', 'avg'], // narrow the menus
-        filterOperators: ['is', 'is_not', 'is_one_of', 'exists'],
+        filterOperators: ['is', 'is_not', 'is_one_of', 'exists', 'matches'], // `matches` is opt-in
         timeBucketText: (field, interval) => '...', // a time bucket as written, for its tooltip
         valueSuggestions: false, // typed filter values instead of suggestions
         getFields: async (dataset) => [{ name: 'service', type: 'string' }],
+        profile: MY_PROFILE, // a BuilderProfile: quick filters, measures, placeholder; null for none
       },
     },
   },
@@ -137,6 +138,8 @@ explore.sourceTypes.register({
 - `parse` returns `canBuild: false` for anything the rows can't show exactly, so switching to Builder never drops part of a query.
 - `build` gets values as typed: quote them unless `getFieldType` says the field is numeric. A time bucket's interval can be one the user typed; write the language's form of it or skip the bucket.
 - `getFields` adds fields the dataset doesn't list (called on open, on a dataset change and after each query). A field it returns without a type is offered for numeric aggregations and every filter operator.
+- `matches` (a pattern in the language's own regex dialect) is offered only by a language that lists it in `filterOperators`. Its value is always typed.
+- `profile` replaces the page's builder profile (Logs, Traces) for this language. Those are written for OpenSearch field names and PPL, so a source with its own language should usually set one, or `null` for no curated controls. A profile's `filtersHint` is a line of help at the end of the Filters row.
 - Without `visualBuilder` (or `supportsVisualBuilder`, which uses PPL's translation), a language other than PPL stays code only. The search box has PPL autocomplete only for PPL.
 
 See the TSDoc in `public/services/source_type_registry/visual_builder.ts` for the full contract.

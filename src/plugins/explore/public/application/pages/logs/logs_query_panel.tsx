@@ -110,7 +110,8 @@ interface LogsQueryPanelProps {
   // read-only fallback for queries the builder can't represent; the Code/Builder
   // toggle and AI generation are hidden.
   builderOnlyMode?: boolean;
-  // Curates the builder for the page's data (Logs, Traces).
+  // Curates the builder for the page's data (Logs, Traces). A source whose visual builder brings
+  // its own profile (or null, for none) uses that instead.
   builderProfile?: BuilderProfile;
 }
 
@@ -183,6 +184,12 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
     queryString,
     onDraftChange: markEditorDirty,
   });
+  // The source's own curation when it has one (null: none at all), else the page's. Read from the
+  // language the builder is mounted with, which switches a render after the query's language.
+  const profile =
+    mountedBuilderLanguage.profile !== undefined
+      ? (mountedBuilderLanguage.profile ?? undefined)
+      : builderProfile;
 
   // Report the live editor mode up, so the page can size the panel to the builder.
   // The builder collapses to a summary when a run finishes, and opens when it is clicked.
@@ -290,7 +297,7 @@ export const LogsQueryPanel: React.FC<LogsQueryPanelProps> = ({
               fieldsRefreshKey={fieldsRefreshKey}
               onQueryChange={onBuilderChange}
               onRun={handleRun}
-              profile={builderProfile}
+              profile={profile}
               collapsed={collapsed}
               onExpand={expand}
               // Esc folds it back, unless the query was changed since it ran.
