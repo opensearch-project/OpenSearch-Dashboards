@@ -49,11 +49,14 @@ export const aggregationsFor = (language: SourceTypeVisualBuilder): AggDef[] =>
     ? AGG_FUNCTIONS.filter((def) => language.aggregations?.includes(def.id))
     : AGG_FUNCTIONS;
 
-/** The filter operators a translation offers, in Explore's menu order. */
+/**
+ * The filter operators a translation offers, in Explore's menu order. An opt-in operator
+ * (`matches`) only when the translation lists it.
+ */
 export const filterOperatorsFor = (language: SourceTypeVisualBuilder): OperatorDef[] =>
   language.filterOperators
     ? OPERATOR_DEFS.filter((def) => language.filterOperators?.includes(def.value))
-    : OPERATOR_DEFS;
+    : OPERATOR_DEFS.filter((def) => !def.optIn);
 
 /** The aggregation a new metric starts as: `count` when the translation offers it, else its first. */
 export const defaultAggregationFor = (language: SourceTypeVisualBuilder): AggFn => {

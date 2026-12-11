@@ -399,6 +399,61 @@ describe('WhereRow', () => {
     }
   });
 
+  describe('a matches (pattern) filter', () => {
+    const withMatches = {
+      ...pplVisualBuilder,
+      filterOperators: ['is', 'is_not', 'matches'],
+    } as any;
+    const renderMatches = (filters: WhereFilter[]) => {
+      const dispatch = jest.fn();
+      const getValues = jest.fn().mockResolvedValue(['200']);
+      const utils = render(
+        <VisualBuilderContext.Provider value={withMatches}>
+          <WhereRow
+            filters={filters}
+            fieldNames={fieldNames}
+            getFieldType={stringType}
+            getValues={getValues}
+            dispatch={dispatch}
+          />
+        </VisualBuilderContext.Provider>
+      );
+      return { ...utils, dispatch, getValues };
+    };
+
+    it('takes its pattern in a text box even where values are suggested', () => {
+      const { getValues } = renderMatches([
+        { id: 'f1', field: 'service', operator: 'matches', values: ['(?i)auth'] },
+      ]);
+      const input = screen.getByTestId('pplBuilderFilterValue-0') as HTMLInputElement;
+      expect(input.tagName).toBe('INPUT');
+      expect(input.value).toBe('(?i)auth');
+      expect(input.placeholder).toBe('pattern');
+      expect(getValues).not.toHaveBeenCalled();
+    });
+
+    it('starts empty when switching between a value and a pattern', () => {
+      const { dispatch } = renderMatches([
+        { id: 'f1', field: 'service', operator: 'is', values: ['a.b'] },
+      ]);
+      fireEvent.click(screen.getByTestId('pplBuilderFilterOperator-0'));
+      fireEvent.click(screen.getByTestId('pplBuilderFilterOperatorOption-matches-0'));
+      expect(dispatch).toHaveBeenCalledWith({
+        type: 'SET_FILTER',
+        index: 0,
+        filter: { operator: 'matches', values: [] },
+      });
+    });
+
+    it('is not offered by PPL', () => {
+      renderRow([{ id: 'f1', field: 'service', operator: 'is', values: ['x'] }]);
+      fireEvent.click(screen.getByTestId('pplBuilderFilterOperator-0'));
+      expect(
+        screen.queryByTestId('pplBuilderFilterOperatorOption-matches-0')
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("for a source that can't suggest values", () => {
     const renderTyped = (filters: WhereFilter[]) => {
       const dispatch = jest.fn();

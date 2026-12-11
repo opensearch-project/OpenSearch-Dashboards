@@ -63,7 +63,12 @@ export type WhereOperator =
   | 'is_between'
   | 'is_not_between'
   | 'exists'
-  | 'not_exists';
+  | 'not_exists'
+  /**
+   * The value is a pattern in the language's own regular expression dialect. Only a language that
+   * lists it in `filterOperators` offers it (PPL doesn't).
+   */
+  | 'matches';
 
 export interface WhereFilter {
   id: string;

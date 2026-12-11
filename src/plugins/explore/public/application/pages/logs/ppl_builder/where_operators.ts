@@ -14,6 +14,8 @@ export interface OperatorDef {
   shortLabel: string;
   arity: OperatorArity;
   fieldTypes?: string[];
+  /** Offered only by a language that lists it in `filterOperators`, not by default. */
+  optIn?: boolean;
 }
 
 const LIST_FIELD_TYPES = ['string', 'number', 'date', 'ip', 'geo_point', 'geo_shape'];
@@ -94,6 +96,18 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     }),
     arity: 'none',
   },
+  {
+    value: 'matches',
+    label: i18n.translate('explore.pplBuilder.filterOperator.matches', {
+      defaultMessage: 'matches',
+    }),
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.matches', {
+      defaultMessage: 'matches',
+    }),
+    arity: 'one',
+    fieldTypes: ['string'],
+    optIn: true,
+  },
 ];
 
 export const OPERATOR_DEF_MAP: Record<WhereOperator, OperatorDef> = indexBy(
@@ -110,7 +124,7 @@ export const operatorArity = (operator: WhereOperator): OperatorArity =>
  */
 export function operatorsForFieldType(
   fieldType?: string,
-  defs: OperatorDef[] = OPERATOR_DEFS
+  defs: OperatorDef[] = OPERATOR_DEFS.filter((def) => !def.optIn)
 ): OperatorDef[] {
   if (!fieldType) return defs;
   return defs.filter((def) => !def.fieldTypes || def.fieldTypes.includes(fieldType));

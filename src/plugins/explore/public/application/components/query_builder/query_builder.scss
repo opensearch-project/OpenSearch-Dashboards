@@ -423,6 +423,13 @@ $plqControlHeight: 36px;
   flex: 1 1 12px;
 }
 
+// A line of help at the end of a row, e.g. what the source can suggest.
+.plqRowHint {
+  color: $euiTextSubduedColor;
+  font-size: $euiFontSizeXS;
+  white-space: nowrap;
+}
+
 .plqWhere {
   display: inline-flex;
   align-items: center;
