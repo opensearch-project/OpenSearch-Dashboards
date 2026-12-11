@@ -1,0 +1,67 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Field value popover - theme-aware (light/dark).
+ */
+
+.dscFieldValuePopover {
+  &__trigger {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: var(--euiSizeXS, 4px);
+
+    &:hover .dscFieldValuePopover__expandIcon {
+      opacity: 1;
+    }
+  }
+
+  &__inline {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: var(--euiSizeXS, 4px);
+  }
+
+  &__valueDisplay {
+    word-break: break-all;
+    word-wrap: break-word;
+  }
+
+  &__expandIcon,
+  &__copyIcon {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  &__panel {
+    max-width: min(90vw, 520px);
+    background-color: var(--euiColorEmptyShade, #fff);
+    border: 1px solid var(--euiBorderColor, #d3dae6);
+    box-shadow: var(--euiShadowMedium, 0 4px 12px rgba(0, 0, 0, 0.15));
+  }
+
+  &__content {
+    max-height: 70vh;
+    overflow: auto;
+  }
+
+  &__fieldName {
+    font-weight: 600;
+  }
+
+  &__codeBlock {
+    background-color: var(--euiColorLightestShade, #f9fafb) !important;
+  }
+}
+
+.euiTheme-dark .dscFieldValuePopover__panel,
+[data-theme='dark'] .dscFieldValuePopover__panel {
+  background-color: var(--euiColorEmptyShade);
+  border-color: var(--euiBorderColor);
+}
+
+.euiTheme-dark .dscFieldValuePopover__codeBlock,
+[data-theme='dark'] .dscFieldValuePopover__codeBlock {
+  background-color: var(--euiColorLightShade) !important;
+}
