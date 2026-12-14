@@ -94,6 +94,7 @@ export {
   resetDismissedQueryWarnings,
 } from './components/data_table/query_warnings_callout';
 export type { QueryWarning } from './application/utils/state_management/slices';
+export { warningsOfResponse } from './application/pages/traces/trace_details/server/ppl_request_helpers';
 export type { AxisColumnMappings } from './components/visualizations/types';
 
 // Trace-to-logs correlation (correlations saved objects) and its log views, for Agent Traces

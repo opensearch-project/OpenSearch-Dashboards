@@ -13,7 +13,10 @@ import { SpanDetailPanel } from '../../../application/pages/traces/trace_details
 import { DocViewRenderProps } from '../../../types/doc_views_types';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { QueryWarning } from '../../../application/utils/state_management/slices';
-import { QueryWarningsCallout } from '../../data_table/query_warnings_callout';
+import {
+  QueryWarningsCallout,
+  resetDismissedQueryWarnings,
+} from '../../data_table/query_warnings_callout';
 import { warningsOfResponse } from '../../../application/pages/traces/trace_details/server/ppl_request_helpers';
 import { TracePPLService } from '../../../application/pages/traces/trace_details/server/ppl_request_trace';
 import { DataExplorerServices } from '../../../../../data_explorer/public';
@@ -25,6 +28,9 @@ import {
 import { generateColorMap } from '../../../application/pages/traces/trace_details/public/traces/generate_color_map';
 import { navigateToTraceDetailsWithSpan } from '../../data_table/table_cell/trace_utils/trace_utils';
 import { DEFAULT_TRACE_SPAN_INDEX_PATTERN } from '../../../../../data/common';
+
+/** The doc viewer's trace tab runs its own fetch, so it dismisses on its own scope. */
+const DOC_VIEWER_TRACE_DISMISS_SCOPE = 'exploreDocViewerTrace';
 
 const extractTraceIdFromHit = (hit: any): string | null => {
   for (const path of TRACE_ID_FIELD_PATHS) {
@@ -141,12 +147,16 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
 
   // Load trace data when component mounts
   React.useEffect(() => {
+    // Another trace's response must not land after this one's, or keep its warnings up.
+    let cancelled = false;
     const fetchData = async () => {
       if (!pplService || !traceInfo?.traceId || !traceInfo?.dataset) {
         return;
       }
 
       setIsLoading(true);
+      setWarnings([]);
+      resetDismissedQueryWarnings(DOC_VIEWER_TRACE_DISMISS_SCOPE);
       try {
         const response = await pplService.fetchTraceSpans({
           traceId: traceInfo.traceId,
@@ -155,6 +165,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
           filters: [],
         });
 
+        if (cancelled) return;
         let transformed = transformPPLDataToTraceHits(response);
         transformed = transformed.filter((transformedHit) => {
           const hasUnixNano =
@@ -167,14 +178,18 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch trace data:', err);
+        if (!cancelled) setWarnings([]);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     if (traceInfo) {
       fetchData();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [pplService, traceInfo]);
 
   // Only show trace details view when on traces flavor
@@ -218,7 +233,9 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
 
   return (
     <div className="exploreTraceDetailsView">
-      {!isLoading && <QueryWarningsCallout warnings={warnings} />}
+      {!isLoading && (
+        <QueryWarningsCallout warnings={warnings} dismissScope={DOC_VIEWER_TRACE_DISMISS_SCOPE} />
+      )}
       {isLoading ? (
         <div className="exploreTraceDetailsView__loadingContainer">
           <EuiFlexGroup direction="column" alignItems="center" gutterSize="s">

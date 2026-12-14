@@ -7,6 +7,7 @@ import { fireEvent, render, waitFor, screen } from '@testing-library/react';
 import { TraceDetails, toggleDependencyFilterIn } from './trace_view';
 import { createMemoryHistory } from 'history';
 import { Router } from 'react-router-dom';
+import { resetDismissedQueryWarnings } from '../../../../components/data_table/query_warnings_callout';
 import { getServiceInfo, NoMatchMessage } from './public/utils/helper_functions';
 
 const mockChrome = {
@@ -1182,5 +1183,83 @@ describe('toggleDependencyFilterIn', () => {
       filters: [service],
       applied: null,
     });
+  });
+});
+
+describe('TraceDetails partial-result warnings', () => {
+  const mockTraceData = [
+    {
+      spanId: 'span-1',
+      traceId: 'test-trace-id',
+      serviceName: 'service-a',
+      name: 'operation-1',
+      startTime: '2023-01-01T00:00:00Z',
+      endTime: '2023-01-01T00:00:01Z',
+      startTimeUnixNano: '2023-01-01T00:00:00.000000000Z',
+      endTimeUnixNano: '2023-01-01T00:00:01.000000000Z',
+      durationInNanos: 1000000000,
+      parentSpanId: '',
+      status: { code: 0 },
+    },
+  ];
+
+  const warning = {
+    type: 'PARTIAL_RESULT',
+    message: 'Results are partial: 1 of 4 shards did not return data.',
+    detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+  };
+  const frame = (warnings: unknown[]) => ({
+    type: 'data_frame',
+    body: { meta: { warnings }, fields: [], size: 0 },
+    hits: mockTraceData,
+  });
+  const logsResult = (warnings: unknown[]) => ({
+    logDatasets: [],
+    datasetLogs: {},
+    logHitCount: 0,
+    errors: [],
+    warnings,
+  });
+  const renderView = () =>
+    render(
+      <Router history={createMemoryHistory()}>
+        <TraceDetails />
+      </Router>
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransformPPLDataToTraceHits.mockImplementation(() => mockTraceData);
+    resetDismissedQueryWarnings('exploreTraceView');
+  });
+
+  it('shows the line when the span fetch came back partial', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([warning]));
+    renderView();
+    expect(await screen.findByTestId('queryWarningsCallout')).toBeInTheDocument();
+  });
+
+  it('shows no line for a complete span fetch', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([]));
+    renderView();
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="trace-detail-tabs"]')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+  });
+
+  it('shows the logs queries warnings on the Related logs tab, not the spans ones', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([]));
+    mockCorrelationService.checkCorrelationsAndFetchLogs.mockResolvedValueOnce(
+      logsResult([warning])
+    );
+    renderView();
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="trace-detail-tabs"]')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+
+    fireEvent.click(document.querySelector('[data-testid="logs-tab-button"]') as Element);
+    expect(await screen.findByTestId('queryWarningsCallout')).toBeInTheDocument();
   });
 });

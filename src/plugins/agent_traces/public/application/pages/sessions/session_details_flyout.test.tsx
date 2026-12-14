@@ -22,9 +22,20 @@ const mockTraces = ['t1', 't2', 't3'].map((traceId, i) => ({
   tree: [],
   spans: [],
 }));
-const mockDetail = { traces: mockTraces as unknown[] };
+const partialWarning = {
+  type: 'PARTIAL_RESULT',
+  message: 'Results are partial: 1 of 4 shards did not return data.',
+  detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+};
+const mockDetail = { traces: mockTraces as unknown[], warnings: [partialWarning] };
 jest.mock('./hooks/use_session_detail', () => ({
-  useSessionDetail: () => ({ traces: mockDetail.traces, loading: false, error: null }),
+  SESSION_FLYOUT_DISMISS_SCOPE: 'agentTracesSessionFlyout',
+  useSessionDetail: () => ({
+    traces: mockDetail.traces,
+    loading: false,
+    error: null,
+    warnings: mockDetail.warnings,
+  }),
 }));
 const mockOpenFlyout = jest.fn();
 const mockUpdateTree = jest.fn();
@@ -108,7 +119,8 @@ describe('SessionDetailsFlyout', () => {
     expect(screen.getByText('Back to trace')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('agentTracesSessionOpenTrace-2'));
     // The opened trace's loading state is always settled with the tree it has.
-    expect(mockUpdateTree).toHaveBeenCalledWith('t2', mockTraces[1].tree, false);
+    // The session's own warnings travel with the tree into the trace flyout.
+    expect(mockUpdateTree).toHaveBeenCalledWith('t2', mockTraces[1].tree, false, [partialWarning]);
     expect(mockOpenFlyout).toHaveBeenCalledWith(mockTraces[1].root, {
       fromSession: session,
       sessionView: { view: 'overview', drillTab: 'traces' },

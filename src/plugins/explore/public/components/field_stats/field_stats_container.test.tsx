@@ -21,6 +21,7 @@ jest.mock('./field_stats_table', () => ({
 }));
 
 import { FieldStatsContainer } from './field_stats_container';
+import { resetDismissedQueryWarnings } from '../data_table/query_warnings_callout';
 import { useDatasetContext } from '../../application/context/dataset_context/dataset_context';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import {
@@ -310,6 +311,60 @@ describe('FieldStatsContainer', () => {
         expect.any(Object),
         undefined
       );
+    });
+  });
+
+  describe('partial-result warnings', () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+    const withWarnings = (warnings: unknown[]) =>
+      mockExecuteFieldStatsQuery.mockImplementation((_services, query) =>
+        Promise.resolve({
+          hits: {
+            hits: [{ _source: query.includes('total_count') ? { total_count: 10 } : {} }],
+          },
+          warnings,
+        })
+      );
+
+    beforeEach(() => {
+      resetDismissedQueryWarnings('exploreFieldStats');
+      mockUseDatasetContext.mockReturnValue({ dataset: mockDataset } as any);
+    });
+
+    it('shows the line when any of the stats queries came back partial', async () => {
+      withWarnings([warning]);
+      const { findByTestId } = render(<FieldStatsContainer />);
+      expect(await findByTestId('queryWarningsCallout')).toBeTruthy();
+    });
+
+    it('shows no line when every query was complete', async () => {
+      withWarnings([]);
+      const { queryByTestId } = render(<FieldStatsContainer />);
+      await waitFor(() => expect(mockExecuteFieldStatsQuery).toHaveBeenCalled());
+      expect(queryByTestId('queryWarningsCallout')).toBeNull();
+    });
+
+    it('drops the warning of a run that a newer run replaced', async () => {
+      // The first run is slow and partial; the second (another dataset) is fast and complete.
+      let releaseSlow: (value: unknown) => void = () => undefined;
+      mockExecuteFieldStatsQuery.mockImplementationOnce(
+        () => new Promise((resolve) => (releaseSlow = resolve))
+      );
+      const { rerender, queryByTestId } = render(<FieldStatsContainer />);
+
+      mockUseDatasetContext.mockReturnValue({
+        dataset: createMockDataset({ id: 'other-dataset', title: 'other-index' }),
+      } as any);
+      withWarnings([]);
+      rerender(<FieldStatsContainer />);
+      await waitFor(() => expect(mockExecuteFieldStatsQuery).toHaveBeenCalledTimes(4));
+
+      releaseSlow({ hits: { hits: [{ _source: {} }] }, warnings: [warning] });
+      await waitFor(() => expect(queryByTestId('queryWarningsCallout')).toBeNull());
     });
   });
 });

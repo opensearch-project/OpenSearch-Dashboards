@@ -63,6 +63,7 @@ jest.mock('./use_trace_logs', () => ({
 }));
 
 jest.mock('../../../../../../explore/public', () => ({
+  resetDismissedQueryWarnings: jest.fn(),
   QueryWarningsCallout: ({ warnings }: { warnings: unknown[] }) =>
     warnings.length > 0 ? <div data-test-subj="mock-query-warnings" /> : null,
   TraceLogsTab: ({

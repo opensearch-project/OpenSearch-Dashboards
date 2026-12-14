@@ -6,7 +6,7 @@
 import { AGENT_TRACES_SESSION_ID_FIELD } from '../../../../common';
 import { Dataset } from '../../../../../data/common';
 import type { QueryWarning } from '../../../../../explore/public';
-import { warningsOfResponse } from '../traces/trace_details/data_fetching/ppl_request_helpers';
+import { collectingRunner } from '../../utils/collect_warnings';
 import { extractSpanFilterQuery, splitPplCommands } from '../traces/table_shared';
 import {
   PPLResponse,
@@ -122,13 +122,7 @@ export const fetchSessions = async (
 
   // Every query behind the list can come back partial, so keep each one's warnings.
   const warnings: QueryWarning[] = [];
-  const ppl: PPLQueryRunner = {
-    executeQuery: async (queryDataset, pplQuery) => {
-      const response = await basePpl.executeQuery(queryDataset, pplQuery);
-      warnings.push(...warningsOfResponse(response));
-      return response;
-    },
-  };
+  const ppl = collectingRunner(basePpl, warnings);
 
   const wholeSession = withoutTimeRange(dataset);
   await ensureAiRootFieldChecked(ppl, dataset, source);

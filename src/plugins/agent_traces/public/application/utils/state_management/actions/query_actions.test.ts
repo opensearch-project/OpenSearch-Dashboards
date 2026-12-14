@@ -1042,6 +1042,27 @@ describe('Query Actions - Comprehensive Test Suite', () => {
         results: expect.any(Object),
       });
     });
+
+    it('keeps the partial-result warnings of the response in the stored result', async () => {
+      const warning = {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 1 of 4 shards did not return data.',
+        detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+      };
+      mockSearchSource.getDataFrame.mockReturnValue({ schema: {}, meta: { warnings: [warning] } });
+
+      const thunk = executeDataTableQuery({
+        services: mockServices,
+        cacheKey: 'source=logs__datatable',
+        queryString: 'source=logs',
+      });
+      await thunk(mockDispatch, mockGetState, undefined);
+
+      expect(setResults).toHaveBeenCalledWith({
+        cacheKey: 'source=logs__datatable',
+        results: expect.objectContaining({ warnings: [warning] }),
+      });
+    });
   });
 
   describe('executeTabQuery', () => {

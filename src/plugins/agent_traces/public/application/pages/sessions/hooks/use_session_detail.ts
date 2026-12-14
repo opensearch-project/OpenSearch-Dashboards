@@ -4,13 +4,19 @@
  */
 
 import { useEffect, useState } from 'react';
-import type { QueryWarning } from '../../../../../../explore/public';
-import { warningsOfResponse } from '../../traces/trace_details/data_fetching/ppl_request_helpers';
+import {
+  QueryWarning,
+  resetDismissedQueryWarnings,
+  warningsOfResponse,
+} from '../../../../../../explore/public';
 import { usePPLQueryDeps } from '../../traces/hooks/use_ppl_query_deps';
 import { transformPPLDataToTraceHits } from '../../traces/trace_details/traces/ppl_to_trace_hits';
 import { TraceRow, buildFullSpanTree, hitsToAgentSpans } from '../../traces/hooks/tree_utils';
 import { buildSessionSpansQuery, getSourceCommand, rawStart } from '../session_utils';
 import { aiRootsOf } from '../../../utils/ai_root';
+
+/** The session flyout runs its own span query, so its warning line dismisses on its own scope. */
+export const SESSION_FLYOUT_DISMISS_SCOPE = 'agentTracesSessionFlyout';
 
 export interface SessionTrace {
   traceId: string;
@@ -59,6 +65,9 @@ export const useSessionDetail = (
     let cancelled = false;
     setLoading(true);
     setError(null);
+    // A refetch is a new result: drop the last one's warnings and bring back a closed line.
+    setWarnings([]);
+    resetDismissedQueryWarnings(SESSION_FLYOUT_DISMISS_SCOPE);
 
     (async () => {
       try {
@@ -104,7 +113,10 @@ export const useSessionDetail = (
           setWarnings(warningsOfResponse(response));
         }
       } catch (err) {
-        if (!cancelled) setError((err as Error).message || 'Failed to load session');
+        if (!cancelled) {
+          setError((err as Error).message || 'Failed to load session');
+          setWarnings([]);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

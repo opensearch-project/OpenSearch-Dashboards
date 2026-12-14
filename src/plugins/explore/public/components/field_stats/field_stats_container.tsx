@@ -11,7 +11,13 @@ import { useDatasetContext } from '../../application/context/dataset_context/dat
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../types';
 import { QueryWarning } from '../../application/utils/state_management/slices';
-import { QueryWarningsCallout } from '../data_table/query_warnings_callout';
+import {
+  QueryWarningsCallout,
+  resetDismissedQueryWarnings,
+} from '../data_table/query_warnings_callout';
+
+/** Field stats runs its own queries, so its warning line dismisses on its own scope. */
+const FIELD_STATS_DISMISS_SCOPE = 'exploreFieldStats';
 import {
   getTotalDocCountQuery,
   getFieldStatsQuery,
@@ -50,8 +56,12 @@ export const FieldStatsContainer = () => {
   useEffect(() => {
     if (!fields.length || !dataset) return;
 
+    // A newer run (another dataset or field set) wins; an older response must not overwrite it.
+    let cancelled = false;
     const fetchAllFieldStats = async () => {
       setIsLoading(true);
+      setWarnings([]);
+      resetDismissedQueryWarnings(FIELD_STATS_DISMISS_SCOPE);
       const collectedWarnings: QueryWarning[] = [];
 
       try {
@@ -116,14 +126,18 @@ export const FieldStatsContainer = () => {
           }
         });
 
+        if (cancelled) return;
         setFieldStats(allFieldStats);
         setWarnings(collectedWarnings);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchAllFieldStats();
+    return () => {
+      cancelled = true;
+    };
   }, [fields, dataset, services]);
 
   const handleRowExpand = createRowExpandHandler(
@@ -154,7 +168,7 @@ export const FieldStatsContainer = () => {
 
   return (
     <>
-      <QueryWarningsCallout warnings={warnings} />
+      <QueryWarningsCallout warnings={warnings} dismissScope={FIELD_STATS_DISMISS_SCOPE} />
       <FieldStatsTable
         items={sortedFieldStats}
         expandedRows={expandedRows}

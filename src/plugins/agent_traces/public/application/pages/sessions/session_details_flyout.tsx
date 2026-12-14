@@ -31,7 +31,11 @@ import { TraceRow } from '../traces/hooks/tree_utils';
 import { useTraceFlyout } from '../traces/flyout/trace_flyout_state';
 import { TokenIcon } from '../../../components/data_table/table_cell/trace_utils/trace_utils';
 import { QueryWarningsCallout } from '../../../../../explore/public';
-import { SessionTrace, useSessionDetail } from './hooks/use_session_detail';
+import {
+  SessionTrace,
+  useSessionDetail,
+  SESSION_FLYOUT_DISMISS_SCOPE,
+} from './hooks/use_session_detail';
 import { SessionSpansTable } from './session_spans_table';
 import {
   CopyContentButton,
@@ -258,9 +262,9 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
       // Replaces this flyout with the trace flyout; Back returns here with this trace focused.
       openFlyout(row, { fromSession: session, sessionView: { view, drillTab } });
       // Always settle the loading state: with no loaded tree, the flyout shows the row.
-      updateFlyoutFullTree(row.traceId, trace?.tree, false);
+      updateFlyoutFullTree(row.traceId, trace?.tree, false, warnings);
     },
-    [traces, openFlyout, updateFlyoutFullTree, session, view, drillTab]
+    [traces, warnings, openFlyout, updateFlyoutFullTree, session, view, drillTab]
   );
 
   /** Focus a trace: highlight it in the list and scroll its turn into view. */
@@ -383,7 +387,7 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
       </EuiFlyoutHeader>
 
       <EuiFlyoutBody>
-        <QueryWarningsCallout warnings={warnings} />
+        <QueryWarningsCallout warnings={warnings} dismissScope={SESSION_FLYOUT_DISMISS_SCOPE} />
         {error && (
           <EuiCallOut
             color="danger"

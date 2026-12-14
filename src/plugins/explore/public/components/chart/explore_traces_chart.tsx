@@ -38,7 +38,11 @@ import {
 } from '../../application/utils/state_management/slices/query_editor';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 import { QueryWarning } from '../../application/utils/state_management/slices';
-import { PartialResultIcon, distinctWarnings } from '../data_table/query_warnings_callout';
+import {
+  PartialResultIcon,
+  distinctWarnings,
+  hasPartialResult,
+} from '../data_table/query_warnings_callout';
 import { RootState } from '../../application/utils/state_management/store';
 import {
   executeQueries,
@@ -242,25 +246,31 @@ export const ExploreTracesChart = ({
         <EuiFlexItem className="exploreTracesChart__headerItem">
           <h4 className="exploreTracesChart__title">
             {requestChartTitle}
-            <span className="exploreChart__TimechartHeader__titleAppend">
-              <PartialResultIcon warnings={requestWarnings} />
-            </span>
+            {hasPartialResult(requestWarnings) && (
+              <span className="exploreTracesChart__titleIcon">
+                <PartialResultIcon warnings={requestWarnings} />
+              </span>
+            )}
           </h4>
         </EuiFlexItem>
         <EuiFlexItem className="exploreTracesChart__headerItem">
           <h4 className="exploreTracesChart__title">
             {errorChartTitle}
-            <span className="exploreChart__TimechartHeader__titleAppend">
-              <PartialResultIcon warnings={errorWarnings} />
-            </span>
+            {hasPartialResult(errorWarnings) && (
+              <span className="exploreTracesChart__titleIcon">
+                <PartialResultIcon warnings={errorWarnings} />
+              </span>
+            )}
           </h4>
         </EuiFlexItem>
         <EuiFlexItem className="exploreTracesChart__headerItem">
           <h4 className="exploreTracesChart__title">
             {latencyChartTitle}
-            <span className="exploreChart__TimechartHeader__titleAppend">
-              <PartialResultIcon warnings={latencyWarnings} />
-            </span>
+            {hasPartialResult(latencyWarnings) && (
+              <span className="exploreTracesChart__titleIcon">
+                <PartialResultIcon warnings={latencyWarnings} />
+              </span>
+            )}
           </h4>
         </EuiFlexItem>
       </EuiFlexGroup>
@@ -272,7 +282,11 @@ export const ExploreTracesChart = ({
         title={i18n.translate('explore.discover.timechartHeader.traces', {
           defaultMessage: 'Request, Errors, and Latency',
         })}
-        titleAppend={<PartialResultIcon warnings={allChartWarnings} />}
+        titleAppend={
+          hasPartialResult(allChartWarnings) ? (
+            <PartialResultIcon warnings={allChartWarnings} />
+          ) : undefined
+        }
         bucketInterval={bucketInterval}
         dateFormat={config.get('dateFormat')}
         timeRange={timeRange}

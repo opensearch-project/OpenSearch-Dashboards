@@ -26,8 +26,7 @@ import './traces_table.scss';
 import { dropShadowedAiRoots } from '../../utils/ai_root';
 import { nestedAiRunsAmong, runKey, SpanLink } from './hooks/shadowed_ai_roots';
 import { getSourceCommand } from '../sessions/session_utils';
-import { warningsOfResponse } from './trace_details/data_fetching/ppl_request_helpers';
-import type { QueryWarning } from '../../../../../explore/public';
+import { QueryWarning, warningsOfResponse } from '../../../../../explore/public';
 
 const DEFAULT_TRACE_COLUMNS = [...AGENT_TRACES_DEFAULT_COLUMNS];
 
@@ -173,8 +172,7 @@ export const TracesDataTable: React.FC = () => {
         traceId,
         cached as TraceRow[],
         false,
-        undefined,
-        traceWarningsCacheRef.current.get(traceId)
+        traceWarningsCacheRef.current.get(traceId) ?? []
       );
     }
   }, [childHitsMap, updateFlyoutFullTree]);
@@ -185,7 +183,7 @@ export const TracesDataTable: React.FC = () => {
     if (!traceId) return;
     const loadState = traceLoadingState.get(traceId);
     if (loadState && !loadState.loading && loadState.error) {
-      updateFlyoutFullTree(traceId, undefined, false, loadState.error);
+      updateFlyoutFullTree(traceId, undefined, false, [], loadState.error);
     }
   }, [traceLoadingState, updateFlyoutFullTree]);
 
@@ -390,8 +388,7 @@ export const TracesDataTable: React.FC = () => {
           traceRow.traceId,
           cached as TraceRow[],
           false,
-          undefined,
-          traceWarningsCacheRef.current.get(traceRow.traceId)
+          traceWarningsCacheRef.current.get(traceRow.traceId) ?? []
         );
         return;
       }

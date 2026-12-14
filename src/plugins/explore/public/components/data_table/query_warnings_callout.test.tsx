@@ -9,6 +9,8 @@ import {
   PartialResultBadge,
   PartialResultIcon,
   QueryWarningsCallout,
+  distinctWarnings,
+  hasMoreDetail,
   hasPartialResult,
   resetDismissedQueryWarnings,
   shardCountsOf,
@@ -34,6 +36,78 @@ const skippedCluster = {
   detail:
     '_shards: total 1, successful 1, skipped 0, failed 0; _clusters: total 2, successful 1, skipped 1',
 };
+
+describe('dismissal scopes', () => {
+  beforeEach(() => {
+    resetDismissedQueryWarnings();
+    resetDismissedQueryWarnings('flyout');
+  });
+
+  it('keeps a line closed in one scope open in another', () => {
+    const results = render(<QueryWarningsCallout warnings={[shardFailure]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
+    results.unmount();
+
+    // A flyout running its own query shows the same warning in its own scope.
+    render(<QueryWarningsCallout warnings={[shardFailure]} dismissScope="flyout" />);
+    expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
+  });
+
+  it('brings back a line only when its own scope is reset', () => {
+    const first = render(<QueryWarningsCallout warnings={[shardFailure]} dismissScope="flyout" />);
+    fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
+    first.unmount();
+
+    resetDismissedQueryWarnings(); // the main page's run: not this scope
+    const second = render(<QueryWarningsCallout warnings={[shardFailure]} dismissScope="flyout" />);
+    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+    second.unmount();
+
+    resetDismissedQueryWarnings('flyout');
+    render(<QueryWarningsCallout warnings={[shardFailure]} dismissScope="flyout" />);
+    expect(screen.getByTestId('queryWarningsCallout')).toBeInTheDocument();
+  });
+});
+
+describe('error details label', () => {
+  beforeEach(() => resetDismissedQueryWarnings());
+
+  it('calls the link "raw detail" when the detail is only the shard counts', () => {
+    render(<QueryWarningsCallout warnings={[unavailableShard]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsToggle'));
+    expect(screen.getByText('Show raw detail')).toBeInTheDocument();
+    expect(screen.queryByText('Show error details')).not.toBeInTheDocument();
+  });
+
+  it('calls it "error details" when a shard failed with an exception', () => {
+    render(<QueryWarningsCallout warnings={[shardFailure]} />);
+    fireEvent.click(screen.getByTestId('queryWarningsToggle'));
+    expect(screen.getByText('Show error details')).toBeInTheDocument();
+  });
+});
+
+describe('hasMoreDetail', () => {
+  it('is true only when the detail says more than the shard counts', () => {
+    expect(hasMoreDetail(unavailableShard.detail)).toBe(false);
+    expect(hasMoreDetail(shardFailure.detail)).toBe(true);
+    expect(hasMoreDetail(skippedCluster.detail)).toBe(true);
+    expect(hasMoreDetail('clusters total 2, skipped 1')).toBe(true);
+    expect(hasMoreDetail(undefined)).toBe(false);
+  });
+});
+
+describe('distinctWarnings', () => {
+  it('keeps the first of the warnings that differ only in their shard counts', () => {
+    const first = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 2 of 11 shards did not return data.',
+      detail: '_shards: total 11, successful 9, skipped 8, failed 0',
+    };
+    const later = { ...first, detail: '_shards: total 11, successful 9, skipped 0, failed 0' };
+    expect(distinctWarnings([first, later])).toEqual([first]);
+    expect(distinctWarnings([later, first])).toEqual([later]);
+  });
+});
 
 describe('QueryWarningsCallout', () => {
   beforeEach(() => resetDismissedQueryWarnings());
@@ -68,7 +142,7 @@ describe('QueryWarningsCallout', () => {
     expect(screen.queryByTestId('queryWarningsErrors')).not.toBeInTheDocument();
   });
 
-  it('offers the raw detail even when it holds only the shard counts', () => {
+  it('offers the raw detail, labelled as such, when it holds only the shard counts', () => {
     render(<QueryWarningsCallout warnings={[unavailableShard]} />);
     fireEvent.click(screen.getByTestId('queryWarningsToggle'));
     expect(screen.getByText('2 total, 1 successful, 0 failed, 1 missing')).toBeInTheDocument();

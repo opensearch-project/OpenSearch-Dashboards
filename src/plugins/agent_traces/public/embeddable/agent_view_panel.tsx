@@ -6,7 +6,7 @@
 import React from 'react';
 import { i18n } from '@osd/i18n';
 import { EuiCallOut, EuiText } from '@elastic/eui';
-import { PartialResultIcon } from '../../../explore/public';
+import { PartialResultIcon, hasPartialResult } from '../../../explore/public';
 import type { QueryWarning } from '../../../explore/public';
 import { SessionsTable } from '../application/pages/sessions/sessions_table';
 import { SessionSpansTable } from '../application/pages/sessions/session_spans_table';
@@ -109,9 +109,11 @@ export const AgentViewPanel: React.FC<AgentViewPanelProps> = ({
     <div className="agentTracesEmbeddableAgentView" data-test-subj={`agentTracesPanel-${view}`}>
       <EuiText size="xs" color="subdued" className="agentTracesEmbeddableAgentView__summary">
         {summary}
-        <span className="agentTracesEmbeddableAgentView__partial">
-          <PartialResultIcon warnings={warnings} />
-        </span>
+        {hasPartialResult(warnings) && (
+          <span className="agentTracesEmbeddableAgentView__partial">
+            <PartialResultIcon warnings={warnings} />
+          </span>
+        )}
       </EuiText>
       <div className="agentTracesTable__scrollContainer eui-xScrollWithShadows">
         {view === 'sessions' ? (

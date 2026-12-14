@@ -14,7 +14,7 @@ import {
   fetchSessions as fetchSessionRows,
   sessionFilterFor,
 } from '../fetch_sessions';
-import type { QueryWarning } from '../../../../../../explore/public';
+import { QueryWarning, resetDismissedQueryWarnings } from '../../../../../../explore/public';
 import { sessionFacetBuckets$ } from '../session_facets';
 
 export interface UseSessionsResult {
@@ -36,6 +36,9 @@ export interface UseSessionsResult {
   /** Partial-result warnings of the queries behind the list. */
   warnings: QueryWarning[];
 }
+
+/** Dismissal scope of the sessions list's warning line: it runs its own fetch. */
+export const SESSIONS_DISMISS_SCOPE = 'agentTracesSessions';
 
 /** Sessions list for the current query and time range (see `fetchSessions`). */
 export const useSessions = (
@@ -75,6 +78,8 @@ export const useSessions = (
     const started = Date.now();
     setLoading(true);
     setError(null);
+    // A new fetch is a new result: its warning line comes back even if the user closed the last.
+    resetDismissedQueryWarnings(SESSIONS_DISMISS_SCOPE);
 
     try {
       const { whereQuery, hasFilter: filtered } = sessionFilterFor(baseQueryString);

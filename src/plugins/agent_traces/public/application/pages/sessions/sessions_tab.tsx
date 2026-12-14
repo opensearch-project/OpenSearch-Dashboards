@@ -12,7 +12,7 @@ import { AgentTracesServices } from '../../../types';
 import { getTimestampFormatters } from '../traces/hooks/timestamp_formatters';
 import { DataTableInfoBar, TableLoadingState } from '../traces/table_shared';
 import '../traces/traces_table.scss';
-import { useSessions } from './hooks/use_sessions';
+import { useSessions, SESSIONS_DISMISS_SCOPE } from './hooks/use_sessions';
 import { SessionsTable } from './sessions_table';
 import { SESSION_TRACES_LIMIT } from './session_utils';
 import { useTraceFlyout } from '../traces/flyout/trace_flyout_state';
@@ -138,6 +138,7 @@ export const SessionsTab = () => {
           elapsedMs={elapsedMs ?? undefined}
           entityName="session"
           warnings={warnings}
+          dismissScope={SESSIONS_DISMISS_SCOPE}
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}
         />

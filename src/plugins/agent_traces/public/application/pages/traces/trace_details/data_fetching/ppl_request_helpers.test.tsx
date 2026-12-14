@@ -10,7 +10,6 @@ import {
   executePPLQuery,
   escapePPLValue,
   PPLService,
-  warningsOfResponse,
 } from './ppl_request_helpers';
 
 describe('ppl_request_helpers', () => {
@@ -291,26 +290,5 @@ describe('ppl_request_helpers', () => {
       expect(request.params.body.timeRange).toEqual(timeRange);
       expect(options.abortSignal).toBe(controller.signal);
     });
-  });
-});
-
-describe('warningsOfResponse', () => {
-  const warning = {
-    type: 'PARTIAL_RESULT',
-    message: 'Results are partial: 1 of 4 shards did not return data.',
-    detail: '_shards: total 4, successful 3, skipped 0, failed 0',
-  };
-
-  it('reads the warnings from a data frame response and from a bare frame', () => {
-    expect(
-      warningsOfResponse({ type: 'data_frame', body: { meta: { warnings: [warning] } } })
-    ).toEqual([warning]);
-    expect(warningsOfResponse({ meta: { warnings: [warning] } })).toEqual([warning]);
-  });
-
-  it('returns an empty list when the response carries none', () => {
-    expect(warningsOfResponse({ type: 'data_frame', body: {} })).toEqual([]);
-    expect(warningsOfResponse(undefined)).toEqual([]);
-    expect(warningsOfResponse({ datarows: [] })).toEqual([]);
   });
 });

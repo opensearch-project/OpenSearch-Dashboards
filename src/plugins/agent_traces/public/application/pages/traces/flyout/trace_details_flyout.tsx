@@ -47,7 +47,10 @@ import { TraceLogsNotices } from './trace_logs_notices';
 import { readAttribute } from '../hooks/genai_message_preview';
 import { SessionRow } from '../../sessions/session_utils';
 import { aiRootsOf, isAiRootRow } from '../../../utils/ai_root';
-import { QueryWarningsCallout } from '../../../../../../explore/public';
+import {
+  QueryWarningsCallout,
+  resetDismissedQueryWarnings,
+} from '../../../../../../explore/public';
 import type { QueryWarning } from '../../../../../../explore/public';
 import './trace_details_flyout.scss';
 
@@ -100,6 +103,9 @@ export const headerSpanOf = (trace: TraceRow, fullTree: TraceRow[]): TraceRow =>
   return aiRootsOf(all)[0] ?? fullTree[0];
 };
 
+/** The flyout's tree comes from its own fetch, so its warning line dismisses on its own scope. */
+const TRACE_FLYOUT_DISMISS_SCOPE = 'agentTracesTraceFlyout';
+
 export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
   trace,
   onClose,
@@ -110,6 +116,11 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
   onOpenSession,
   navigation,
 }) => {
+  // Each opened trace is a new fetch: a line closed for another trace comes back.
+  useEffect(() => {
+    resetDismissedQueryWarnings(TRACE_FLYOUT_DISMISS_SCOPE);
+  }, [trace.traceId]);
+
   // Header span: the agent the row represents (see headerSpanOf), so name, latency and tokens
   // are that agent's own, also for parallel agents behind one HTTP root.
   const rootTrace = useMemo(() => {
@@ -382,7 +393,10 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
       </EuiFlyoutHeader>
 
       <EuiFlyoutBody>
-        <QueryWarningsCallout warnings={fullTreeWarnings ?? []} />
+        <QueryWarningsCallout
+          warnings={fullTreeWarnings ?? []}
+          dismissScope={TRACE_FLYOUT_DISMISS_SCOPE}
+        />
         <EuiResizableContainer direction="horizontal">
           {(EuiResizablePanel, EuiResizableButton) => (
             <>

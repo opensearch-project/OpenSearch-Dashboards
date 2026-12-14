@@ -199,8 +199,9 @@ export interface TraceFlyoutContextValue {
     traceId: string,
     fullTree: TraceRow[] | undefined,
     isLoading: boolean,
-    error?: string,
-    warnings?: QueryWarning[]
+    /** The partial-result warnings of the fetch; empty when there are none. Required so no path forgets them. */
+    warnings: QueryWarning[],
+    error?: string
   ) => void;
   /** Id of the session shown in the flyout, if a session is open. */
   activeSessionId?: string;

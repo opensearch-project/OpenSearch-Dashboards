@@ -43,6 +43,14 @@ const hideErrorDetailsLabel = i18n.translate('explore.queryWarnings.hideErrorDet
   defaultMessage: 'Hide error details',
 });
 
+const showRawDetailLabel = i18n.translate('explore.queryWarnings.showRawDetail', {
+  defaultMessage: 'Show raw detail',
+});
+
+const hideRawDetailLabel = i18n.translate('explore.queryWarnings.hideRawDetail', {
+  defaultMessage: 'Hide raw detail',
+});
+
 const detailsLabel = i18n.translate('explore.queryWarnings.details', {
   defaultMessage: 'Details',
 });
@@ -136,8 +144,25 @@ export const shardCountsOf = (detail?: string): string | undefined => {
 const keyOf = (w: QueryWarning) =>
   `${w.type}\u0000${w.message}\u0000${(w.detail ?? '').replace(SHARD_COUNTS, '')}`;
 
-export const distinctWarnings = (warnings?: QueryWarning[]): QueryWarning[] =>
-  Array.from(new Map((warnings ?? []).map((w) => [keyOf(w), w])).values());
+/** One entry per distinct warning; the first one seen wins, so the counts shown stay stable. */
+export const distinctWarnings = (warnings?: QueryWarning[]): QueryWarning[] => {
+  const seen = new Map<string, QueryWarning>();
+  (warnings ?? []).forEach((w) => {
+    if (!seen.has(keyOf(w))) seen.set(keyOf(w), w);
+  });
+  return Array.from(seen.values());
+};
+
+/**
+ * Whether the raw detail says more than the shard counts row: failure reasons, skipped clusters,
+ * or a shape the counts can't be read from. Without that it is only the counts again, so the link
+ * is not labelled as an error.
+ */
+export const hasMoreDetail = (detail?: string): boolean => {
+  if (!detail) return false;
+  const shards = detail.match(SHARD_COUNTS);
+  return !shards || detail.slice(shards[0].length).trim() !== '';
+};
 
 /** Warnings grouped by type, in first-seen order, so each type's title shows once. */
 const byType = (warnings: QueryWarning[]): Array<[string, QueryWarning[]]> => {
@@ -190,7 +215,13 @@ const WarningDetails: React.FC<{ warning: QueryWarning }> = ({ warning }) => {
             aria-expanded={showErrors}
             data-test-subj="queryWarningsErrorsToggle"
           >
-            {showErrors ? hideErrorDetailsLabel : showErrorDetailsLabel}
+            {hasMoreDetail(warning.detail)
+              ? showErrors
+                ? hideErrorDetailsLabel
+                : showErrorDetailsLabel
+              : showErrors
+                ? hideRawDetailLabel
+                : showRawDetailLabel}
           </EuiLink>
           {showErrors ? (
             <>
@@ -258,20 +289,43 @@ const DetailsPopover: React.FC<{
 
 interface QueryWarningsCalloutProps {
   warnings: QueryWarning[];
+  /**
+   * Which view owns the run behind these warnings. Closing the line hides it only for callouts
+   * with the same scope, and it comes back when that view calls `resetDismissedQueryWarnings`
+   * with the scope as it fetches. The tabs of the main page share the default scope; flyouts and
+   * panels that run their own queries pass their own.
+   */
+  dismissScope?: string;
 }
 
-/** Warnings the user closed, by content; shared by every callout until the next query run. */
-const dismissedKeys = new Set<string>();
+/** The scope of the main page's results (its tabs mount one callout each); `executeQueries` resets it. */
+export const RESULTS_DISMISS_SCOPE = 'results';
 
-/** Brings back every dismissed warning line; call when a new query run starts. */
-export const resetDismissedQueryWarnings = () => dismissedKeys.clear();
+/** Warnings the user closed, by scope and content. */
+const dismissedByScope = new Map<string, Set<string>>();
+
+const dismissedIn = (scope: string): Set<string> => {
+  let keys = dismissedByScope.get(scope);
+  if (!keys) {
+    keys = new Set<string>();
+    dismissedByScope.set(scope, keys);
+  }
+  return keys;
+};
+
+/** Brings back the dismissed warning lines of a scope; call when its view starts a new run. */
+export const resetDismissedQueryWarnings = (scope: string = RESULTS_DISMISS_SCOPE) =>
+  dismissedIn(scope).clear();
 
 /**
  * One 32px line above the results. The query succeeded and the rows are usable, so the line
  * carries only the cause; shard counts and the raw exception sit behind "Details". Dismissing it
  * leaves the "Partial" badge on the stats line.
  */
-export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warnings }) => {
+export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({
+  warnings,
+  dismissScope = RESULTS_DISMISS_SCOPE,
+}) => {
   const distinct = distinctWarnings(warnings);
   const hasWarnings = distinct.length > 0;
   // State is tied to the warnings' content, not the array: a streamed result delivers the same
@@ -279,10 +333,10 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
   // Details. New content simply doesn't match the stored key, so it starts fresh in the same render.
   const contentKey = distinct.map(keyOf).join('\u0001');
   // Dismissal outlives the component: each tab mounts its own callout, and switching tabs
-  // must not bring back a line the user closed. A new run (see resetDismissedQueryWarnings) does.
+  // must not bring back a line the user closed. A new run of the scope's view does.
   const [, setDismissals] = useState(0);
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const dismissed = dismissedKeys.has(contentKey);
+  const dismissed = dismissedIn(dismissScope).has(contentKey);
   const detailsOpen = openKey === contentKey;
 
   if (!hasWarnings || dismissed) {
@@ -342,7 +396,7 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
               size="xs"
               aria-label={dismissLabel}
               onClick={() => {
-                dismissedKeys.add(contentKey);
+                dismissedIn(dismissScope).add(contentKey);
                 setDismissals((count) => count + 1);
               }}
               data-test-subj="queryWarningsDismiss"

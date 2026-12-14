@@ -102,8 +102,8 @@ export const TraceFlyoutProvider: React.FC<{ children: React.ReactNode }> = ({ c
       traceId: string,
       fullTree: TraceRow[] | undefined,
       isLoading: boolean,
-      error?: string,
-      warnings?: QueryWarning[]
+      warnings: QueryWarning[],
+      error?: string
     ) => {
       setHistory((prev) => ({
         ...prev,

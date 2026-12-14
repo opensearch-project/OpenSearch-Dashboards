@@ -372,6 +372,8 @@ interface DataTableInfoBarProps {
   onWrapCellTextChange: (v: boolean) => void;
   /** Partial-result warnings of the query behind the rows. */
   warnings?: QueryWarning[];
+  /** See QueryWarningsCallout: tables that run their own fetch pass a scope of their own. */
+  dismissScope?: string;
 }
 
 interface InfoBarCountProps {
@@ -501,6 +503,7 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
   wrapCellText,
   onWrapCellTextChange,
   warnings,
+  dismissScope,
 }) => {
   const CountMessage =
     entityName === 'span'
@@ -556,7 +559,7 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
           />
         </EuiFlexItem>
       </EuiFlexGroup>
-      <QueryWarningsCallout warnings={warnings ?? []} />
+      <QueryWarningsCallout warnings={warnings ?? []} dismissScope={dismissScope} />
     </>
   );
 };

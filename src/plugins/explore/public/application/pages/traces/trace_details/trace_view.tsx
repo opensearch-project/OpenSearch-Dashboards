@@ -21,7 +21,13 @@ import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards
 import { TracePPLService } from './server/ppl_request_trace';
 import { warningsOfResponse } from './server/ppl_request_helpers';
 import { QueryWarning } from '../../../utils/state_management/slices';
-import { QueryWarningsCallout } from '../../../../components/data_table/query_warnings_callout';
+import {
+  QueryWarningsCallout,
+  resetDismissedQueryWarnings,
+} from '../../../../components/data_table/query_warnings_callout';
+
+/** The trace view runs its own fetches (spans, related logs), so it dismisses on its own scope. */
+const TRACE_VIEW_DISMISS_SCOPE = 'exploreTraceView';
 import { MountPoint } from '../../../../../../../core/public';
 import {
   transformPPLDataToTraceHits,
@@ -240,6 +246,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   const [logHitCount, setLogHitCount] = useState<number>(0);
   const [isLogsLoading, setIsLogsLoading] = useState<boolean>(false);
   const [logWarnings, setLogWarnings] = useState<QueryWarning[]>([]);
+  const [spanWarnings, setSpanWarnings] = useState<QueryWarning[]>([]);
   const [fieldValidation, setFieldValidation] = useState<{
     isValid: boolean;
     missingFields: string[];
@@ -287,35 +294,44 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   // Check for correlations and fetch logs data
   useEffect(() => {
     if (dataset?.id && correlationService && data && traceId) {
+      // A fetch for another trace must not leave the last trace's warnings up, or let a slower
+      // earlier response land after a newer one.
+      let cancelled = false;
+      setLogWarnings([]);
+      resetDismissedQueryWarnings(TRACE_VIEW_DISMISS_SCOPE);
       setIsLogsLoading(true);
       correlationService
         .checkCorrelationsAndFetchLogs(dataset, data, traceId, LOGS_DATA)
         .then((result) => {
+          if (cancelled) return;
           setLogDatasets(result.logDatasets);
           setDatasetLogs(result.datasetLogs);
           setLogHitCount(result.logHitCount);
-          setLogWarnings(result.warnings);
+          setLogWarnings(result.warnings ?? []);
         })
         .catch((error) => {
+          if (cancelled) return;
           // eslint-disable-next-line no-console
           console.error('Error fetching logs:', error);
+          setLogWarnings([]);
         })
         .finally(() => {
-          setIsLogsLoading(false);
+          if (!cancelled) setIsLogsLoading(false);
         });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [dataset, correlationService, data, traceId]);
 
   const isLoading = prevTraceId !== traceId && traceId !== undefined;
   // The Related logs tab shows the logs queries' warnings; the other tabs show the spans query's.
-  const traceWarnings = useMemo(
-    () => (activeTab === TraceDetailTab.LOGS ? logWarnings : warningsOfResponse(pplQueryData)),
-    [activeTab, logWarnings, pplQueryData]
-  );
+  const traceWarnings = activeTab === TraceDetailTab.LOGS ? logWarnings : spanWarnings;
 
   useEffect(() => {
     const fetchData = async (filters: SpanFilter[] = []) => {
       if (!pplService || !traceId || !dataset) return;
+      resetDismissedQueryWarnings(TRACE_VIEW_DISMISS_SCOPE);
 
       if (isLoading) {
         setTransformedHits([]);
@@ -337,9 +353,11 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           filters: serverFilters,
         });
         setPplQueryData(response);
+        setSpanWarnings(warningsOfResponse(response));
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch trace data:', err);
+        setSpanWarnings([]);
         setFetchError(err instanceof Error ? err : new Error(String(err)));
       } finally {
         setIsBackgroundLoading(false);
@@ -730,7 +748,10 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           <NoMatchMessage traceId={traceId} />
         ) : (
           <TraceDependenciesContext.Provider value={traceDependencies}>
-            <QueryWarningsCallout warnings={traceWarnings} />
+            <QueryWarningsCallout
+              warnings={traceWarnings}
+              dismissScope={TRACE_VIEW_DISMISS_SCOPE}
+            />
             <div className="exploreTraceView__tabsContainer">
               <EuiPanel paddingSize="none" color="transparent" hasBorder={false}>
                 <TraceDetailTabs
