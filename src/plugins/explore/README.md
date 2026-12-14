@@ -125,6 +125,7 @@ explore.sourceTypes.register({
         // Optional:
         aggregations: ['count', 'sum', 'avg'], // narrow the menus
         filterOperators: ['is', 'is_not', 'is_one_of', 'exists', 'matches'], // `matches` is opt-in
+        filtersText: (filters, getFieldType) => '...', // several filters as one condition (else one per line)
         timeBucketText: (field, interval) => '...', // a time bucket as written, for its tooltip
         valueSuggestions: false, // typed filter values instead of suggestions
         getFields: async (dataset) => [{ name: 'service', type: 'string' }],

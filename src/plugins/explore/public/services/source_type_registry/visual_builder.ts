@@ -91,6 +91,14 @@ export interface SourceTypeVisualBuilder {
     getFieldType?: VisualBuilderFieldTypeResolver
   ) => string | null;
   /**
+   * Several filters as one condition (PPL's `a AND b`), for a quick filter's tooltip; null when
+   * none is finished. Leave it out to show each filter's `filterText` on a line of its own.
+   */
+  filtersText?: (
+    filters: VisualBuilderFilter[],
+    getFieldType?: VisualBuilderFieldTypeResolver
+  ) => string | null;
+  /**
    * A time bucket as it appears in the query (PPL's `span(@timestamp, 1h)`), for its tooltip. Null,
    * or leaving it out, describes the bucket in words instead (`@timestamp in 1h buckets`).
    */

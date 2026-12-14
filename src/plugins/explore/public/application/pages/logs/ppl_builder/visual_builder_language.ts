@@ -21,6 +21,12 @@ export const pplVisualBuilder: SourceTypeVisualBuilder = {
     const predicate = compileWhereFilter(filter, getFieldType);
     return predicate ? `where ${predicate}` : null;
   },
+  filtersText: (filters, getFieldType) => {
+    const predicates = filters
+      .map((filter) => compileWhereFilter(filter, getFieldType))
+      .filter((predicate): predicate is string => !!predicate);
+    return predicates.length > 0 ? predicates.join(' AND ') : null;
+  },
   functions: SCALAR_FN_CATEGORIES,
   timeBucketText: (field, interval) => `span(${field}, ${interval})`,
 };

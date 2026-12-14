@@ -94,6 +94,20 @@ describe('visual builder languages', () => {
     expect(filterOperatorsFor(narrowed).map((def) => def.value)).toEqual(['is', 'exists']);
   });
 
+  it('writes several PPL filters as one condition joined with AND, and none as null', () => {
+    const filtersText = (
+      filters: Parameters<NonNullable<typeof pplVisualBuilder.filtersText>>[0]
+    ) => pplVisualBuilder.filtersText?.(filters);
+    expect(
+      filtersText([
+        { id: 'a', field: 'service', operator: 'is', values: ['web'] },
+        { id: 'b', field: 'status', operator: 'exists', values: [] },
+        { id: 'c', field: 'unfinished', operator: 'is', values: [] },
+      ])
+    ).toBe("`service` = 'web' AND ISNOTNULL(`status`)");
+    expect(filtersText([{ id: 'c', field: 'x', operator: 'is', values: [] }])).toBeNull();
+  });
+
   it('describes a PPL filter as its where command, and an unfinished one as null', () => {
     expect(
       pplVisualBuilder.filterText({ id: 'f', field: 'service', operator: 'is', values: ['web'] })

@@ -244,12 +244,30 @@ describe('PPLBuilder with a traces profile', () => {
       await waitFor(() => expect(document.querySelector('.plqQuickTooltip')).not.toBeNull());
       const tooltip = document.querySelector('.plqQuickTooltip') as HTMLElement;
       expect(tooltip).toHaveTextContent('Duration ≥ 1s');
-      expect(tooltip).toHaveTextContent('`durationInNanos` >= 1000000000');
+      // Exactly the PPL predicate, as before: no `where`.
+      expect(tooltip.querySelector('.plqQuickTooltip__query')?.textContent).toBe(
+        '`durationInNanos` >= 1000000000'
+      );
+    });
+
+    it('joins a quick filter of several PPL conditions with AND in its tooltip', async () => {
+      mockExtraFields = ['attributes.db.system'];
+      renderProfiled();
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-externalCalls'));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.mouseOver(screen.getByTestId('pplBuilderQuickChipLabel-externalCalls'));
+      await waitFor(() => expect(document.querySelector('.plqQuickTooltip__query')).not.toBeNull());
+      expect(document.querySelector('.plqQuickTooltip__query')?.textContent).toBe(
+        'ISNOTNULL(`attributes.server.address`) AND ISNULL(`attributes.db.system`)'
+      );
     });
 
     it('writes the hovered query in the active language, one filter per line', async () => {
       const ownLanguage = {
         ...pplVisualBuilder,
+        // A language without filtersText: each filter on its own line.
+        filtersText: undefined,
         filterText: (filter: { field: string; values: string[] }) =>
           `FILTER ${filter.field} ${filter.values.join(',')}`,
       };

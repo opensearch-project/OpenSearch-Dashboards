@@ -391,11 +391,13 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             filterIds: matched.map((filter) => filter.id),
             label: edit ? edit.chipLabel(valueLabel) : resolved.preset.label,
             description: resolved.preset.description,
-            // As the active language writes them.
-            queryText: matched
-              .map((filter) => language.filterText(filter, getFieldType))
-              .filter(Boolean)
-              .join('\n'),
+            // As the active language writes them: as one condition, or one filter per line.
+            queryText: language.filtersText
+              ? (language.filtersText(matched, getFieldType) ?? '')
+              : matched
+                  .map((filter) => language.filterText(filter, getFieldType))
+                  .filter(Boolean)
+                  .join('\n'),
             valueEdit:
               edit && first
                 ? {
