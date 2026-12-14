@@ -5,7 +5,7 @@
 
 import { BarSeriesOption } from 'echarts';
 import { TimeUnit } from '../types';
-import { generateThresholdLines, getValueColorByThreshold } from '../utils/utils';
+import { generateThresholdLines, getValueColorByThreshold, toFiniteNumber } from '../utils/utils';
 import { BarChartStyle, DEFAULT_BAR_FILL_OPACITY } from './bar_vis_config';
 import { BaseChartStyle, PipelineFn } from '../utils/echarts_spec';
 import { getSeriesDisplayName } from '../utils/series';
@@ -57,9 +57,10 @@ const getSeriesThresholdColor = (
   }
 
   // for stack bar, one series can have multiple threshold colors, use the highest value to get the threshold color
-  const maxValue = transformedData.slice(1).reduce((max: number, row: any[]) => {
-    const value = Number(row?.[seriesFieldIndex]);
-    return Number.isFinite(value) ? Math.max(max, value) : max;
+
+  const maxValue = transformedData.slice(1).reduce((max: number, row: unknown[]) => {
+    const value = toFiniteNumber(row?.[seriesFieldIndex]);
+    return value !== undefined ? Math.max(max, value) : max;
   }, -Infinity);
 
   return Number.isFinite(maxValue)

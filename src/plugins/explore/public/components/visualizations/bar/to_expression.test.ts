@@ -174,6 +174,50 @@ describe('bar to_expression', () => {
   });
 
   describe('createStackedBarSpec', () => {
+    const thresholdStackedStyles = (thresholdValue: number) => ({
+      ...defaultBarChartStyles,
+      useThresholdColor: true,
+      thresholdOptions: {
+        baseColor: '#00BD6B',
+        thresholds: [{ value: thresholdValue, color: '#FF0000' }],
+        thresholdStyle: ThresholdMode.Solid,
+      },
+    });
+
+    const stackedAxes = {
+      [AxisRole.X]: mockCategoricalColumn,
+      [AxisRole.Y]: mockNumericalColumn,
+      [AxisRole.COLOR]: mockCategoricalColumn2,
+    };
+
+    test('ignores null cells from missing combinations when picking the legend threshold color', () => {
+      // After pivoting, series Y has no value for category B, so its cell is null.
+      // Its real max is -3, which must not be treated as 0.
+      const data = [
+        { count: -10, category: 'A', category2: 'X' },
+        { count: -5, category: 'B', category2: 'X' },
+        { count: -3, category: 'A', category2: 'Y' },
+      ];
+
+      const { legendItems } = createStackedBarSpec(data, thresholdStackedStyles(-1), stackedAxes);
+
+      expect(legendItems.find((item) => item.label === 'Y')?.color).toBe('#00BD6B');
+      expect(legendItems.find((item) => item.label === 'X')?.color).toBe('#00BD6B');
+    });
+
+    test('falls back to base color for a series without any numeric value', () => {
+      const data = [
+        { count: 10, category: 'A', category2: 'X' },
+        { count: undefined, category: 'A', category2: 'Y' },
+        { count: 'abc', category: 'B', category2: 'Y' },
+      ];
+
+      const { legendItems } = createStackedBarSpec(data, thresholdStackedStyles(0), stackedAxes);
+
+      expect(legendItems.find((item) => item.label === 'Y')?.color).toBe('#00BD6B');
+      expect(legendItems.find((item) => item.label === 'X')?.color).toBe('#FF0000');
+    });
+
     test('creates a stacked bar chart ECharts spec', () => {
       const { spec, legendItems } = createStackedBarSpec(mockData, defaultBarChartStyles, {
         [AxisRole.X]: mockCategoricalColumn,

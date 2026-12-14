@@ -9,6 +9,7 @@ import {
   getSchemaByAxis,
   getValueColorByThreshold,
   mergeStyles,
+  toFiniteNumber,
 } from './utils';
 import { AxisRole, Positions, ThresholdMode, VisFieldType, StandardAxes } from '../types';
 import { ChartStyles, StyleOptions } from './use_visualization_types';
@@ -127,6 +128,21 @@ describe('getAxisConfig', () => {
     const { xAxis, yAxis } = getAxisConfig({}, {});
     expect(xAxis).toBeUndefined();
     expect(yAxis).toBeUndefined();
+  });
+});
+
+describe('toFiniteNumber', () => {
+  it('returns finite numbers and numeric strings as numbers', () => {
+    expect(toFiniteNumber(0)).toBe(0);
+    expect(toFiniteNumber(-3.5)).toBe(-3.5);
+    expect(toFiniteNumber('12')).toBe(12);
+    expect(toFiniteNumber(' 7 ')).toBe(7);
+  });
+
+  it('returns undefined for empty or non-numeric values instead of coercing them to 0/1', () => {
+    [null, undefined, '', '  ', 'abc', true, false, NaN, Infinity, -Infinity, [], {}].forEach(
+      (value) => expect(toFiniteNumber(value)).toBeUndefined()
+    );
   });
 });
 
