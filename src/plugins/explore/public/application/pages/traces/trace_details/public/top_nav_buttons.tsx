@@ -75,12 +75,22 @@ export const TraceTopNavMenu: React.FC<TraceTopNavMenuProps> = ({
         <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false} wrap={true}>
           {isFlyout && (
             <EuiFlexItem grow={false}>
-              <EuiTitle data-test-subj="traceDetailsTitle">
-                <h2>{title}</h2>
-              </EuiTitle>
+              {/* The icon stays on the title's last line when a long title wraps. */}
+              <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+                <EuiFlexItem>
+                  <EuiTitle data-test-subj="traceDetailsTitle">
+                    <h2>{title}</h2>
+                  </EuiTitle>
+                </EuiFlexItem>
+                {isPartial && (
+                  <EuiFlexItem grow={false}>
+                    <PartialResultIcon warnings={warnings} />
+                  </EuiFlexItem>
+                )}
+              </EuiFlexGroup>
             </EuiFlexItem>
           )}
-          {isPartial && (
+          {isPartial && !isFlyout && (
             <EuiFlexItem grow={false}>
               <PartialResultIcon warnings={warnings} />
             </EuiFlexItem>
