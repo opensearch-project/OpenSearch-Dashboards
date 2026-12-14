@@ -38,7 +38,7 @@ export const defaultSunburstChartStyles: SunburstChartStyle = {
 export const createSunburstConfig = (): VisualizationType<'sunburst'> => ({
   name: 'Sunburst',
   type: 'sunburst',
-  icon: 'visPie',
+  icon: 'bullseye',
   metadata: {
     description:
       'Hierarchical proportions shown as concentric rings. Use when data has ordered categorical levels and a numeric value.',
@@ -46,7 +46,8 @@ export const createSunburstConfig = (): VisualizationType<'sunburst'> => ({
   getRules: () => {
     const rules: Array<VisRule<'sunburst'>> = [
       {
-        priority: 40,
+        // Higher than tree (40) so sunburst is the explicit default for hierarchical data.
+        priority: 50,
         mappings: [
           {
             [AxisRole.HIERARCHY]: { type: VisFieldType.Categorical, multi: true },

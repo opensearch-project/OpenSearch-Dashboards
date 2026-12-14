@@ -73,7 +73,8 @@ export const createTreeSeries = (root: HierarchyNode, styles: TreeChartStyle): T
     orient: 'LR',
     roam: true,
     expandAndCollapse: true,
-    initialTreeDepth: -1,
+    // Expand only the first two hierarchy levels; deeper nodes can be expanded on click.
+    initialTreeDepth: 2,
     symbol: 'emptyCircle',
     symbolSize: 7,
     // In radial layout, leave position/align unset so ECharts flips labels per half-circle.

@@ -40,7 +40,7 @@ export const defaultTreeChartStyles: TreeChartStyle = {
 export const createTreeConfig = (): VisualizationType<'tree'> => ({
   name: 'Tree',
   type: 'tree',
-  icon: 'graphApp',
+  icon: 'indexMapping',
   metadata: {
     description:
       'Hierarchical relationships shown as a tree. Use when data has ordered categorical levels and a numeric value.',

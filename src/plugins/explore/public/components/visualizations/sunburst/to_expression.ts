@@ -35,16 +35,28 @@ const colorizeHierarchy = (
   },
   ...(node.children
     ? {
-        children: node.children.map((child, childIndex) =>
-          colorizeHierarchy(child, palette, colorIndex + childIndex + 1)
-        ),
+        children: node.children.map((child) => colorizeHierarchy(child, palette, colorIndex)),
       }
     : {}),
 });
 
+const LEVEL_OPACITY_STEP = 0.15;
+const MIN_LEVEL_OPACITY = 0.1;
+
+// levels[0] is the ECharts virtual root; lower the opacity by a fixed step per depth
+const createSunburstLevels = (levelCount: number): SunburstSeriesOption['levels'] => [
+  {},
+  ...Array.from({ length: levelCount }, (_, i) => ({
+    itemStyle: {
+      opacity: Math.max(1 - LEVEL_OPACITY_STEP * i, MIN_LEVEL_OPACITY),
+    },
+  })),
+];
+
 export const createSunburstSeries = (
   root: HierarchyNode,
-  styles: SunburstChartStyle
+  styles: SunburstChartStyle,
+  levelCount: number
 ): SunburstSeriesOption => {
   const palette = getColors().categories;
 
@@ -53,6 +65,8 @@ export const createSunburstSeries = (
     // Render the first hierarchy level as the innermost ring instead of a synthetic "root" disc.
     data: (root.children ?? []).map((child, index) => colorizeHierarchy(child, palette, index)),
     radius: ['8%', '90%'],
+    // levels[0] is the ECharts virtual root; lower the opacity per depth so levels stay distinguishable.
+    levels: createSunburstLevels(levelCount),
     sort: 'desc',
     nodeClick: 'rootToNode',
     ...(styles.exclusive.showDecal
@@ -72,6 +86,8 @@ export const createSunburstSeries = (
     label: {
       show: styles.exclusive.showLabels,
       rotate: 'radial',
+      // Hide labels on slices too thin to fit text; the tooltip still shows the full name.
+      minAngle: 6,
       width: 100,
       overflow: 'truncate',
       ellipsis: '…',
@@ -85,12 +101,20 @@ export const createSunburstSeries = (
 const createSunburstSeriesStep =
   (axisColumnMappings: SunburstAxisColumnMappings): PipelineFn<SunburstChartStyle> =>
   (state) => {
+    // Sunburst sizes slices by value, so non-positive values cannot be rendered correctly.
+    const valueColumn = axisColumnMappings[AxisRole.Value].column;
+    const positiveRows = state.data.filter((row) => Number(row[valueColumn]) > 0);
     const root = buildHierarchy(
-      state.data,
+      positiveRows,
       axisColumnMappings[AxisRole.HIERARCHY],
       axisColumnMappings[AxisRole.Value]
     );
-    return { ...state, series: [createSunburstSeries(root, state.styles)] };
+    return {
+      ...state,
+      series: [
+        createSunburstSeries(root, state.styles, axisColumnMappings[AxisRole.HIERARCHY].length),
+      ],
+    };
   };
 
 const assembleSunburstSpec: PipelineFn<SunburstChartStyle> = (state) => ({
