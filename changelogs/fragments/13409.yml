@@ -1,0 +1,2 @@
+feat:
+- Mark partial PPL results in Explore Traces and Agent Traces with a small inline warning icon ([#13409](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13409))
