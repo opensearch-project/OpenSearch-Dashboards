@@ -403,5 +403,7 @@ describe('ExploreTracesChart - Field Missing Error Messages', () => {
     );
 
     expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+    // No wrapper either, so a title without a warning does not shift.
+    expect(document.querySelector('.exploreTracesChart__titleIcon')).toBeNull();
   });
 });

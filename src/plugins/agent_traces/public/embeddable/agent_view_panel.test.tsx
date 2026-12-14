@@ -62,6 +62,7 @@ describe('AgentViewPanel', () => {
     };
     const { rerender } = render(<AgentViewPanel {...base} view="traces" rows={[trace]} />);
     expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+    expect(document.querySelector('.agentTracesEmbeddableAgentView__partial')).toBeNull();
 
     rerender(<AgentViewPanel {...base} view="traces" rows={[trace]} warnings={[warning]} />);
     expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
