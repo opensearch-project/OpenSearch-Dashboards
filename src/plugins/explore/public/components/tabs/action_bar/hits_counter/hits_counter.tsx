@@ -205,7 +205,9 @@ export function HitsCounter({
         {hasPartialResult(warnings) && (
           <EuiFlexItem grow={false}>
             {partialAsIcon ? (
-              <PartialResultIcon warnings={warnings} />
+              <span className="dscResultCount__partialIcon">
+                <PartialResultIcon warnings={warnings} />
+              </span>
             ) : (
               <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
             )}
