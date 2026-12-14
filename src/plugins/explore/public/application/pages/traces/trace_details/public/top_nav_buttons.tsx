@@ -24,6 +24,11 @@ import {
   EuiText,
 } from '@elastic/eui';
 import type { MountPoint } from 'opensearch-dashboards/public';
+import {
+  PartialResultIcon,
+  hasPartialResult,
+} from '../../../../../components/data_table/query_warnings_callout';
+import { QueryWarning } from '../../../../utils/state_management/slices';
 import { useOpenSearchDashboards } from '../../../../../../../opensearch_dashboards_react/public';
 import { DataExplorerServices } from '../../../../../../../data_explorer/public';
 
@@ -34,6 +39,8 @@ export interface TraceTopNavMenuProps {
   isFlyout: boolean;
   title: string;
   traceDetailsLink: string;
+  /** Partial-result warnings of the span query behind the trace. */
+  warnings?: QueryWarning[];
 }
 
 export const TraceTopNavMenu: React.FC<TraceTopNavMenuProps> = ({
@@ -43,8 +50,10 @@ export const TraceTopNavMenu: React.FC<TraceTopNavMenuProps> = ({
   isFlyout,
   title,
   traceDetailsLink,
+  warnings,
 }) => {
   const [isRawModalOpen, setRawModalOpen] = useState(false);
+  const isPartial = hasPartialResult(warnings);
   const {
     services: { chrome },
   } = useOpenSearchDashboards<DataExplorerServices>();
@@ -69,6 +78,11 @@ export const TraceTopNavMenu: React.FC<TraceTopNavMenuProps> = ({
               <EuiTitle data-test-subj="traceDetailsTitle">
                 <h2>{title}</h2>
               </EuiTitle>
+            </EuiFlexItem>
+          )}
+          {isPartial && (
+            <EuiFlexItem grow={false}>
+              <PartialResultIcon warnings={warnings} />
             </EuiFlexItem>
           )}
           {traceId && (
@@ -147,7 +161,7 @@ export const TraceTopNavMenu: React.FC<TraceTopNavMenuProps> = ({
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setMenuMountPoint, traceId, setRawModalOpen, isFlyout]);
+  }, [setMenuMountPoint, traceId, setRawModalOpen, isFlyout, isPartial]);
 
   const RawModal: React.FC = () =>
     isRawModalOpen ? (

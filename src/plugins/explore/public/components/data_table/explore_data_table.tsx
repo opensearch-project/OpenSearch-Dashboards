@@ -114,7 +114,8 @@ const ExploreDataTableComponent = () => {
       className="explore-table-container eui-xScrollWithShadows"
       ref={containerRef}
     >
-      <QueryWarningsCallout warnings={warnings} />
+      {/* Traces show a small icon on the count line instead of this banner. */}
+      {flavorId !== ExploreFlavor.Traces && <QueryWarningsCallout warnings={warnings} />}
       <EuiFlexGroup
         direction="column"
         gutterSize="xs"

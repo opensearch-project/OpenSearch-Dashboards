@@ -26,6 +26,7 @@ import './traces_table.scss';
 import { dropShadowedAiRoots } from '../../utils/ai_root';
 import { nestedAiRunsAmong, runKey, SpanLink } from './hooks/shadowed_ai_roots';
 import { getSourceCommand } from '../sessions/session_utils';
+import { QueryWarning, warningsOfResponse } from '../../../../../explore/public';
 
 const DEFAULT_TRACE_COLUMNS = [...AGENT_TRACES_DEFAULT_COLUMNS];
 
@@ -135,6 +136,8 @@ export const TracesDataTable: React.FC = () => {
   const [traceLoadingState, setTraceLoadingState] = useState<Map<string, LoadingState>>(new Map());
   const inFlightRef = useRef<Set<string>>(new Set());
   const traceSpansCacheRef = useRef<Map<string, BaseRow[]>>(new Map());
+  // Partial-result warnings of each trace's span fetch, kept with its cached tree.
+  const traceWarningsCacheRef = useRef<Map<string, QueryWarning[]>>(new Map());
   const abortControllerRef = useRef<AbortController | null>(null);
   const flyoutTraceIdRef = useRef<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -155,6 +158,7 @@ export const TracesDataTable: React.FC = () => {
     setChildMetaMap(new Map());
     setTraceLoadingState(new Map());
     traceSpansCacheRef.current.clear();
+    traceWarningsCacheRef.current.clear();
     inFlightRef.current.clear();
   }, [hits]);
 
@@ -164,7 +168,12 @@ export const TracesDataTable: React.FC = () => {
     if (!traceId) return;
     const cached = traceSpansCacheRef.current.get(traceId);
     if (cached) {
-      updateFlyoutFullTree(traceId, cached as TraceRow[], false);
+      updateFlyoutFullTree(
+        traceId,
+        cached as TraceRow[],
+        false,
+        traceWarningsCacheRef.current.get(traceId) ?? []
+      );
     }
   }, [childHitsMap, updateFlyoutFullTree]);
 
@@ -174,7 +183,7 @@ export const TracesDataTable: React.FC = () => {
     if (!traceId) return;
     const loadState = traceLoadingState.get(traceId);
     if (loadState && !loadState.loading && loadState.error) {
-      updateFlyoutFullTree(traceId, undefined, false, loadState.error);
+      updateFlyoutFullTree(traceId, undefined, false, [], loadState.error);
     }
   }, [traceLoadingState, updateFlyoutFullTree]);
 
@@ -203,6 +212,7 @@ export const TracesDataTable: React.FC = () => {
         const agentSpans = hitsToAgentSpans(traceHits);
         const fullTree = buildFullSpanTree(agentSpans, formatTs);
         traceSpansCacheRef.current.set(traceId, fullTree);
+        traceWarningsCacheRef.current.set(traceId, warningsOfResponse(response));
 
         // Build child hits and metadata for displaying expanded rows
         const childRows: BaseRow[] = [];
@@ -374,7 +384,12 @@ export const TracesDataTable: React.FC = () => {
 
       const cached = traceSpansCacheRef.current.get(traceRow.traceId);
       if (cached) {
-        updateFlyoutFullTree(traceRow.traceId, cached as TraceRow[], false);
+        updateFlyoutFullTree(
+          traceRow.traceId,
+          cached as TraceRow[],
+          false,
+          traceWarningsCacheRef.current.get(traceRow.traceId) ?? []
+        );
         return;
       }
 
@@ -442,6 +457,7 @@ export const TracesDataTable: React.FC = () => {
           hitsCount={hits.length}
           totalCount={traceMetrics?.filteredAgentRuns ?? hits.length}
           elapsedMs={results?.elapsedMs}
+          warnings={results?.warnings}
           entityName={listsAgentRuns ? 'agentRun' : 'trace'}
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}

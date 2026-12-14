@@ -46,7 +46,11 @@ import { formatDuration } from './format_duration';
 import { formatStreamingAnnotation } from './format_streaming_annotation';
 import { StreamingQueryStatus } from '../../../../application/utils/state_management/types';
 import { QueryWarning } from '../../../../application/utils/state_management/slices';
-import { PartialResultBadge, hasPartialResult } from '../../../data_table/query_warnings_callout';
+import {
+  PartialResultBadge,
+  PartialResultIcon,
+  hasPartialResult,
+} from '../../../data_table/query_warnings_callout';
 
 export interface HitsCounterProps {
   /**
@@ -102,6 +106,8 @@ export interface HitsCounterProps {
    * counts don't read as complete, which opens the warning details
    */
   warnings?: QueryWarning[];
+  /** Show the warning as a bare icon (Traces) instead of the "Partial" badge. */
+  partialAsIcon?: boolean;
 }
 
 export function HitsCounter({
@@ -117,6 +123,7 @@ export function HitsCounter({
   streaming,
   isNonTimeSeries = false,
   warnings,
+  partialAsIcon = false,
 }: HitsCounterProps) {
   const rowsCount = rowsCountOverride !== undefined ? rowsCountOverride : rows?.length || 0;
   // elapsedMs is republished on every streaming snapshot, so the duration ticks while polling.
@@ -197,7 +204,11 @@ export function HitsCounter({
         </EuiFlexItem>
         {hasPartialResult(warnings) && (
           <EuiFlexItem grow={false}>
-            <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
+            {partialAsIcon ? (
+              <PartialResultIcon warnings={warnings} />
+            ) : (
+              <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
+            )}
           </EuiFlexItem>
         )}
         {isNonTimeSeries && (
