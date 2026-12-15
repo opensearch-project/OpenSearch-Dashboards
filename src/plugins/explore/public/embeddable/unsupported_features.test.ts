@@ -35,11 +35,7 @@ describe('getExplorePanelUnsupportedFeatures', () => {
       query('PPL'),
       services((_, featureId) =>
         featureId === 'dashboard.queryBar'
-          ? {
-              supported: false,
-              display: 'disabled',
-              reason: 'acme-logs panels run their own query.',
-            }
+          ? { supported: false, reason: 'acme-logs panels run their own query.' }
           : supported()
       )
     );
@@ -62,7 +58,7 @@ describe('getExplorePanelUnsupportedFeatures', () => {
       query('PPL'),
       services((_, featureId) =>
         featureId === 'dashboard.filters'
-          ? { supported: false, display: 'disabled', reason: 'acme-logs ignores filters.' }
+          ? { supported: false, reason: 'acme-logs ignores filters.' }
           : supported()
       )
     );

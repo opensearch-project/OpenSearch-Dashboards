@@ -62,7 +62,8 @@ const typeSupport = (
  * - dashboard filters: when the panel's dataset type doesn't support them, or its query language
  *   reports `fields.filterable: false`.
  *
- * A dataset type's own reason comes first.
+ * A dataset type's own reason comes first. The panel leaves the dashboard filters it reports out of
+ * its search, so what it reports is what it does.
  */
 export const getExplorePanelUnsupportedFeatures = (
   query: Query | undefined,

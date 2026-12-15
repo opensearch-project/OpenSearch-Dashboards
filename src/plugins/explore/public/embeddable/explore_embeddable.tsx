@@ -567,7 +567,11 @@ export class ExploreEmbeddable
   }
 
   private async updateHandler(searchProps: SearchProps, force = false) {
-    const { filters, query, timeRange } = this.input;
+    const { query, timeRange } = this.input;
+    // The panel leaves out the dashboard filters it reports it doesn't apply, so the "not
+    // applied" marker on it is true, and a change to those filters alone doesn't re-run it.
+    const skipFilters = Boolean(this.output.unsupportedFeatures?.['dashboard.filters']);
+    const filters = skipFilters ? [] : this.input.filters;
     // For a dataset that needs an explicit Run, the dashboard's query (DQL or Lucene) is not
     // compared: the panel runs its own query, which the dashboard query can't be combined with, so
     // a change to it alone returns the same rows and only costs a billed scan.
@@ -602,9 +606,11 @@ export class ExploreEmbeddable
       this.prevState = { filters, query, timeRange };
       this.searchProps = searchProps;
 
-      // Apply dashboard filters to the SearchSource (same as PPL)
+      // Apply dashboard filters to the SearchSource. On a dashboard, PPL and SQL read them from
+      // the filter manager instead, so a panel that leaves them out also sets skipFilters.
       if (this.filtersSearchSource) {
         this.filtersSearchSource.setField('filter', filters || []);
+        this.filtersSearchSource.setField('skipFilters', skipFilters || undefined);
       }
 
       const run = this.fetch();
