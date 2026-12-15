@@ -76,7 +76,9 @@ jest.mock('./ppl_builder', () => ({
     initialState,
     language,
     onQueryChange,
+    profile,
   }: {
+    profile?: { id: string };
     initialState?: any;
     language?: Pick<SourceTypeVisualBuilder, 'build'> & { reportsBuiltQuery?: boolean };
     onQueryChange?: (query: string, state: any) => void;
@@ -98,6 +100,7 @@ jest.mock('./ppl_builder', () => ({
       <div data-test-subj="pplBuilderStub">
         Builder
         <span data-test-subj="stubInitialState">{JSON.stringify(initialState)}</span>
+        <span data-test-subj="stubProfileId">{profile?.id ?? 'none'}</span>
         <span data-test-subj="stubBuiltQuery">
           {/* Some tests seed a partial state; fill the rest so PPL's build can read it. */}
           {language?.build({
@@ -436,6 +439,51 @@ describe('LogsQueryPanel', () => {
     });
 
     afterEach(() => setSourceTypeRegistry(new SourceTypeRegistryService()));
+
+    const registerFake = (visualBuilder: SourceTypeVisualBuilder) => {
+      const registry = new SourceTypeRegistryService();
+      registry.register({
+        id: 'fake',
+        label: 'Fake',
+        datasetTypes: ['FAKE'],
+        flavors: [ExploreFlavor.Logs],
+        resolveDefaultDataset: async () => undefined,
+        languageSettings: { FakeQL: { visualBuilder } },
+      });
+      setSourceTypeRegistry(registry);
+    };
+    const renderFakeQLWithPageProfile = (query: string) =>
+      render(
+        <Provider
+          store={makeStore(query, undefined, 'FakeQL', {
+            id: 'fake-1',
+            title: 'fake',
+            type: 'FAKE',
+          })}
+        >
+          <LogsQueryPanel builderProfile={{ id: 'page' } as any} />
+        </Provider>
+      );
+
+    it("uses the page's profile when the source brings none", () => {
+      renderFakeQLWithPageProfile('find error');
+      fireEvent.click(screen.getByTestId('pplBuilderModeToggle-builder'));
+      expect(screen.getByTestId('stubProfileId')).toHaveTextContent('page');
+    });
+
+    it("uses the source's own profile in place of the page's", () => {
+      registerFake({ ...fakeVisualBuilder, profile: { id: 'source' } as any });
+      renderFakeQLWithPageProfile('find error');
+      fireEvent.click(screen.getByTestId('pplBuilderModeToggle-builder'));
+      expect(screen.getByTestId('stubProfileId')).toHaveTextContent('source');
+    });
+
+    it('uses no profile when the source says null', () => {
+      registerFake({ ...fakeVisualBuilder, profile: null });
+      renderFakeQLWithPageProfile('find error');
+      fireEvent.click(screen.getByTestId('pplBuilderModeToggle-builder'));
+      expect(screen.getByTestId('stubProfileId')).toHaveTextContent('none');
+    });
 
     it('opens the builder with the query as the translation reads it', () => {
       renderFakeQL('find error');
