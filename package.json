@@ -303,7 +303,7 @@
     "yauzl": "^3.4.0"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^12.9.0"
+    "better-sqlite3": "^13.0.0"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
