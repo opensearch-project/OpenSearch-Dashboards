@@ -16,7 +16,11 @@ import {
   selectActiveTabId,
 } from '../../../application/utils/state_management/selectors';
 import { useDatasetContext } from '../../../application/context';
-import { ExploreFlavor, EXPLORE_LOGS_TAB_ID } from '../../../../common';
+import {
+  ExploreFlavor,
+  EXPLORE_LOGS_TAB_ID,
+  EXPLORE_VISUALIZATION_TAB_ID,
+} from '../../../../common';
 import { useTabResults } from '../../../application/utils/hooks/use_tab_results';
 import { useHistogramResults } from '../../../application/utils/hooks/use_histogram_results';
 import { useBucketCountResults } from '../../../application/utils/hooks/use_bucket_count_results';
@@ -125,6 +129,8 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
       extraActions={compatibleSlotItems}
       rowsCountOverride={filteredRowsCount}
       warnings={warnings}
+      // Only Explore Logs keeps the "Partial" badge; the Visualization tab shows the bare icon.
+      partialAsIcon={activeTabId === EXPLORE_VISUALIZATION_TAB_ID}
     />
   );
 };

@@ -17,4 +17,10 @@
   &__partial {
     margin-left: $euiSizeM;
   }
+
+  // The bare icon (Visualization tab) sits a little closer than the badge.
+  &__partialIcon {
+    display: inline-flex;
+    margin-left: $euiSizeS;
+  }
 }
