@@ -5,6 +5,7 @@
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PPLBuilder } from './ppl_builder';
+import { pplVisualBuilder } from './visual_builder_language';
 import { TRACES_PROFILE } from './profile';
 import { emptyState } from './types';
 
@@ -243,7 +244,49 @@ describe('PPLBuilder with a traces profile', () => {
       await waitFor(() => expect(document.querySelector('.plqQuickTooltip')).not.toBeNull());
       const tooltip = document.querySelector('.plqQuickTooltip') as HTMLElement;
       expect(tooltip).toHaveTextContent('Duration ≥ 1s');
-      expect(tooltip).toHaveTextContent('`durationInNanos` >= 1000000000');
+      // Exactly the PPL predicate, as before: no `where`.
+      expect(tooltip.querySelector('.plqQuickTooltip__query')?.textContent).toBe(
+        '`durationInNanos` >= 1000000000'
+      );
+    });
+
+    it('joins a quick filter of several PPL conditions with AND in its tooltip', async () => {
+      mockExtraFields = ['attributes.db.system'];
+      renderProfiled();
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-externalCalls'));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.mouseOver(screen.getByTestId('pplBuilderQuickChipLabel-externalCalls'));
+      await waitFor(() => expect(document.querySelector('.plqQuickTooltip__query')).not.toBeNull());
+      expect(document.querySelector('.plqQuickTooltip__query')?.textContent).toBe(
+        'ISNOTNULL(`attributes.server.address`) AND ISNULL(`attributes.db.system`)'
+      );
+    });
+
+    it('writes the hovered query in the active language, one filter per line', async () => {
+      const ownLanguage = {
+        ...pplVisualBuilder,
+        // A language without filtersText: each filter on its own line.
+        filtersText: undefined,
+        filterText: (filter: { field: string; values: string[] }) =>
+          `FILTER ${filter.field} ${filter.values.join(',')}`,
+      };
+      render(
+        <PPLBuilder
+          initialState={emptyState()}
+          onQueryChange={jest.fn()}
+          profile={TRACES_PROFILE}
+          language={ownLanguage as any}
+        />
+      );
+      openQuickFilters();
+      fireEvent.click(screen.getByTestId('pplBuilderQuickFilterOption-slow'));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.mouseOver(screen.getByTestId('pplBuilderQuickChipLabel-slow'));
+      await waitFor(() => expect(document.querySelector('.plqQuickTooltip__query')).not.toBeNull());
+      const query = document.querySelector('.plqQuickTooltip__query') as HTMLElement;
+      expect(query).toHaveTextContent('FILTER durationInNanos 1000000000');
+      expect(query.textContent).not.toContain('>=');
     });
 
     it("does not show a pinned dropdown's value as a Where chip", () => {
@@ -538,6 +581,24 @@ describe('PPLBuilder pinned status row', () => {
     expect(query).toContain('`status.code` = 2');
     expect(screen.getByTestId('pplBuilderPinnedButton-status')).toHaveTextContent('Error');
     expect(screen.queryByTestId('pplBuilderFilterChip-0')).not.toBeInTheDocument();
+  });
+});
+
+describe('PPLBuilder filters hint', () => {
+  it("shows the profile's hint at the end of the Filters row, and none without one", () => {
+    const { unmount } = render(
+      <PPLBuilder
+        initialState={emptyState()}
+        onQueryChange={jest.fn()}
+        profile={{ ...TRACES_PROFILE, filtersHint: 'Field suggestions only.' }}
+      />
+    );
+    expect(screen.getByTestId('pplBuilderFiltersHint')).toHaveTextContent(
+      'Field suggestions only.'
+    );
+    unmount();
+    renderProfiled();
+    expect(screen.queryByTestId('pplBuilderFiltersHint')).not.toBeInTheDocument();
   });
 });
 

@@ -120,6 +120,8 @@ export interface BuilderProfile {
   summary?: { everything: string; items: string };
   /** What a filter in this builder is matched against, for a tooltip. */
   matchHint?: string;
+  /** A line of help at the end of the Filters row, e.g. what the source can and can't suggest. */
+  filtersHint?: string;
   filterPresets: ProfileFilterPreset[];
   measures: ProfileMeasure[];
   /** Offered first in the Group by picker, when the dataset has them. */

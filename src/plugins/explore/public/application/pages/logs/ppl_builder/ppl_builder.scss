@@ -471,7 +471,9 @@
     display: block;
     margin-top: 4px;
     font-size: 11px;
-    white-space: normal;
+
+    // One filter per line, as the active language writes each.
+    white-space: pre-line;
     word-break: break-word;
     background: transparent;
     color: inherit;

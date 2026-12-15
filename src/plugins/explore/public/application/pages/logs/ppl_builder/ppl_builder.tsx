@@ -14,7 +14,7 @@ import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards
 import { ExploreServices } from '../../../../types';
 import { createHistogramConfigs } from '../../../../components/chart/utils';
 import type { SourceTypeVisualBuilder } from '../../../../services/source_type_registry';
-import { compileWhereFilter, createBuilderReducer, sortableColumns } from './build_ppl';
+import { createBuilderReducer, sortableColumns } from './build_ppl';
 import { formatNanosAsDuration } from './duration_units';
 import type { QuickFilterChipProps } from './quick_filter_chip';
 import {
@@ -391,10 +391,13 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             filterIds: matched.map((filter) => filter.id),
             label: edit ? edit.chipLabel(valueLabel) : resolved.preset.label,
             description: resolved.preset.description,
-            queryText: matched
-              .map((filter) => compileWhereFilter(filter, getFieldType))
-              .filter(Boolean)
-              .join(' AND '),
+            // As the active language writes them: as one condition, or one filter per line.
+            queryText: language.filtersText
+              ? (language.filtersText(matched, getFieldType) ?? '')
+              : matched
+                  .map((filter) => language.filterText(filter, getFieldType))
+                  .filter(Boolean)
+                  .join('\n'),
             valueEdit:
               edit && first
                 ? {
@@ -415,7 +418,7 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             onRemove: () => onToggleQuickFilter(resolved),
           };
         }),
-    [quickFilters, state.filters, durationFields, onToggleQuickFilter, getFieldType]
+    [quickFilters, state.filters, durationFields, onToggleQuickFilter, getFieldType, language]
   );
   const quickChipFilterIds = useMemo(
     () => new Set(quickChips.flatMap((chip) => chip.filterIds)),
@@ -592,6 +595,14 @@ export const PPLBuilder: React.FC<PPLBuilderProps> = ({
             isUntypedSourceField={isUntypedSourceField}
             dispatch={dispatch}
           />
+          {localized?.filtersHint && (
+            <>
+              <span className="plqSpacer" />
+              <span className="plqRowHint" data-test-subj="pplBuilderFiltersHint">
+                {localized.filtersHint}
+              </span>
+            </>
+          )}
         </RowLine>
       </LabeledRow>
 
