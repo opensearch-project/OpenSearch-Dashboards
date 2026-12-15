@@ -112,6 +112,36 @@ export const getEncodedValue = (row: any, axis?: string) => {
   return row.value?.[index];
 };
 
+interface TreePathItem {
+  name: string;
+  dataIndex: number;
+}
+
+/**
+ * Tooltip formatter for hierarchical series (tree, sunburst).
+ *
+ * ECharts exposes the path from root to the hovered node as `treeAncestors` (tree)
+ * or `treePathInfo` (sunburst).
+ */
+export const hierarchyTooltipFormatter =
+  (
+    valueLabel: string,
+    { skipDataRoot = false }: { skipDataRoot?: boolean } = {}
+  ): TooltipFormatFn =>
+  ({ formatValue, renderTooltipContent: renderContent }) =>
+  (params: any) => {
+    const pathInfo: TreePathItem[] = params?.treeAncestors ?? params?.treePathInfo ?? [];
+
+    // sunburst renders the first hierarchy level as the innermost ring instead of a synthetic root disc
+    // treemap uses a synthetic root node
+    const path = pathInfo.slice(skipDataRoot ? 2 : 1).map((item) => item.name);
+
+    return renderContent({
+      title: path.length > 0 ? path.join(' / ') : params?.name,
+      rows: [{ marker: params?.marker, label: valueLabel, value: formatValue(params?.value) }],
+    });
+  };
+
 /**
  * Use this formatter when series display names come from a pivoted time-series chart.
  */
