@@ -117,8 +117,8 @@ export class DatasetService {
 
   /**
    * Whether the dataset supports a feature (`getDatasetFeatureSupport` on its registered type),
-   * and if not, how to show it and why: the type's reason, or else the default reason of the
-   * feature or of the closest registered feature above it.
+   * and if not, why: the type's reason, or else the default reason of the feature or of the
+   * closest registered feature above it.
    */
   public getFeatureSupport(
     dataset: Pick<Dataset, 'type'> | undefined,

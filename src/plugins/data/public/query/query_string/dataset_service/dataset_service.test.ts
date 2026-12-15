@@ -1095,10 +1095,11 @@ describe('DatasetService', () => {
       meta: {
         icon: { type: 'test' },
         features: {
-          supported: ['visualization'],
-          except: ['visualization.styleOptions'],
-          unsupported: {
-            'dashboard.queryBar': { reason: 'acme-logs panels run their own query.' },
+          supported: 'all' as const,
+          except: {
+            'dashboard.filters': { reason: "acme-logs panels don't apply dashboard filters." },
+            'dashboard.clickToFilter': {},
+            acme: {},
           },
         },
       },
@@ -1106,17 +1107,12 @@ describe('DatasetService', () => {
 
     test('registers the built-in features with titles and default reasons', () => {
       const ids = service.getFeatures().map((feature) => feature.id);
-      expect(ids).toEqual(
-        expect.arrayContaining([
-          'dashboard.queryBar',
-          'dashboard.filters',
-          'dashboard.clickToFilter',
-          'dashboard.selectRange',
-          'dashboard.variables',
-          'visualization.transformations',
-          'visualization.styleOptions',
-        ])
-      );
+      expect(ids).toEqual([
+        'dashboard.queryBar',
+        'dashboard.filters',
+        'dashboard.clickToFilter',
+        'dashboard.variables',
+      ]);
       for (const feature of service.getFeatures()) {
         expect(feature.title).toBeTruthy();
         expect(feature.defaultReason).toBeTruthy();
@@ -1134,25 +1130,21 @@ describe('DatasetService', () => {
       service.registerType(acmeLogs);
       const dataset = { type: 'acme-logs' };
 
-      expect(service.getFeatureSupport(dataset, 'visualization.transformations')).toEqual({
+      expect(service.getFeatureSupport(dataset, 'dashboard.queryBar')).toEqual({
         supported: true,
       });
-      expect(service.getFeatureSupport(dataset, 'dashboard.queryBar')).toEqual({
+      expect(service.getFeatureSupport(dataset, 'dashboard.filters')).toEqual({
         supported: false,
-        display: 'disabled',
-        reason: 'acme-logs panels run their own query.',
+        reason: "acme-logs panels don't apply dashboard filters.",
       });
     });
 
     test("getFeatureSupport falls back to the feature's default reason", () => {
       service.registerType(acmeLogs);
 
-      expect(
-        service.getFeatureSupport({ type: 'acme-logs' }, 'visualization.styleOptions')
-      ).toEqual({
+      expect(service.getFeatureSupport({ type: 'acme-logs' }, 'dashboard.clickToFilter')).toEqual({
         supported: false,
-        display: 'disabled',
-        reason: "This dataset doesn't support these style options.",
+        reason: "This dataset doesn't support filtering on a clicked value.",
       });
     });
 
@@ -1161,20 +1153,25 @@ describe('DatasetService', () => {
       service.registerFeature({ id: 'acme', title: 'Acme', defaultReason: 'No acme features.' });
 
       expect(
-        service.getFeatureSupport({ type: 'acme-logs' }, 'visualization.styleOptions.legend')
+        service.getFeatureSupport({ type: 'acme-logs' }, 'dashboard.clickToFilter.legend')
       ).toEqual({
         supported: false,
-        display: 'disabled',
-        reason: "This dataset doesn't support these style options.",
+        reason: "This dataset doesn't support filtering on a clicked value.",
       });
       expect(service.getFeatureSupport({ type: 'acme-logs' }, 'acme.export.csv')).toEqual({
         supported: false,
-        display: 'disabled',
         reason: 'No acme features.',
       });
+    });
+
+    test('getFeatureSupport has a generic reason for a feature nobody registered', () => {
+      service.registerType({
+        ...acmeLogs,
+        meta: { ...acmeLogs.meta, features: { supported: ['dashboard'] } },
+      });
+
       expect(service.getFeatureSupport({ type: 'acme-logs' }, 'other.feature')).toEqual({
         supported: false,
-        display: 'disabled',
         reason: "This dataset doesn't support this feature.",
       });
     });
