@@ -6,10 +6,6 @@ $exploreQueryWarningsBg: lightOrDarkTheme(
 $exploreQueryWarningsBorder: lightOrDarkTheme(shade($euiColorWarning, 7%), $euiColorWarning);
 $exploreQueryWarningsInk: lightOrDarkTheme(shade($euiColorWarning, 50%), $euiColorWarningText);
 $exploreQueryWarningsIcon: lightOrDarkTheme(shade($euiColorWarning, 40%), $euiColorWarningText);
-$exploreQueryWarningsBadgeBorder: lightOrDarkTheme(
-  mix($euiColorWarning, $euiColorEmptyShade, 50%),
-  shade($euiColorWarning, 40%)
-);
 $exploreQueryWarningsCodeBg: lightOrDarkTheme(
   mix($euiColorLightestShade, $euiColorEmptyShade, 45%),
   $euiColorLightestShade
@@ -75,15 +71,4 @@ $exploreQueryWarningsRule: lightOrDarkTheme(
 
 .exploreQueryWarnings__rule.exploreQueryWarnings__rule {
   background-color: $exploreQueryWarningsRule;
-}
-
-.exploreQueryWarnings__badge.exploreQueryWarnings__badge {
-  background-color: $exploreQueryWarningsBg;
-  border-color: $exploreQueryWarningsBadgeBorder;
-  color: $exploreQueryWarningsInk;
-  font-weight: $euiFontWeightSemiBold;
-
-  svg {
-    fill: $exploreQueryWarningsInk;
-  }
 }

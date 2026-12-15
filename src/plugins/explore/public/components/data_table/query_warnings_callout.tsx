@@ -8,7 +8,6 @@ import './query_warnings_callout.scss';
 import React, { useState } from 'react';
 import { i18n } from '@osd/i18n';
 import {
-  EuiBadge,
   EuiButtonIcon,
   EuiCodeBlock,
   EuiFlexGroup,
@@ -49,10 +48,6 @@ const valuesMayBeIncomplete = i18n.translate('explore.queryWarnings.valuesMayBeI
 
 const shardsLabel = i18n.translate('explore.queryWarnings.shards', {
   defaultMessage: 'Shards',
-});
-
-const partialBadgeLabel = i18n.translate('explore.queryWarnings.partialBadge', {
-  defaultMessage: 'Partial',
 });
 
 const titleForType = (type: string): string =>
@@ -246,7 +241,7 @@ interface QueryWarningsCalloutProps {
 /**
  * One 32px line above the results. The query succeeded and the rows are usable, so the line
  * carries only the cause; shard counts and the raw exception sit behind "Details". Dismissing it
- * leaves the "Partial" badge on the stats line.
+ * leaves the warning icon next to the counts on the stats line.
  */
 export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warnings }) => {
   const distinct = distinctWarnings(warnings);
@@ -324,34 +319,6 @@ export const QueryWarningsCallout: React.FC<QueryWarningsCalloutProps> = ({ warn
       </div>
       <EuiSpacer size="xs" />
     </>
-  );
-};
-
-/** "Partial" badge for a stats line; it opens the warning details under itself. */
-export const PartialResultBadge: React.FC<{ warnings?: QueryWarning[]; className?: string }> = ({
-  warnings,
-  className,
-}) => {
-  if (!hasPartialResult(warnings)) return null;
-  return (
-    <DetailsPopover
-      warnings={distinctWarnings(warnings)}
-      testSubj="explorePartialResultBadgePopover"
-      button={(toggle) => (
-        <EuiBadge
-          color="hollow"
-          iconType="alert"
-          className={['exploreQueryWarnings__badge', className].filter(Boolean).join(' ')}
-          onClick={toggle}
-          onClickAriaLabel={i18n.translate('explore.queryWarnings.partialBadgeAriaLabel', {
-            defaultMessage: 'Show partial result details',
-          })}
-          data-test-subj="explorePartialResultBadge"
-        >
-          {partialBadgeLabel}
-        </EuiBadge>
-      )}
-    />
   );
 };
 

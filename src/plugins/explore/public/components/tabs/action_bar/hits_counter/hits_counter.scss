@@ -13,8 +13,12 @@
     }
   }
 
-  &__nonTimeSeries,
-  &__partial {
+  &__nonTimeSeries {
     margin-left: $euiSizeM;
+  }
+
+  &__partial {
+    margin-left: $euiSizeS;
+    display: flex;
   }
 }
