@@ -93,6 +93,10 @@ the sessions that were open: users log in again, once. Later starts keep the val
 
 ### Multi-node / load balancer
 
+Two keystore entries must be the same on every node: `opensearch_security.cookie.password` on the
+nodes behind a load balancer, and `wazuh_ai_assistant.encryptionKey` on every node that uses the
+same indexer, with or without a load balancer.
+
 Every node behind a load balancer must share the same `opensearch_security.cookie.password`. A
 random value per node means a request that lands on another node cannot unseal the session cookie,
 and the user is logged out. The shared value must be 32 characters or more and must not be JSON (a
@@ -134,6 +138,36 @@ pre-start sets it back to `root:wazuh-dashboard 0640`.
   sticky sessions will log users out whenever it moves them to another node. The sessions of nodes
   that were running with the built-in default end once, when the new value takes effect; nodes that
   were already restarted with the shared value before the upgrade keep their sessions.
+
+Every node on the same indexer must also share the same `wazuh_ai_assistant.encryptionKey`. The AI
+assistant providers are stored in the indexer, so every node reads the same encrypted API keys, but
+only a node with the key that encrypted them can decrypt them. On any other node, testing the
+provider or chatting with it fails with
+`Provider API key could not be decrypted. Check the server encryption key configuration.` Share the
+key before saving any provider. If providers are already saved, copy the keystore from the node they
+were saved through; the API keys saved through any other node must be entered again. There are two
+ways to share it:
+
+- **Copy the keystore.** Copy `/etc/wazuh-dashboard/opensearch_dashboards.keystore` from the node
+  the providers were saved through (or any node, if none is saved yet) to the others, owned by
+  `root:wazuh-dashboard` with mode `0640`, and restart them. This copies every entry:
+  `opensearch_security.cookie.password`, and also `opensearch.username`, `opensearch.password` and
+  `wazuh_core.hosts.default.password`, so use it only when every node connects to the indexer and
+  the Server API with the same credentials.
+- **Set the same value.** The value must be the base64 encoding of exactly 32 bytes, for example the
+  output of `openssl rand -base64 32`. Any other value makes the dashboard fail at start, not only
+  the AI assistant. Keep it in a file only root can read, as above (for example `/root/ai-key`),
+  then replace the generated key on every node and restart:
+
+  ```bash
+  /usr/share/wazuh-dashboard/bin/opensearch-dashboards-keystore add \
+    wazuh_ai_assistant.encryptionKey --force --stdin --allow-root < /root/ai-key
+  systemctl restart wazuh-dashboard
+  ```
+
+  `--force` is required, because the package has already generated a key. The CLI has no `get`, so
+  this always sets a new key: the API keys saved before can no longer be decrypted, and must be
+  entered again in **AI Assistant > Settings > Providers**.
 
 ## Trust rules
 

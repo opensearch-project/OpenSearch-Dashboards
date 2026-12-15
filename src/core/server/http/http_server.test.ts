@@ -28,7 +28,8 @@
  * under the License.
  */
 
-import { Server } from 'http';
+import { Server, IncomingHttpHeaders, request } from 'http';
+import { AddressInfo } from 'net';
 import { readFileSync } from 'fs';
 import supertest from 'supertest';
 import { omit } from 'lodash';
@@ -1461,5 +1462,159 @@ describe('setup contract', () => {
         registerAuth((req, res) => res.unauthorized());
       }).not.toThrow();
     });
+  });
+});
+
+// Wazuh: a request to a path without a route is answered 404 before its body is read
+describe('requests to paths without a route', () => {
+  const twoMiB = 2 * 1024 * 1024;
+
+  /**
+   * Sends a POST that announces `contentLength` bytes but uploads only `sentBytes` of them, and
+   * resolves with the response. A server that reads the whole body before answering never
+   * responds, so the request fails after `timeoutMs`.
+   */
+  const postPartialBody = (
+    listener: Server,
+    path: string,
+    { contentLength, sentBytes, timeoutMs = 2000 }: Record<string, number>
+  ) =>
+    new Promise<{ statusCode?: number; headers: IncomingHttpHeaders; body: string }>(
+      (resolve, reject) => {
+        const { port } = listener.address() as AddressInfo;
+        const req = request({
+          host: '127.0.0.1',
+          port,
+          path,
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': contentLength,
+            'osd-xsrf': 'true',
+          },
+        });
+        const timer = setTimeout(() => {
+          req.destroy();
+          reject(new Error(`no response before the whole body of ${path} was sent`));
+        }, timeoutMs);
+        req.on('response', (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => (body += chunk));
+          res.on('end', () => {
+            clearTimeout(timer);
+            req.destroy();
+            resolve({ statusCode: res.statusCode, headers: res.headers, body });
+          });
+        });
+        // The socket is closed by the server while the client still has data to send.
+        req.on('error', () => undefined);
+        req.write(Buffer.alloc(sentBytes, 'A'));
+      }
+    );
+
+  test('answers 404 with Connection: close before reading the body', async () => {
+    const { server: innerServer } = await server.setup(config);
+    await server.start(dynamicConfigService);
+
+    const response = await postPartialBody(innerServer.listener, '/no-such-route', {
+      contentLength: twoMiB,
+      sentBytes: 64 * 1024,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.headers.connection).toBe('close');
+    expect(JSON.parse(response.body)).toEqual({
+      statusCode: 404,
+      error: 'Not Found',
+      message: 'Not Found',
+    });
+  });
+
+  test('answers 404 with the same body to a GET', async () => {
+    const { server: innerServer } = await server.setup(config);
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener)
+      .get('/no-such-route')
+      .expect(404, { statusCode: 404, error: 'Not Found', message: 'Not Found' });
+  });
+
+  test('keeps registered routes working', async () => {
+    const { registerRouter, server: innerServer } = await server.setup(config);
+    const router = new Router('', logger, enhanceWithContext);
+    router.post(
+      { path: '/foo', validate: { body: schema.object({ a: schema.number() }) } },
+      (c, req, res) => res.ok({ body: req.body })
+    );
+    registerRouter(router);
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener).post('/foo').send({ a: 1 }).expect(200, { a: 1 });
+  });
+
+  test('keeps the payload limit of registered routes', async () => {
+    const { registerRouter, server: innerServer } = await server.setup(config);
+    const router = new Router('', logger, enhanceWithContext);
+    router.post({ path: '/foo', validate: { body: schema.any() } }, (c, req, res) => res.ok());
+    registerRouter(router);
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener)
+      .post('/foo')
+      .send({ a: 'A'.repeat(2048) })
+      .expect(413);
+  });
+
+  test('matches the path rewritten by an onPreRouting handler registered after setup', async () => {
+    const { registerRouter, registerOnPreRouting, server: innerServer } = await server.setup(
+      config
+    );
+    const router = new Router('', logger, enhanceWithContext);
+    router.post(
+      { path: '/foo', validate: { body: schema.object({ a: schema.number() }) } },
+      (c, req, res) => res.ok({ body: req.body })
+    );
+    registerRouter(router);
+    registerOnPreRouting((req, res, toolkit) =>
+      req.url.pathname === '/w/workspace-id/foo' ? toolkit.rewriteUrl('/foo') : toolkit.next()
+    );
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener)
+      .post('/w/workspace-id/foo')
+      .send({ a: 1 })
+      .expect(200, { a: 1 });
+  });
+
+  test('matches routes under a rewritten base path', async () => {
+    const { registerRouter, server: innerServer } = await server.setup({
+      ...config,
+      basePath: '/bar',
+      rewriteBasePath: true,
+    } as HttpConfig);
+    const router = new Router('', logger, enhanceWithContext);
+    router.post(
+      { path: '/foo', validate: { body: schema.object({ a: schema.number() }) } },
+      (c, req, res) => res.ok({ body: req.body })
+    );
+    registerRouter(router);
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener).post('/bar/foo').send({ a: 1 }).expect(200, { a: 1 });
+    await supertest(innerServer.listener).post('/bar/no-such-route').send({ a: 1 }).expect(404);
+  });
+
+  test('answers 400 to a malformed path', async () => {
+    const { registerRouter, server: innerServer } = await server.setup(config);
+    const router = new Router('', logger, enhanceWithContext);
+    router.get(
+      { path: '/{id}', validate: { params: schema.object({ id: schema.string() }) } },
+      (c, req, res) => res.ok()
+    );
+    registerRouter(router);
+    await server.start(dynamicConfigService);
+
+    await supertest(innerServer.listener).get('/%E0%A4%A').expect(400);
   });
 });

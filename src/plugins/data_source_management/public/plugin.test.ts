@@ -109,12 +109,38 @@ describe('#dataSourceManagement', () => {
     }).toThrow('cannot call `registerAuthenticationMethod` after data source management startup.');
   });
 
-  it('should register application in the management section', () => {
+  // Wazuh: without multiple data sources the page only offers direct query connections, which need
+  // the SQL plugin that the Wazuh indexer does not ship, so the app is not registered.
+  it('should not register the application when the feature flag is disabled', () => {
     const plugin = new DataSourceManagementPlugin(mockInitializerContext);
     const setupDeps: DataSourceManagementSetupDependencies = {
       management: coreSetup.management,
       indexPatternManagement: coreSetup.indexPatternManagement,
       dataSource: undefined, // Feature flag disabled
+    };
+    const registerApp = setupDeps.management.sections.section.opensearchDashboards
+      .registerApp as jest.Mock;
+    registerApp.mockClear();
+    coreSetup.chrome.navGroup.addNavLinksToGroup.mockClear();
+
+    plugin.setup(coreSetup, setupDeps);
+    expect(registerApp).not.toHaveBeenCalled();
+    expect(coreSetup.application.register).not.toHaveBeenCalled();
+    expect(coreSetup.chrome.navGroup.addNavLinksToGroup).not.toHaveBeenCalled();
+    expect(setupDeps.indexPatternManagement.columns.register).toHaveBeenCalled();
+  });
+
+  it('should register application in the management section', () => {
+    const plugin = new DataSourceManagementPlugin(mockInitializerContext);
+    const setupDeps: DataSourceManagementSetupDependencies = {
+      management: coreSetup.management,
+      indexPatternManagement: coreSetup.indexPatternManagement,
+      dataSource: {
+        awsSigV4AuthEnabled: true,
+        noAuthenticationTypeEnabled: true,
+        usernamePasswordAuthEnabled: true,
+        hideLocalCluster: false,
+      } as any,
     };
 
     plugin.setup(coreSetup, setupDeps);

@@ -28,6 +28,7 @@
  * under the License.
  */
 
+import Boom from '@hapi/boom';
 import { Server } from '@hapi/hapi';
 import HapiStaticFiles from '@hapi/inert';
 import uuid from 'uuid';
@@ -203,7 +204,6 @@ export class HttpServer {
             // validation applied in ./http_tools#getServerOptions
             // (All NP routes are already required to specify their own validation in order to access the payload)
             validate,
-            // @ts-expect-error Types are outdated and doesn't allow `payload.multipart` to be `true`
             payload: [allow, maxBytes, output, parse, timeout?.payload].some((x) => x !== undefined)
               ? {
                   allow,
@@ -222,6 +222,9 @@ export class HttpServer {
       }
     }
 
+    // Wazuh: registered in start(), after every plugin setup, so it runs after the onRequest
+    // URL rewrites (registerOnPreRouting) and sees the final path.
+    this.setupUnmatchedRouteRejection(this.server);
     await this.server.start();
     const serverPath =
       this.config && this.config.rewriteBasePath && this.config.basePath !== undefined
@@ -314,6 +317,23 @@ export class HttpServer {
         requestUuid: uuid.v4(),
       } as OpenSearchDashboardsRequestState;
       return responseToolkit.continue;
+    });
+  }
+
+  // Wazuh: hapi answers a request without a matching route through its special notFound route,
+  // which reads the whole body with no size limit and no authentication before the 404. Answer
+  // 404 from onRequest instead, before the body is read: hapi then sends `Connection: close`
+  // and the rest of the upload is discarded.
+  private setupUnmatchedRouteRejection(server: Server) {
+    server.ext('onRequest', (request, responseToolkit) => {
+      let route;
+      try {
+        route = server.match(request.method, request.path, request.info.hostname);
+      } catch {
+        // Malformed path: hapi answers it with 400 after routing.
+        return responseToolkit.continue;
+      }
+      return route ? responseToolkit.continue : Boom.notFound();
     });
   }
 

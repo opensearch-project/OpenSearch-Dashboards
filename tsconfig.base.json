@@ -13,6 +13,9 @@
       "fixtures/*": ["src/fixtures/*"],
       "@opensearch-project/opensearch": ["node_modules/@opensearch-project/opensearch/api/new"],
       "@opensearch-project/opensearch/lib/*": ["node_modules/@opensearch-project/opensearch/lib/*"],
+      // see typings/hapi_inert.d.ts and typings/hapi_h2o2.d.ts
+      "@hapi/inert": ["typings/hapi_inert.d.ts"],
+      "@hapi/h2o2": ["typings/hapi_h2o2.d.ts"]
     },
     // Support .tsx files and transform JSX into calls to React.createElement
     "jsx": "react",
@@ -55,12 +58,6 @@
     // Skip type checking of declaration files to avoid conflicts between different @types/react versions
     "skipLibCheck": true,
     // adding global typings
-    "types": [
-      "node",
-      "jest",
-      "react",
-      "flot",
-      "@testing-library/jest-dom",
-    ]
+    "types": ["node", "jest", "react", "flot", "@testing-library/jest-dom"]
   }
 }

@@ -148,6 +148,14 @@ export class DataSourceManagementPlugin
 
     this.featureFlagStatus = !!dataSource;
 
+    // Wazuh: without multiple data sources the page only offers direct query connections, which
+    // need the SQL plugin that the Wazuh indexer does not ship. Don't register the app at all, so
+    // Dashboards Management doesn't list a page that can only fail.
+    if (!this.featureFlagStatus) {
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
+      return undefined;
+    }
+
     opensearchDashboardsSection.registerApp({
       id: DSM_APP_ID,
       title: PLUGIN_NAME,
@@ -202,12 +210,6 @@ export class DataSourceManagementPlugin
         order: 100,
       },
     ]);
-
-    // when the feature flag is disabled, we don't need to register any of the mds components
-    if (!this.featureFlagStatus) {
-      // @ts-expect-error TS2322 TODO(ts-error): fixme
-      return undefined;
-    }
 
     const registerAuthenticationMethod = (authMethod: AuthenticationMethod) => {
       if (this.started) {
