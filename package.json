@@ -520,7 +520,7 @@
     "sinon": "^7.4.2",
     "strip-ansi": "^6.0.0",
     "stylelint": "^14.5.2",
-    "stylelint-config-standard-scss": "^3.0.0",
+    "stylelint-config-standard-scss": "^4.0.0",
     "supertest": "^6.3.3",
     "tape": "^5.11.0",
     "topojson-client": "3.0.0",
