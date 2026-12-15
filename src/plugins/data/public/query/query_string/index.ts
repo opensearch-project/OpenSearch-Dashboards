@@ -43,10 +43,9 @@ export type {
   BuiltInDatasetFeature,
   DatasetFeatureConfig,
   DatasetFeatureDeclaration,
-  DatasetFeatureDisplay,
+  DatasetFeatureException,
   DatasetFeatureId,
   DatasetFeatureSupport,
-  DatasetUnsupportedFeature,
   ResolvedDatasetFeatureSupport,
 } from './dataset_service';
 export {

@@ -105,12 +105,12 @@ export interface DatasetTypeConfig {
     /** Optional list of supported apps. If undefined, it will show up in all apps */
     supportedAppNames?: string[];
     /**
-     * Optional. The dashboard and visualization features that datasets of this type support:
-     * `{ supported: 'all' }` (optionally with `except`) or a list. Apps show the unsupported ones
-     * disabled, with the type's reason as a tooltip. When unset, every feature is supported. With
-     * a list, features added later aren't supported, so list every feature the type supports,
-     * including ones no app checks yet. Read it through `DatasetService.getFeatureSupport` or
-     * `getDatasetFeatureSupport`, not this field, so it can later depend on the dataset.
+     * Optional. The features that datasets of this type support: `{ supported: 'all' }` or a
+     * list, either optionally with `except` for the ones it doesn't, each with an optional reason.
+     * When unset, every feature is supported. With a list, features added later aren't supported,
+     * so list every feature the type supports, including ones no app checks yet. Read it through
+     * `DatasetService.getFeatureSupport` or `getDatasetFeatureSupport`, not this field, so it can
+     * later depend on the dataset.
      */
     features?: DatasetFeatureDeclaration;
   };

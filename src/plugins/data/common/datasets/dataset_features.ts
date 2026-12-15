@@ -6,83 +6,74 @@
 import { Dataset } from './types';
 
 /**
- * The dashboard and visualization features that OpenSearch Dashboards defines:
+ * The dashboard features that OpenSearch Dashboards defines. Each one is something a dataset
+ * type's panels may not be able to apply:
  *
  * - `dashboard.queryBar`: the dashboard query applies to the type's panels.
- * - `dashboard.filters`: the dashboard's filters apply to its panels, and its fields are offered
- *   in Add filter.
- * - `dashboard.clickToFilter`: a click on a value in one of its panels adds a filter.
- * - `dashboard.selectRange`: a selection in one of its panels sets the time range.
+ * - `dashboard.filters`: the dashboard's filters apply to its panels.
+ * - `dashboard.clickToFilter`: a click on a value in one of its panels adds a dashboard filter.
  * - `dashboard.variables`: dashboard variables apply to its panels.
- * - `visualization.transformations`: the Transformations of the visualization editors.
- * - `visualization.styleOptions`: the style options of the visualization editors, such as
- *   thresholds and value mappings.
  *
- * So far only `visualization.transformations` is checked, by Explore's visualization editors.
+ * Nothing checks them yet: dashboard panels report them next.
  */
 export type BuiltInDatasetFeature =
-  | 'dashboard.queryBar'
-  | 'dashboard.filters'
-  | 'dashboard.clickToFilter'
-  | 'dashboard.selectRange'
-  | 'dashboard.variables'
-  | 'visualization.transformations'
-  | 'visualization.styleOptions';
+  'dashboard.queryBar' | 'dashboard.filters' | 'dashboard.clickToFilter' | 'dashboard.variables';
 
 /**
  * A feature that a dataset type can declare support for in `DatasetTypeConfig.meta.features`.
  * Ids are dot-separated, so a declaration that names an id also covers the ids under it:
- * `visualization` covers `visualization.transformations`. Plugins name their own features
- * `<pluginId>.<feature>`, and register them with the dataset service for their titles and
- * default reasons.
+ * `dashboard` covers `dashboard.filters`. Plugins name their own features `<pluginId>.<feature>`,
+ * and register them with the dataset service for their titles and default reasons.
  */
 export type DatasetFeatureId = BuiltInDatasetFeature | (string & {});
 
-/**
- * How an unsupported feature is shown. `'disabled'`: shown disabled, with the reason as a tooltip.
- * `'hidden'` is reserved, so that a type can later hide a feature without a breaking change.
- */
-export type DatasetFeatureDisplay = 'disabled';
-
-/** How one unsupported feature is shown ({@link DatasetFeatureDeclaration.unsupported}). */
-export interface DatasetUnsupportedFeature {
-  /** Why the feature isn't supported, shown as its tooltip. Pass a translated string. */
+/** A feature a dataset type doesn't support ({@link DatasetFeatureDeclaration.except}). */
+export interface DatasetFeatureException {
+  /**
+   * Why the type doesn't support the feature, shown to users. Pass a translated string. Without
+   * one, the feature's registered default reason is shown.
+   */
   reason?: string;
-  /** Overrides {@link DatasetFeatureDeclaration.unsupportedDisplay} for this feature. */
-  display?: DatasetFeatureDisplay;
 }
 
 /**
- * The dashboard and visualization features a dataset type supports (`DatasetTypeConfig.meta
- * .features`). A type that doesn't declare it supports every feature.
+ * The features a dataset type supports (`DatasetTypeConfig.meta.features`). A type that doesn't
+ * declare it supports every feature.
  *
- * - `supported: 'all'`: every feature, including features added later. `except` lists the ones
- *   it doesn't support.
- * - `supported: [...]`: only the listed features (and the ones under them), minus `except`.
- *   Features added later aren't supported, so list every feature the type supports, including the
- *   ones no app checks yet: an unlisted feature is disabled as soon as an app checks it.
+ * A feature is unsupported when `supported` doesn't cover it, or when a key of `except` covers
+ * it. For example:
+ *
+ * ```ts
+ * features: {
+ *   supported: 'all',
+ *   except: {
+ *     'dashboard.filters': { reason: "Panels on this source don't apply dashboard filters." },
+ *     'dashboard.clickToFilter': {},
+ *   },
+ * }
+ * ```
  */
 export interface DatasetFeatureDeclaration {
-  /** `'all'`, or the features the type supports. */
-  supported: 'all' | DatasetFeatureId[];
-  /** Features the type doesn't support, even where `supported` covers them. */
-  except?: DatasetFeatureId[];
-  /** How the type's unsupported features are shown. Defaults to `'disabled'`. */
-  unsupportedDisplay?: DatasetFeatureDisplay;
   /**
-   * The reason and display of unsupported features, keyed by feature id. A key also applies to
-   * the features under it; the most specific key wins.
+   * `'all'`: every feature, including features added later. A list: only the listed features
+   * (and the ones under them), so features added later stay unsupported until the type lists
+   * them.
    */
-  unsupported?: { [featureId: string]: DatasetUnsupportedFeature | undefined };
+  supported: 'all' | DatasetFeatureId[];
+  /**
+   * The features the type doesn't support, even where `supported` covers them, keyed by feature
+   * id, each with an optional reason. A key also covers the features under it, and the most
+   * specific key gives the reason. With a list, a key can also give the reason for a feature the
+   * list leaves out.
+   */
+  except?: { [featureId: string]: DatasetFeatureException };
 }
 
-/** Whether a dataset supports a feature, and how to show it if not. */
+/** Whether a dataset supports a feature, and if not, why. */
 export type DatasetFeatureSupport =
   | { supported: true }
   | {
       supported: false;
-      /** How to show the feature. */
-      display: DatasetFeatureDisplay;
       /** Why the feature isn't supported, if the type gave a reason. */
       reason?: string;
     };
@@ -92,7 +83,7 @@ export type DatasetFeatureSupport =
  * feature's default (`DatasetService.getFeatureSupport`).
  */
 export type ResolvedDatasetFeatureSupport =
-  { supported: true } | { supported: false; display: DatasetFeatureDisplay; reason: string };
+  { supported: true } | { supported: false; reason: string };
 
 /** A feature's title and default reason (`DatasetService.registerFeature`). */
 export interface DatasetFeatureConfig {
@@ -100,8 +91,8 @@ export interface DatasetFeatureConfig {
   /** The feature's name, for lists. */
   title: string;
   /**
-   * The tooltip of the feature when a type doesn't support it and gives no reason. Also used for
-   * the features under it that have no reason of their own.
+   * The reason shown when a type doesn't support the feature and gives no reason. Also used for
+   * the features under it that have no default reason of their own.
    */
   defaultReason?: string;
 }
@@ -110,18 +101,25 @@ export interface DatasetFeatureConfig {
 export const datasetFeatureCovers = (entry: string, featureId: string): boolean =>
   featureId === entry || featureId.startsWith(`${entry}.`);
 
-/** The value of the most specific key of `entries` that covers `featureId`. */
-const findDatasetFeatureEntry = <T>(
-  entries: { [featureId: string]: T | undefined } | undefined,
+/**
+ * The key of `entries` that covers `featureId` most specifically, if any. A key set to `undefined`
+ * or `null` doesn't count.
+ */
+const findDatasetFeatureKey = (
+  entries: { [featureId: string]: unknown } | undefined,
   featureId: string
-): T | undefined => {
+): string | undefined => {
   let bestKey: string | undefined;
-  for (const key of Object.keys(entries ?? {})) {
-    if (datasetFeatureCovers(key, featureId) && (!bestKey || key.length > bestKey.length)) {
+  for (const [key, value] of Object.entries(entries ?? {})) {
+    if (
+      value != null &&
+      datasetFeatureCovers(key, featureId) &&
+      (!bestKey || key.length > bestKey.length)
+    ) {
       bestKey = key;
     }
   }
-  return bestKey === undefined ? undefined : entries?.[bestKey];
+  return bestKey;
 };
 
 const coversAny = (entries: unknown, featureId: string): boolean =>
@@ -134,21 +132,17 @@ const getDeclaredSupport = (
   featureId: string
 ): DatasetFeatureSupport | undefined => {
   if (!declaration) return undefined;
+  const exceptKey = findDatasetFeatureKey(declaration.except, featureId);
   const listed = declaration.supported === 'all' || coversAny(declaration.supported, featureId);
-  if (listed && !coversAny(declaration.except, featureId)) return { supported: true };
-  const unsupported = findDatasetFeatureEntry(declaration.unsupported, featureId);
-  return {
-    supported: false,
-    display: unsupported?.display ?? declaration.unsupportedDisplay ?? 'disabled',
-    ...(unsupported?.reason ? { reason: unsupported.reason } : {}),
-  };
+  if (listed && exceptKey === undefined) return { supported: true };
+  const reason = exceptKey === undefined ? undefined : declaration.except?.[exceptKey]?.reason;
+  return { supported: false, ...(reason ? { reason } : {}) };
 };
 
 /**
- * Whether a dataset supports a dashboard or visualization feature, and how to show the feature if
- * not. Each source answers in turn, and the first answer wins: the dataset's own capabilities
- * (not read yet), then its type's `meta.features`, then "supported". So a type that declares no
- * features supports every feature.
+ * Whether a dataset supports a feature, and if not, why. Each source answers in turn, and the
+ * first answer wins: the dataset's own capabilities (not read yet), then its type's
+ * `meta.features`, then "supported". So a type that declares no features supports every feature.
  *
  * Apps read support through this function, or through `DatasetService.getFeatureSupport`, which
  * also fills in the default reason, rather than the meta field, so that it can later depend on the
