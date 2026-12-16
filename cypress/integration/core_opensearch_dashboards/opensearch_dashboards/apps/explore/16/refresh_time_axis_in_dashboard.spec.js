@@ -16,9 +16,9 @@ import {
 const workspaceName = getRandomizedWorkspaceName();
 const datasetId = getRandomizedDatasetId();
 
-// A relative range that covers the test data (2020 to 2023). Its end, "now", is what a
-// refresh has to move forward.
-const RELATIVE_TIME = '(from:now-7y,to:now)';
+// Starts at the first day of the test data (2020 to 2023) so the data stays in range as time
+// passes. The end, "now", is relative: it is what a refresh has to move forward.
+const TIME_RANGE = "(from:'2020-01-01T00:00:00.000Z',to:now)";
 
 /**
  * Reads the x-axis max of the first Explore chart on the page from the ECharts spec that
@@ -93,8 +93,8 @@ export const runRefreshTimeAxisInDashboardTests = () => {
     it('moves the time axis forward when the dashboard is refreshed with a relative time range', () => {
       createLineChartOnNewDashboard('Refresh Time Axis Dashboard', 'Refresh Time Axis Line').then(
         (href) => {
-          // Open the dashboard with a relative time range instead of the absolute one Explore used.
-          const dashboardUrl = `${href.split('?')[0]}?_g=(filters:!(),time:${RELATIVE_TIME})`;
+          // Open the dashboard with a range ending at "now", not the absolute one Explore used.
+          const dashboardUrl = `${href.split('?')[0]}?_g=(filters:!(),time:${TIME_RANGE})`;
           cy.visit(dashboardUrl);
         }
       );
