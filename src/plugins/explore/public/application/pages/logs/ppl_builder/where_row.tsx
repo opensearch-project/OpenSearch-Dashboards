@@ -542,13 +542,21 @@ const ChipValues: React.FC<{
     );
   }
 
-  if (arity === 'one' && (typedOnly || !fieldSuggestsValues(fieldType))) {
+  // A pattern is typed: a suggested value is text, and would go in as a regex unescaped.
+  const isPattern = filter.operator === 'matches';
+  if (arity === 'one' && (typedOnly || isPattern || !fieldSuggestsValues(fieldType))) {
     return (
       <ChipTextInput
         value={filter.values[0] ?? ''}
-        placeholder={i18n.translate('explore.pplBuilder.filterValuePlaceholder', {
-          defaultMessage: 'value',
-        })}
+        placeholder={
+          isPattern
+            ? i18n.translate('explore.pplBuilder.filterPatternPlaceholder', {
+                defaultMessage: 'pattern',
+              })
+            : i18n.translate('explore.pplBuilder.filterValuePlaceholder', {
+                defaultMessage: 'value',
+              })
+        }
         ariaLabel={valueForLabel(filter.field)}
         inputMode={inputMode}
         onChange={(v) => onChange([v])}
@@ -708,7 +716,11 @@ const WhereChip: React.FC<{
     });
   };
   const setOperator = (operator: WhereOperator) => {
-    const values = operatorArity(operator) === operatorArity(filter.operator) ? filter.values : [];
+    // A value and a pattern don't mean the same (`a.b`), so switching between them starts empty.
+    const sameKind =
+      operatorArity(operator) === operatorArity(filter.operator) &&
+      (operator === 'matches') === (filter.operator === 'matches');
+    const values = sameKind ? filter.values : [];
     dispatch({ type: 'SET_FILTER', index, filter: { operator, values } });
   };
   const setValues = (values: string[]) =>
