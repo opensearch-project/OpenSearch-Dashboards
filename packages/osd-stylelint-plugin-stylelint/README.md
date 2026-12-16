@@ -2,7 +2,7 @@
 
 This package contains custom Stylelint rules used for OpenSearch Dashboards development. Rules are defined in `src/rules` and are the actual logic of the custom rules which are built around parsing a JSON config file passed in and applying the rules defined within there.
 
-This package can work with `@osd/stylelint-config` which houses the JSON config files to be passed into this plugin. The goal being to seperate out OUI compliance rules which can be modified by anyone versus the actual OUI compliance engine which should be only modified by developers.
+This package can work with `@osd/stylelint-config` which houses the JSON config files to be passed into this plugin. The goal being to separate out OUI compliance rules which can be modified by anyone versus the actual OUI compliance engine which should be only modified by developers.
 
 ## Audit styles that are related to custom rules
 
