@@ -76,32 +76,61 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/bucket_tra
     });
 
     describe('static', () => {
-      test('should return a script with a double value when using decimals', () => {
-        expect(bucketTransform.static({ value: '421.12' })).toHaveProperty(
-          'bucket_script.script.source',
-          '421.12'
+      // Previously the value was written into a Painless script (`421.12` or
+      // `1234567890123L`). It is now passed as a param to an expression script.
+      const staticScript = (value) => ({
+        bucket_script: {
+          buckets_path: { count: '_count' },
+          script: {
+            source: 'value + 0 * count',
+            lang: 'expression',
+            params: { value },
+          },
+          gap_policy: 'skip',
+        },
+      });
+
+      test('should pass decimal values as a param', () => {
+        expect(bucketTransform.static({ value: '421.12' })).toEqual(staticScript(421.12));
+      });
+
+      test('should pass integer values as a param', () => {
+        expect(bucketTransform.static({ value: '1234567890123' })).toEqual(
+          staticScript(1234567890123)
         );
       });
 
-      test('should return a long script for integer values', () => {
-        expect(bucketTransform.static({ value: '1234567890123' })).toHaveProperty(
-          'bucket_script.script.source',
-          '1234567890123L'
+      test('should pass exponential values as a param', () => {
+        expect(bucketTransform.static({ value: '123123123e12' })).toEqual(
+          staticScript(123123123e12)
         );
       });
 
-      test('should not return a long script for exponential values', () => {
-        expect(bucketTransform.static({ value: '123123123e12' })).toHaveProperty(
-          'bucket_script.script.source',
-          '123123123e12'
+      test('should pass very large decimals as a param', () => {
+        expect(bucketTransform.static({ value: '1234178312312381273123123.11123' })).toEqual(
+          staticScript(1234178312312381273123123.11123)
         );
       });
 
-      test('should return decimal scripts for very large decimals', () => {
-        expect(bucketTransform.static({ value: '1234178312312381273123123.11123' })).toHaveProperty(
-          'bucket_script.script.source',
-          '1234178312312381273123123.11123'
+      test('should pass negative values as a param', () => {
+        expect(bucketTransform.static({ value: '-5' })).toEqual(staticScript(-5));
+      });
+
+      test('should never write the value into the script source', () => {
+        const run = () => bucketTransform.static({ value: '1; Math.random()' });
+        expect(run).toThrow(
+          new Error('Static value must be a finite number, got 1; Math.random()')
         );
+      });
+
+      test('throws error for blank or non finite values', () => {
+        expect(() => bucketTransform.static({ value: ' ' })).toThrow();
+        expect(() => bucketTransform.static({ value: 'abc' })).toThrow();
+        expect(() => bucketTransform.static({ value: '1e999' })).toThrow();
+      });
+
+      test('throws error if value is missing', () => {
+        expect(() => bucketTransform.static({})).toThrow(new Error('Metric missing value'));
       });
     });
   });
@@ -464,8 +493,8 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/bucket_tra
             },
             gap_policy: 'skip',
             script: {
-              source: 'params.value > 0.0 ? params.value : 0.0',
-              lang: 'painless',
+              source: 'value > 0 ? value : 0',
+              lang: 'expression',
             },
           },
         });

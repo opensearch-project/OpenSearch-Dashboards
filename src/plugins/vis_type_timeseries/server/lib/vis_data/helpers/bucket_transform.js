@@ -90,14 +90,25 @@ export const bucketTransform = {
   },
   static: (bucket) => {
     checkMetric(bucket, ['value']);
-    // Anything containing a decimal point or an exponent is considered decimal value
-    const isDecimalValue = Boolean(bucket.value.match(/[.e]/i));
+    const value = String(bucket.value).trim() === '' ? NaN : Number(bucket.value);
+    if (!Number.isFinite(value)) {
+      throw new Error(
+        i18n.translate('visTypeTimeseries.staticValueInvalidErrorMessage', {
+          defaultMessage: 'Static value must be a finite number, got {value}',
+          values: { value: bucket.value },
+        })
+      );
+    }
     return {
       bucket_script: {
         buckets_path: { count: '_count' },
         script: {
-          source: isDecimalValue ? bucket.value : `${bucket.value}L`,
-          lang: 'painless',
+          // The value is passed as a parameter rather than being written into the
+          // script source. Expression scripts require every variable they receive
+          // to be referenced, so the (always finite) doc count is multiplied by 0.
+          source: 'value + 0 * count',
+          lang: 'expression',
+          params: { value },
         },
         gap_policy: 'skip',
       },
@@ -253,8 +264,8 @@ export const bucketTransform = {
           value: getBucketsPath(bucket.field, metrics),
         },
         script: {
-          source: 'params.value > 0.0 ? params.value : 0.0',
-          lang: 'painless',
+          source: 'value > 0 ? value : 0',
+          lang: 'expression',
         },
         gap_policy: 'skip', // seems sane
       },
