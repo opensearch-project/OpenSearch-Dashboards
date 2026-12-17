@@ -72,7 +72,7 @@ describe('opensearchDashboards cli', function () {
         const archive = path.resolve(repliesPath, 'test_plugin.zip');
         await extractArchive(archive, tempPath, 'opensearch-dashboards/test-plugin');
 
-        expect(globSync('**/*', { cwd: tempPath }).sort()).toMatchInlineSnapshot(`
+        expect(globSync('**/*', { cwd: tempPath, posix: true }).sort()).toMatchInlineSnapshot(`
           Array [
             "bin",
             "bin/executable",

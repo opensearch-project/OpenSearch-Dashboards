@@ -28,7 +28,7 @@
  * under the License.
  */
 
-import { createFailError } from '@osd/dev-utils';
+import { createFailError, REPO_ROOT } from '@osd/dev-utils';
 import { ListrContext } from '.';
 import { I18nConfig, matchEntriesWithExctractors, normalizePath, readFileAsync } from '..';
 
@@ -49,18 +49,24 @@ export async function extractUntrackedMessagesTask({
 }) {
   const inputPaths = Array.isArray(path) ? path : [path || './'];
   const availablePaths = Object.values(config.paths).flat();
-  const ignore = availablePaths.concat([
-    '**/build/**',
-    '**/__fixtures__/**',
-    '**/packages/osd-i18n/**',
-    '**/packages/osd-plugin-generator/template/**',
-    '**/target/**',
-    '**/test/**',
-    '**/scripts/**',
-    '**/src/dev/**',
-    '**/target/**',
-    '**/dist/**',
-  ]);
+  // glob >= 9 matches ignore patterns relative to `cwd` (the input path), so anchor them to the
+  // repo root, otherwise patterns like `**/packages/osd-i18n/**` never match when cwd is `packages`.
+  // Glob patterns need forward slashes, `\` would be treated as an escape character on Windows.
+  const repoRoot = REPO_ROOT.replaceAll('\\', '/');
+  const ignore = availablePaths
+    .concat([
+      '**/build/**',
+      '**/__fixtures__/**',
+      '**/packages/osd-i18n/**',
+      '**/packages/osd-plugin-generator/template/**',
+      '**/target/**',
+      '**/test/**',
+      '**/scripts/**',
+      '**/src/dev/**',
+      '**/target/**',
+      '**/dist/**',
+    ])
+    .map((pattern) => `${repoRoot}/${pattern}`);
   for (const inputPath of inputPaths) {
     const categorizedEntries = await matchEntriesWithExctractors(inputPath, {
       additionalIgnore: ignore,
