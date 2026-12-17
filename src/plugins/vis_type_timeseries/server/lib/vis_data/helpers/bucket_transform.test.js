@@ -116,17 +116,26 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/bucket_tra
         expect(bucketTransform.static({ value: '-5' })).toEqual(staticScript(-5));
       });
 
-      test('should never write the value into the script source', () => {
-        const run = () => bucketTransform.static({ value: '1; Math.random()' });
-        expect(run).toThrow(
-          new Error('Static value must be a finite number, got 1; Math.random()')
-        );
+      test('plain numbers are passed as a parameter, never written into the script source', () => {
+        const script = bucketTransform.static({ value: '42' }).bucket_script.script;
+        expect(script.lang).toBe('expression');
+        expect(script.source).not.toContain('42');
+        expect(script.params).toEqual({ value: 42 });
       });
 
-      test('throws error for blank or non finite values', () => {
-        expect(() => bucketTransform.static({ value: ' ' })).toThrow();
-        expect(() => bucketTransform.static({ value: 'abc' })).toThrow();
-        expect(() => bucketTransform.static({ value: '1e999' })).toThrow();
+      test('keeps the previous Painless script for values that are not plain numbers', () => {
+        // e.g. hand-edited or imported visualizations; same output as before this change
+        const painless = (source) => ({
+          bucket_script: {
+            buckets_path: { count: '_count' },
+            script: { source, lang: 'painless' },
+            gap_policy: 'skip',
+          },
+        });
+        expect(bucketTransform.static({ value: '60*60' })).toEqual(painless('60*60L'));
+        expect(bucketTransform.static({ value: '5.5f' })).toEqual(painless('5.5f'));
+        expect(bucketTransform.static({ value: '1e999' })).toEqual(painless('1e999'));
+        expect(bucketTransform.static({ value: ' ' })).toEqual(painless(' L'));
       });
 
       test('throws error if value is missing', () => {

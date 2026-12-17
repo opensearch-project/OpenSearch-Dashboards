@@ -91,24 +91,33 @@ export const bucketTransform = {
   static: (bucket) => {
     checkMetric(bucket, ['value']);
     const value = String(bucket.value).trim() === '' ? NaN : Number(bucket.value);
-    if (!Number.isFinite(value)) {
-      throw new Error(
-        i18n.translate('visTypeTimeseries.staticValueInvalidErrorMessage', {
-          defaultMessage: 'Static value must be a finite number, got {value}',
-          values: { value: bucket.value },
-        })
-      );
+    if (Number.isFinite(value)) {
+      return {
+        bucket_script: {
+          buckets_path: { count: '_count' },
+          script: {
+            // The value is passed as a parameter rather than being written into the
+            // script source. Expression scripts require every variable they receive
+            // to be referenced, so the (always finite) doc count is multiplied by 0.
+            source: 'value + 0 * count',
+            lang: 'expression',
+            params: { value },
+          },
+          gap_policy: 'skip',
+        },
+      };
     }
+    // Not a plain number, which the number input can't produce but a hand-edited or
+    // imported visualization can (e.g. "60*60"). Keep the previous Painless behaviour
+    // so such visualizations still render.
+    // Anything containing a decimal point or an exponent is considered decimal value
+    const isDecimalValue = Boolean(String(bucket.value).match(/[.e]/i));
     return {
       bucket_script: {
         buckets_path: { count: '_count' },
         script: {
-          // The value is passed as a parameter rather than being written into the
-          // script source. Expression scripts require every variable they receive
-          // to be referenced, so the (always finite) doc count is multiplied by 0.
-          source: 'value + 0 * count',
-          lang: 'expression',
-          params: { value },
+          source: isDecimalValue ? bucket.value : `${bucket.value}L`,
+          lang: 'painless',
         },
         gap_policy: 'skip',
       },
