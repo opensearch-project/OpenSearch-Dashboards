@@ -36,7 +36,7 @@ import { glob } from 'glob';
 
 export async function getBundledNotices(packageDirectory) {
   const pattern = resolve(packageDirectory, '*{LICENSE,NOTICE}*');
-  const paths = await glob(pattern);
+  const paths = await glob(pattern, { windowsPathsNoEscape: true });
   return Promise.all(
     paths.map(async (path) => ({
       path,

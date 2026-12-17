@@ -40,20 +40,23 @@ export default function (directory) {
 
   // Get a list of all files and use the filename as the object key
   const files = _.map(
-    globSync(path.resolve(__dirname, '../' + directory + '/*.js')).filter(
-      (filename) => !filename.includes('.test')
-    ),
+    globSync(path.resolve(__dirname, '../' + directory + '/*.js'), {
+      windowsPathsNoEscape: true,
+    }).filter((filename) => !filename.includes('.test')),
     function (file) {
-      const name = file.substring(file.lastIndexOf('/') + 1, file.lastIndexOf('.'));
+      const name = path.basename(file, path.extname(file));
       return getTuple(directory, name);
     }
   );
 
   // Get a list of all directories with an index.js, use the directory name as the key in the object
-  const directories = _.chain(globSync(path.resolve(__dirname, '../' + directory + '/*/index.js')))
+  const directories = _.chain(
+    globSync(path.resolve(__dirname, '../' + directory + '/*/index.js'), {
+      windowsPathsNoEscape: true,
+    })
+  )
     .map(function (file) {
-      const parts = file.split('/');
-      const name = parts[parts.length - 2];
+      const name = path.basename(path.dirname(file));
       return getTuple(directory, name);
     })
     .value();

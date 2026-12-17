@@ -98,6 +98,9 @@ function packagesFromGlobPattern({ pattern, rootPath }: { pattern: string; rootP
     // Do not match ** against multiple filenames
     // (This is only specified because we currently don't have a need for it.)
     noglobstar: true,
+
+    // The pattern is built with path.join, which uses backslashes on Windows
+    windowsPathsNoEscape: true,
   };
 
   // glob v14 does not sort results, so sort for deterministic ordering

@@ -45,7 +45,7 @@ exports.findMostRecentlyChanged = function findMostRecentlyChanged(pattern) {
 
   const ctime = (path) => fs.statSync(path).ctime.getTime();
 
-  return globSync(pattern)
+  return globSync(pattern, { windowsPathsNoEscape: true })
     .sort((a, b) => ctime(a) - ctime(b))
     .pop();
 };

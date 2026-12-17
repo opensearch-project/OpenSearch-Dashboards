@@ -121,8 +121,12 @@ export class SpecDefinitionsService {
   }
 
   private loadJSONSpecInDir(dirname: string) {
-    const generatedFiles = globSync(join(dirname, 'generated', '*.json'));
-    const overrideFiles = globSync(join(dirname, 'overrides', '*.json'));
+    const generatedFiles = globSync(join(dirname, 'generated', '*.json'), {
+      windowsPathsNoEscape: true,
+    });
+    const overrideFiles = globSync(join(dirname, 'overrides', '*.json'), {
+      windowsPathsNoEscape: true,
+    });
 
     return generatedFiles.reduce((acc, file) => {
       const overrideFile = overrideFiles.find((f) => basename(f) === basename(file));
