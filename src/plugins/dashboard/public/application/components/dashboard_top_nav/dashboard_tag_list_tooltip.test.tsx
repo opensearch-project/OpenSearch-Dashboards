@@ -26,9 +26,9 @@ describe('DashboardTagListTooltip', () => {
       component.find('[data-test-subj="dashboardTagListTooltip"]').first().prop('style')
     ).toEqual(
       expect.objectContaining({
-        minWidth: 240,
-        minHeight: 48,
-        paddingTop: 8,
+        minWidth: 36,
+        minHeight: 24,
+        paddingTop: 4,
       })
     );
   });

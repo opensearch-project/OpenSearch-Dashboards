@@ -9,24 +9,12 @@
  * GitHub history for details.
  */
 
-jest.mock(
-  'lodash',
-  () => ({
-    ...jest.requireActual('lodash'),
-    debounce: (func: (...args: any[]) => any) => {
-      const debounced = (...args: any[]) => func(...args);
-      debounced.cancel = jest.fn();
-      return debounced;
-    },
-  }),
-  { virtual: true }
-);
-
 import { act } from 'react';
 import { shallow } from 'enzyme';
 import { TableListView, TableListViewProps } from './table_list_view';
 
-const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
+// Fetches are debounced by 300ms; advance past it (and flush resolved promises).
+const flushDebouncedFetch = () => jest.advanceTimersByTimeAsync(300);
 
 const createDeferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -54,6 +42,14 @@ const createProps = (
 });
 
 describe('TableListView', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('ignores results fetched for an older refresh key', async () => {
     const first = createDeferred<{ total: number; hits: any[] }>();
     const second = createDeferred<{ total: number; hits: any[] }>();
@@ -65,22 +61,30 @@ describe('TableListView', () => {
     const component = shallow(<TableListView {...createProps(findItems, 'initial')} />);
 
     await act(async () => {
-      await flushPromises();
+      await flushDebouncedFetch();
     });
 
-    component.setProps({ refreshKey: 'tag-a' });
-    component.setProps({ refreshKey: 'tag-b' });
+    // Let each refresh key's debounced fetch fire so both requests are in flight.
+    await act(async () => {
+      component.setProps({ refreshKey: 'tag-a' });
+      await flushDebouncedFetch();
+    });
+    await act(async () => {
+      component.setProps({ refreshKey: 'tag-b' });
+      await flushDebouncedFetch();
+    });
+    expect(findItems).toHaveBeenCalledTimes(3);
 
     await act(async () => {
       second.resolve({ total: 1, hits: [{ id: 'b', title: 'B' }] });
-      await flushPromises();
+      await flushDebouncedFetch();
     });
     component.update();
     expect(component.state('items')).toEqual([{ id: 'b', title: 'B' }]);
 
     await act(async () => {
       first.resolve({ total: 1, hits: [{ id: 'a', title: 'A' }] });
-      await flushPromises();
+      await flushDebouncedFetch();
     });
     component.update();
     expect(component.state('items')).toEqual([{ id: 'b', title: 'B' }]);

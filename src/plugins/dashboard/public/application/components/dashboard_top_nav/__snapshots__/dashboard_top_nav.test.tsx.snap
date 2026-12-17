@@ -1002,6 +1002,7 @@ exports[`Dashboard top nav render in embed mode 1`] = `
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {
@@ -2251,6 +2252,7 @@ exports[`Dashboard top nav render in embed mode, and force hide filter bar 1`] =
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {
@@ -3500,6 +3502,7 @@ exports[`Dashboard top nav render in embed mode, components can be forced show b
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {
@@ -4749,6 +4752,7 @@ exports[`Dashboard top nav render in full screen mode with appended URL param bu
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {
@@ -5998,6 +6002,7 @@ exports[`Dashboard top nav render in full screen mode, no componenets should be 
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {
@@ -7247,6 +7252,7 @@ exports[`Dashboard top nav render with all components 1`] = `
                 "findAnnotations": [MockFunction],
                 "getAnnotationsForObject": [MockFunction],
                 "removeAnnotationFromObject": [MockFunction],
+                "setAnnotationsForObject": [MockFunction],
                 "updateAnnotation": [MockFunction],
               },
               "client": Object {

@@ -143,7 +143,7 @@ function getLegacySaveConfig(action: NavAction) {
 function getLegacyTagsConfig(action: NavAction, tooltip?: ReactNode) {
   return {
     id: 'tags',
-    label: i18n.translate('dashboard.topNav.tagsButtonAriaLabel', {
+    label: i18n.translate('dashboard.topNav.tagsButtonLabel', {
       defaultMessage: 'tags',
     }),
     description: i18n.translate('dashboard.topNav.tagsConfigDescription', {

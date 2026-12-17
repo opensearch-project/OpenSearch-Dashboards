@@ -49,6 +49,7 @@
     "regionMap": "plugins/region_map",
     "savedObjects": "plugins/saved_objects",
     "savedObjectsManagement": "plugins/saved_objects_management",
+    "savedObjectTags": "plugins/saved_object_tags",
     "security": "plugins/security_oss",
     "server": "legacy/server",
     "share": "plugins/share",

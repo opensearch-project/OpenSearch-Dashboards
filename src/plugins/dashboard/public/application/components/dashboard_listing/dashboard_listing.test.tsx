@@ -79,7 +79,24 @@ function wrapDashboardListingInContext(mockServices: any) {
   );
 }
 
+// TableListView debounces fetches. The module-level lodash mock is not reliable when other
+// suites have already loaded TableListView in the same Jest worker (e.g. `--runInBand` in CI),
+// so step past the real debounce with fake timers instead of relying on that mock. This must run
+// in its own act() so React has already flushed the mount/click that schedules the fetch.
+const flushDebouncedFetch = () =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(300);
+  });
+
 describe('dashboard tags', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('adds the selected tag as a saved object reference filter', async () => {
     const mockServices = createDashboardServicesMock();
     mockServices.savedObjectsClient.find.mockResolvedValue({
@@ -112,14 +129,14 @@ describe('dashboard tags', () => {
     let component: ReturnType<typeof mount>;
     await act(async () => {
       component = mount(wrapDashboardListingInContext(mockServices));
-      await new Promise((resolve) => setImmediate(resolve));
     });
+    await flushDebouncedFetch();
     component.update();
 
-    await act(async () => {
+    act(() => {
       component.find('[data-test-subj="selectProductionTag"]').simulate('click');
-      await new Promise((resolve) => setImmediate(resolve));
     });
+    await flushDebouncedFetch();
     component.update();
 
     expect(mockServices.savedObjectsClient.find).toHaveBeenLastCalledWith(
@@ -164,8 +181,8 @@ describe('dashboard tags', () => {
     let component: ReturnType<typeof mount>;
     await act(async () => {
       component = mount(wrapDashboardListingInContext(mockServices));
-      await new Promise((resolve) => setImmediate(resolve));
     });
+    await flushDebouncedFetch();
     component.update();
 
     const columns = component.find(TableListView).prop('tableColumns') as any[];
@@ -203,8 +220,8 @@ describe('dashboard tags', () => {
     let component: ReturnType<typeof mount>;
     await act(async () => {
       component = mount(wrapDashboardListingInContext(mockServices));
-      await new Promise((resolve) => setImmediate(resolve));
     });
+    await flushDebouncedFetch();
     component.update();
 
     const tableListView = component.find(TableListView);
