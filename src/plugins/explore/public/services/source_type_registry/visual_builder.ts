@@ -17,6 +17,7 @@ import type {
   WhereOperator,
 } from '../../application/pages/logs/ppl_builder/types';
 import type { ScalarFnCategory } from '../../application/pages/logs/ppl_builder/operations';
+import type { BuilderProfile } from '../../../common/query_builder/profile_types';
 
 /**
  * What the visual builder's rows hold: the "Search for" text, the filters, the aggregations, their
@@ -90,6 +91,14 @@ export interface SourceTypeVisualBuilder {
     getFieldType?: VisualBuilderFieldTypeResolver
   ) => string | null;
   /**
+   * Several filters as one condition (PPL's `a AND b`), for a quick filter's tooltip; null when
+   * none is finished. Leave it out to show each filter's `filterText` on a line of its own.
+   */
+  filtersText?: (
+    filters: VisualBuilderFilter[],
+    getFieldType?: VisualBuilderFieldTypeResolver
+  ) => string | null;
+  /**
    * A time bucket as it appears in the query (PPL's `span(@timestamp, 1h)`), for its tooltip. Null,
    * or leaving it out, describes the bucket in words instead (`@timestamp in 1h buckets`).
    */
@@ -100,7 +109,9 @@ export interface SourceTypeVisualBuilder {
    */
   aggregations?: VisualBuilderAggregationFunction[];
   /**
-   * Filter operators the language supports. Defaults to all of them. A new filter, and a filter
+   * Filter operators the language supports. Defaults to all of them except the opt-in ones
+   * (`matches`, a pattern in the language's own regex dialect), which only a language that lists
+   * them offers. A new filter, and a filter
    * whose field changes, starts with `is` when it's listed (and fits the field's type), else with
    * the first that fits.
    */
@@ -122,4 +133,11 @@ export interface SourceTypeVisualBuilder {
    * query's dataset, and adds the fields the dataset doesn't already have.
    */
   getFields?: (dataset: Dataset) => Promise<VisualBuilderField[]>;
+  /**
+   * How the builder is curated for this source's data: its quick filters, measures, search
+   * placeholder, field labels. Leave it unset to keep the page's own profile (Logs, Traces); null
+   * gives the builder no curated controls at all. The page's profiles are written for OpenSearch
+   * field names and PPL, so a source with its own language should usually set one, or null.
+   */
+  profile?: BuilderProfile | null;
 }

@@ -278,7 +278,8 @@ describe('BottomRightContainer', () => {
         fireEvent.click(screen.getByText('Refresh'));
         expect(onEditorRunActionCreator).toHaveBeenCalledWith(
           expect.objectContaining({ data: expect.anything() }),
-          'source = logs | head 5'
+          'source = logs | head 5',
+          { foldBuilder: true }
         );
         expect(executeQueries).not.toHaveBeenCalled();
       });
@@ -316,7 +317,8 @@ describe('BottomRightContainer', () => {
           fireEvent.click(screen.getByText('Source update'));
           expect(onEditorRunActionCreator).toHaveBeenCalledWith(
             expect.objectContaining({ data: expect.anything() }),
-            'source = logs | head 5'
+            'source = logs | head 5',
+            { foldBuilder: true }
           );
           expect(executeQueries).not.toHaveBeenCalled();
         } finally {

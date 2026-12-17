@@ -283,6 +283,90 @@ describe('VisualizationRender', () => {
     expect(parseSpy).toHaveBeenCalledWith('now', { roundUp: true });
   });
 
+  describe('relative time range on refresh', () => {
+    const lastRenderedTimeRange = () => {
+      const calls = mockRender.mock.calls as unknown as Array<
+        [{ timeRange: { from: string; to: string } }]
+      >;
+      const range = calls[calls.length - 1][0].timeRange;
+      return { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() };
+    };
+
+    let nowSpy: jest.SpyInstance<number, []>;
+
+    beforeEach(() => {
+      nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-14T20:10:00.000Z'));
+    });
+
+    afterEach(() => {
+      nowSpy.mockRestore();
+    });
+
+    it('moves the time range forward when new data arrives for the same relative range', () => {
+      const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
+      const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(mockChartConfig);
+      const showRawTable$ = new BehaviorSubject<boolean>(false);
+
+      render(
+        <VisualizationRender
+          data$={data$}
+          config$={visConfig$}
+          showRawTable$={showRawTable$}
+          timeRange={{ from: 'now-15m', to: 'now' }}
+        />
+      );
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T19:55:00.000Z',
+        to: '2026-12-14T20:10:00.000Z',
+      });
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      act(() => {
+        data$.next({ ...mockVisData });
+      });
+
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T20:00:00.000Z',
+        to: '2026-12-14T20:15:00.000Z',
+      });
+    });
+
+    it('moves the time range forward when a dashboard panel re-renders with new data', () => {
+      const props = {
+        visConfig: mockChartConfig,
+        showRawTable: false,
+        timeRange: { from: 'now-15m', to: 'now' },
+      };
+      const { rerender } = render(
+        <CommonVisualizationRender {...props} visualizationData={mockVisData} />
+      );
+      expect(lastRenderedTimeRange().to).toBe('2026-12-14T20:10:00.000Z');
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      rerender(<CommonVisualizationRender {...props} visualizationData={{ ...mockVisData }} />);
+
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T20:00:00.000Z',
+        to: '2026-12-14T20:15:00.000Z',
+      });
+    });
+
+    it('keeps the time range when the panel re-renders without new data', () => {
+      const props = {
+        visConfig: mockChartConfig,
+        showRawTable: false,
+        timeRange: { from: 'now-15m', to: 'now' },
+        visualizationData: mockVisData,
+      };
+      const { rerender } = render(<CommonVisualizationRender {...props} />);
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      rerender(<CommonVisualizationRender {...props} />);
+
+      expect(lastRenderedTimeRange().to).toBe('2026-12-14T20:10:00.000Z');
+    });
+  });
+
   it('renders raw table when showRawTable is true', () => {
     const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
     const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(mockChartConfig);
