@@ -15,7 +15,7 @@ export const queryEditorOptions: IEditorConstructionOptions = {
   renderValidationDecorations: 'on', // Explicitly enable validation decorations for markers
   formatOnType: true,
   formatOnPaste: true,
-  glyphMargin: true, // Enable glyph margin for multi-query labels
+  glyphMargin: false, // No multi-query labels here, so no gutter column pushing the line number in
   suggest: {
     snippetsPreventQuickSuggestions: false, // Ensure all suggestions are shown
     filterGraceful: false, // Don't filter suggestions

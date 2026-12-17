@@ -49,7 +49,9 @@ jest.mock('./utils', () => ({
     toDate: 'now',
     timeFieldName: 'endTime',
   })),
-  queryHasAggregation: jest.fn(() => false),
+  queryHasRunningAggregation: jest.fn(() => false),
+  queryIsAggregation: jest.fn(() => false),
+  queryIsBucketCountable: jest.fn(() => false),
 }));
 
 import { configureStore } from '@reduxjs/toolkit';
@@ -59,6 +61,7 @@ import {
 } from '../../../../services/source_type_registry';
 import {
   abortAllActiveQueries,
+  supersedeAllActiveQueries,
   defaultPrepareQueryString,
   defaultResultsProcessor,
   histogramResultsProcessor,
@@ -73,9 +76,18 @@ import {
 import { QueryExecutionStatus } from '../types';
 import { setResults } from '../slices';
 import * as utilsModule from './utils';
-import { queryHasAggregation } from './utils';
-import { Query, DataView } from 'src/plugins/data/common';
+import { queryIsAggregation, queryIsBucketCountable } from './utils';
+import * as streamingQueryActions from './streaming_query_actions';
+import {
+  abortAllStreamingQueries,
+  isCurrentStreamingRun,
+  registerStreamingAbort,
+} from '../../streaming/streaming_abort_registry';
+import { Query, DataView, fieldList } from 'src/plugins/data/common';
+import { flattenHitWrapper } from 'src/plugins/data/common/index_patterns/index_patterns/flatten_hit';
+import { ISearchResult } from '../slices';
 import { ExploreServices } from '../../../../types';
+import { RootState } from '../store';
 import {
   SAMPLE_SIZE_SETTING,
   ASYNC_QUERY_POLL_INTERVAL_SETTING,
@@ -120,6 +132,10 @@ jest.mock('../../languages', () => ({
 }));
 
 jest.mock('../../../../../../data/public', () => ({
+  // Real cache: executeQueries resolves the cluster's default patterns mode through it.
+  patternsModeCache: jest.requireActual(
+    '../../../../../../data/public/ppl_settings/patterns_mode_cache'
+  ).patternsModeCache,
   indexPatterns: {
     isDefault: jest.fn(),
   },
@@ -341,6 +357,79 @@ describe('Query Actions - Comprehensive Test Suite', () => {
 
     it('should be a function', () => {
       expect(typeof abortAllActiveQueries).toBe('function');
+    });
+  });
+
+  // A new run, a new search or a dataset change replaces what is running.
+  describe('supersedeAllActiveQueries', () => {
+    const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    const statuses = (dispatch: jest.Mock) =>
+      dispatch.mock.calls
+        .map(([action]) => action)
+        .filter((action) => action?.type === 'queryEditor/setIndividualQueryStatus')
+        .map((action) => action.payload.status.status);
+
+    const startDataTableQuery = (dispatch: jest.Mock) => {
+      let reject: (error: Error) => void = () => undefined;
+      mockSearchSource.fetch.mockImplementation(
+        () => new Promise((_resolve, rejectFetch) => (reject = rejectFetch))
+      );
+      const getState = jest.fn(
+        () =>
+          ({
+            query: { query: 'q', language: 'PPL', dataset: { id: 'test', type: 'INDEX_PATTERN' } },
+            queryEditor: { queryStatusMap: {} },
+          }) as unknown as RootState
+      );
+      const run = executeDataTableQuery({
+        services: mockServices,
+        cacheKey: 'table-key',
+        queryString: 'q',
+      })(dispatch, getState, undefined);
+      return { run, reject: (error: Error) => reject(error) };
+    };
+
+    it('stops a running query, which then reports nothing, not even its cancellation', async () => {
+      const dispatch = jest.fn();
+      const { run, reject } = startDataTableQuery(dispatch);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      supersedeAllActiveQueries();
+      expect(mockAbortController.abort).toHaveBeenCalledTimes(1);
+      reject(abortError());
+      await run;
+
+      expect(statuses(dispatch)).toEqual([QueryExecutionStatus.LOADING]);
+    });
+
+    // Contrast with Stop, whose stopped query settles as UNINITIALIZED.
+    it('differs from Stop, after which the query settles as UNINITIALIZED', async () => {
+      const dispatch = jest.fn();
+      const { run, reject } = startDataTableQuery(dispatch);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      abortAllActiveQueries();
+      reject(abortError());
+      await run;
+
+      expect(statuses(dispatch)).toEqual([
+        QueryExecutionStatus.LOADING,
+        QueryExecutionStatus.UNINITIALIZED,
+      ]);
+    });
+
+    it('also supersedes the streaming runs and the RED metrics queries', () => {
+      const supersedeTraceQueries = jest.spyOn(traceQueryActionsModule, 'supersedeAllTraceQueries');
+      const abortStream = jest.fn();
+      const token = {};
+      registerStreamingAbort('stream-key', abortStream, token);
+
+      supersedeAllActiveQueries();
+
+      expect(abortStream).toHaveBeenCalledTimes(1);
+      expect(isCurrentStreamingRun('stream-key', token)).toBe(false);
+      expect(supersedeTraceQueries).toHaveBeenCalledTimes(1);
+      supersedeTraceQueries.mockRestore();
     });
   });
 
@@ -567,6 +656,172 @@ describe('Query Actions - Comprehensive Test Suite', () => {
   });
 
   describe('defaultResultsProcessor', () => {
+    it.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty'])(
+      'preserves suggestions and numeric counts for the "%s" field',
+      (fieldName) => {
+        const fields = fieldList();
+        fields.replaceAll([{ name: fieldName, type: 'string' }]);
+        const dataset = {
+          ...mockDataView,
+          fields,
+          getFormatterForField: () => ({ convert: String }),
+        } as unknown as DataView;
+        dataset.flattenHit = flattenHitWrapper(dataset);
+        const rawResults = {
+          hits: {
+            hits: ['alpha', 'beta', 'alpha', null].map((value) => ({
+              _source: {},
+              fields: { [fieldName]: [value] },
+            })),
+            total: 4,
+          },
+          elapsedMs: 100,
+        } as ISearchResult;
+        const mockGetFieldValueCounts = jest.mocked(fieldCalculatorModule.getFieldValueCounts);
+        const actualCalculator = jest.requireActual<typeof fieldCalculatorModule>(
+          '../../../../components/fields_selector/lib/field_calculator'
+        );
+        mockGetFieldValueCounts.mockImplementation(actualCalculator.getFieldValueCounts);
+
+        try {
+          const result = defaultResultsProcessor(rawResults, dataset);
+
+          expect(fields.getByName(fieldName)?.spec.suggestions?.topValues).toEqual([
+            'alpha',
+            'beta',
+          ]);
+          expect(result.fieldCounts[fieldName]).toBe(4);
+          expect(result.nonEmptyFieldCounts[fieldName]).toBe(3);
+        } finally {
+          mockGetFieldValueCounts.mockReset();
+        }
+      }
+    );
+
+    it('flattens each hit once when preparing suggestions for a large sparse mapping', () => {
+      const fields = fieldList();
+      fields.replaceAll([
+        { name: 'servicename', type: 'string' },
+        { name: 'enabled', type: 'boolean' },
+        { name: 'tags', type: 'string' },
+        { name: 'blank', type: 'string' },
+        { name: 'empty', type: 'string' },
+        { name: 'empty_array', type: 'string' },
+        { name: 'null_array', type: 'string' },
+        { name: 'cached', type: 'string', suggestions: { topValues: ['existing'] } },
+        { name: 'child', type: 'string', subType: { multi: { parent: 'servicename' } } },
+        ...Array.from({ length: 1000 }, (_, index) => ({
+          name: `missing_${index}`,
+          type: 'string',
+        })),
+      ]);
+      const dataset = {
+        ...mockDataView,
+        fields,
+        getFormatterForField: () => ({ convert: String }),
+      } as unknown as DataView;
+      const rawResults = {
+        hits: {
+          hits: [
+            {
+              _id: '1',
+              _source: {
+                servicename: 'service1',
+                enabled: false,
+                tags: ['beta', 'alpha'],
+                blank: '',
+                empty: null,
+                empty_array: [],
+                null_array: [null],
+                cached: 'replacement',
+                child: 'child-value',
+              },
+            },
+            {
+              _id: '2',
+              _source: {
+                servicename: 'service2',
+                enabled: true,
+                tags: ['alpha'],
+                blank: '',
+                empty: null,
+                empty_array: [],
+                null_array: [null],
+              },
+            },
+            {
+              _id: '3',
+              _source: {
+                servicename: 'service1',
+                enabled: false,
+                tags: null,
+                blank: '',
+                empty: null,
+                empty_array: [],
+                null_array: [null],
+              },
+            },
+          ],
+          total: 3,
+        },
+        elapsedMs: 100,
+      } as ISearchResult;
+      const mockGetFieldValueCounts = jest.mocked(fieldCalculatorModule.getFieldValueCounts);
+      const actualCalculator = jest.requireActual<typeof fieldCalculatorModule>(
+        '../../../../components/fields_selector/lib/field_calculator'
+      );
+      mockGetFieldValueCounts.mockImplementation(actualCalculator.getFieldValueCounts);
+
+      try {
+        const result = defaultResultsProcessor(rawResults, dataset);
+
+        expect(dataset.flattenHit).toHaveBeenCalledTimes(rawResults.hits.hits.length);
+        expect(mockGetFieldValueCounts.mock.calls.map(([params]) => params.field.name)).toEqual([
+          'servicename',
+          'enabled',
+          'tags',
+          'blank',
+        ]);
+        expect(fields.getByName('servicename')?.spec.suggestions?.topValues).toEqual([
+          'service1',
+          'service2',
+        ]);
+        expect(fields.getByName('enabled')?.spec.suggestions?.topValues).toEqual(['false', 'true']);
+        expect(fields.getByName('tags')?.spec.suggestions?.topValues).toEqual(['alpha', 'beta']);
+        expect(fields.getByName('blank')?.spec.suggestions?.topValues).toEqual(['']);
+        expect(fields.getByName('cached')?.spec.suggestions?.topValues).toEqual(['existing']);
+        expect(fields.getByName('child')?.spec.suggestions).toBeUndefined();
+        expect(fields.getByName('missing_0')?.spec.suggestions).toBeUndefined();
+        expect(result.fieldCounts).toEqual({
+          servicename: 3,
+          enabled: 3,
+          tags: 3,
+          blank: 3,
+          empty: 3,
+          empty_array: 3,
+          null_array: 3,
+          cached: 1,
+          child: 1,
+        });
+        expect(result.nonEmptyFieldCounts).toEqual({
+          servicename: 3,
+          enabled: 3,
+          tags: 2,
+          blank: 3,
+          cached: 1,
+          child: 1,
+        });
+
+        const repeated = defaultResultsProcessor(rawResults, dataset);
+        expect(dataset.flattenHit).toHaveBeenCalledTimes(rawResults.hits.hits.length * 2);
+        expect(mockGetFieldValueCounts).toHaveBeenCalledTimes(4);
+        expect(repeated.fieldCounts).toEqual(result.fieldCounts);
+        expect(repeated.nonEmptyFieldCounts).toEqual(result.nonEmptyFieldCounts);
+      } finally {
+        mockGetFieldValueCounts.mockReset();
+      }
+    });
+
     it('should process search results and calculate field counts', () => {
       const rawResults = {
         hits: {
@@ -759,6 +1014,9 @@ describe('Query Actions - Comprehensive Test Suite', () => {
       // Verify that getFieldValueCounts was called as part of updateFieldTopQueryValues
       expect(mockGetFieldValueCounts).toHaveBeenCalledWith({
         hits: rawResults.hits.hits,
+        flattenedHits: rawResults.hits.hits.map(
+          (hit: { _source: Record<string, unknown> }) => hit._source
+        ),
         field: mockField,
         dataSet: mockDatasetWithFields,
         count: 5,
@@ -1251,6 +1509,28 @@ describe('Query Actions - Comprehensive Test Suite', () => {
       expect(flag.payload).toBe(true);
     });
 
+    it('clears the stale-selection flag, since the results that load are for the current selection', async () => {
+      mockGetState.mockReturnValue({
+        query: {
+          query: 'source=logs',
+          language: 'PPL',
+          dataset: { id: 'd', title: 'd', type: 'INDEX_PATTERN' },
+        },
+        ui: { activeTabId: 'logs' },
+        results: {},
+        legacy: { interval: '1h' },
+        queryEditor: { breakdownField: undefined, queryStatusMap: {}, isSelectionStale: true },
+      });
+
+      await executeQueries({
+        services: { tabRegistry: { getTab: jest.fn() } } as unknown as ExploreServices,
+      })(mockDispatch, mockGetState, undefined);
+
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'queryEditor/setIsSelectionStale', payload: false })
+      );
+    });
+
     // Tab queries are dispatched only once the data table settles. Unless the run itself counts as
     // running until then, the overall status settles in between and Stop turns back into Run while
     // the tab query is still to come.
@@ -1498,6 +1778,302 @@ describe('Query Actions - Comprehensive Test Suite', () => {
         expect(dispatchedTypes.some((type: string) => type.includes('executeDataTableQuery'))).toBe(
           true
         );
+      });
+
+      it('does not stream on the Metrics page', async () => {
+        const flavorModule = jest.requireMock('../../../../helpers/get_flavor_from_app_id');
+        flavorModule.getCurrentFlavor.mockResolvedValue(ExploreFlavor.Metrics);
+        const streamSpy = jest.spyOn(streamingQueryActions, 'executeStreamingQuery');
+        mockGetState.mockReturnValue(stateWithPplDataset());
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, mockGetState, undefined) : action
+        );
+
+        try {
+          await executeQueries({ services: streamingServices() })(
+            dispatch as any,
+            mockGetState,
+            undefined
+          );
+
+          expect(streamSpy).not.toHaveBeenCalled();
+          const dispatchedTypes = dispatch.mock.calls
+            .map(([action]: any[]) => action?.type)
+            .filter(Boolean);
+          expect(
+            dispatchedTypes.some((type: string) => type.includes('executeDataTableQuery'))
+          ).toBe(true);
+        } finally {
+          streamSpy.mockRestore();
+          flavorModule.getCurrentFlavor.mockResolvedValue('logs');
+        }
+      });
+    });
+
+    // The engine reports a running result only for an aggregation without `by`, so only that tab
+    // query streams; every other one keeps the standard path, which cancels it on the cluster.
+    describe('a tab aggregation the engine reports while it runs', () => {
+      const TAB_QUERY = 'source=logs | stats avg(bytes)';
+      let streamSpy: jest.SpyInstance;
+      let tabOutcome: unknown;
+
+      const services = () =>
+        ({
+          uiSettings: { get: jest.fn((key: string) => key === 'explore:enableStreamingResults') },
+          capabilities: { queryEnhancements: { pplStreaming: true } },
+          data: {
+            query: {
+              timefilter: { timefilter: { getTime: () => ({ from: 'now-15m', to: 'now' }) } },
+            },
+            dataViews: { get: jest.fn().mockResolvedValue(undefined) },
+          },
+          tabRegistry: {
+            getTab: jest.fn((id: string) =>
+              id === 'explore_visualization_tab' ? { prepareQuery: () => TAB_QUERY } : undefined
+            ),
+          },
+        }) as any;
+
+      const run = async () => {
+        mockGetState.mockReturnValue({
+          query: {
+            query: TAB_QUERY,
+            language: 'PPL',
+            dataset: {
+              id: 'ds',
+              title: 'logs',
+              type: 'INDEX_PATTERN',
+              timeFieldName: 'ts',
+              dataSource: { engineType: 'OpenSearch' },
+            },
+          },
+          ui: { activeTabId: '' },
+          results: {},
+          legacy: { interval: '1h' },
+          queryEditor: { breakdownField: undefined, queryStatusMap: {} },
+        });
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, mockGetState, undefined) : action
+        );
+        await executeQueries({ services: services() })(dispatch as any, mockGetState, undefined);
+        return dispatch;
+      };
+
+      const tabStreams = () =>
+        streamSpy.mock.calls.map(([args]) => args).filter((args) => args.cacheKey === TAB_QUERY);
+      const ranOnStandardPath = (dispatch: jest.Mock) =>
+        dispatch.mock.calls.some(
+          ([action]: any[]) =>
+            action?.type === 'query/executeTabQuery/pending' &&
+            action.meta?.arg?.cacheKey === TAB_QUERY
+        );
+
+      beforeEach(() => {
+        tabOutcome = {};
+        streamSpy = jest
+          .spyOn(streamingQueryActions, 'executeStreamingQuery')
+          // A stand-in thunk, so it cannot satisfy the real AsyncThunkAction type.
+          .mockImplementation(
+            ((args: any) => () =>
+              Object.assign(Promise.resolve(args.cacheKey === TAB_QUERY ? tabOutcome : {}), {
+                abort: jest.fn(),
+              })) as any
+          );
+      });
+
+      afterEach(() => {
+        streamSpy.mockRestore();
+        abortAllStreamingQueries();
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(false);
+      });
+
+      it('streams it with the time filter and no default sort', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(1);
+        const [{ queryString, runningResult }] = tabStreams();
+        // Its values are replaced, not extended, so a stopped run must not keep them.
+        expect(runningResult).toBe(true);
+        expect(queryString).toContain('WHERE `ts` >=');
+        expect(queryString).toMatch(/\| stats avg\(bytes\)$/);
+        expect(ranOnStandardPath(dispatch)).toBe(false);
+      });
+
+      it('runs any other aggregation on the standard path', async () => {
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(0);
+        expect(ranOnStandardPath(dispatch)).toBe(true);
+      });
+
+      it('is stopped with the rest of the run', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+        const abortTab = jest.fn();
+        streamSpy.mockImplementation(
+          ((args: any) => () =>
+            Object.assign(
+              args.cacheKey === TAB_QUERY ? new Promise(() => {}) : Promise.resolve({}),
+              {
+                abort: args.cacheKey === TAB_QUERY ? abortTab : jest.fn(),
+              }
+            )) as any
+        );
+
+        void run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(tabStreams()).toHaveLength(1);
+
+        abortAllStreamingQueries();
+
+        expect(abortTab).toHaveBeenCalledTimes(1);
+      });
+
+      it('re-runs it on the standard path when the engine cannot stream', async () => {
+        jest.mocked(utilsModule.queryHasRunningAggregation).mockReturnValue(true);
+        tabOutcome = { error: { name: 'PPLStreamUnavailableError' } };
+
+        const dispatch = await run();
+
+        expect(tabStreams()).toHaveLength(1);
+        expect(ranOnStandardPath(dispatch)).toBe(true);
+      });
+    });
+
+    // A streamed table run lasts as long as its query, so dependants start on its first rows.
+    describe('while the table is still streaming', () => {
+      const flavorModule = jest.requireMock('../../../../helpers/get_flavor_from_app_id');
+      let streamSpy: jest.SpyInstance;
+      let finishTable: () => void;
+      let tableRows: 'some' | 'none';
+
+      const services = () =>
+        ({
+          uiSettings: { get: jest.fn((key: string) => key === 'explore:enableStreamingResults') },
+          capabilities: { queryEnhancements: { pplStreaming: true } },
+          data: {
+            query: {
+              timefilter: { timefilter: { getTime: () => ({ from: 'now-15m', to: 'now' }) } },
+            },
+            dataViews: { get: jest.fn().mockResolvedValue({ timeFieldName: 'endTime' }) },
+          },
+          tabRegistry: { getTab: jest.fn() },
+        }) as any;
+
+      const state: any = {};
+      const resetState = () =>
+        Object.assign(state, {
+          query: {
+            query: 'source=spans',
+            language: 'PPL',
+            dataset: {
+              id: 'ds',
+              title: 'spans',
+              type: 'INDEX_PATTERN',
+              timeFieldName: 'endTime',
+              dataSource: { engineType: 'OpenSearch' },
+            },
+          },
+          ui: { activeTabId: '' },
+          results: {},
+          legacy: { interval: '1h' },
+          queryEditor: { breakdownField: undefined, queryStatusMap: {} },
+        });
+
+      const types = (dispatch: jest.Mock) =>
+        dispatch.mock.calls.map(([a]: any[]) => a?.type).filter(Boolean);
+
+      beforeEach(() => {
+        resetState();
+        tableRows = 'some';
+        streamSpy = jest
+          .spyOn(streamingQueryActions, 'executeStreamingQuery')
+          // A stand-in thunk, so it cannot satisfy the real AsyncThunkAction type.
+          .mockImplementation(((args: any) => () => {
+            const done = new Promise((resolve) => (finishTable = () => resolve({})));
+            if (!args.asHistogram && tableRows === 'some') {
+              Promise.resolve().then(() => {
+                state.results['source=test-dataset'] = { hasResults: true };
+                args.onFirstRows?.();
+              });
+            }
+            return Object.assign(done, { abort: jest.fn() });
+          }) as any);
+        flavorModule.getCurrentFlavor.mockResolvedValue(ExploreFlavor.Traces);
+      });
+
+      afterEach(() => {
+        streamSpy.mockRestore();
+        abortAllStreamingQueries();
+        flavorModule.getCurrentFlavor.mockResolvedValue('logs');
+      });
+
+      const start = () => {
+        const dispatch: jest.Mock = jest.fn((action: any) =>
+          typeof action === 'function' ? action(dispatch, () => state, undefined) : action
+        );
+        let settled = false;
+        const promise = executeQueries({ services: services() })(
+          dispatch as any,
+          () => state,
+          undefined
+        ).then((r: unknown) => {
+          settled = true;
+          return r;
+        });
+        return { dispatch, promise, isSettled: () => settled };
+      };
+      const flush = async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      };
+
+      it('starts the Traces RED queries on the first rows, not when the stream ends', async () => {
+        const { dispatch, promise, isSettled } = start();
+        await flush();
+
+        expect(streamSpy).toHaveBeenCalled();
+        expect(types(dispatch)).toContain('query/executeRequestCountQuery/pending');
+        expect(types(dispatch)).toContain('query/executeErrorCountQuery/pending');
+        expect(types(dispatch)).toContain('query/executeLatencyQuery/pending');
+        // Callers awaiting executeQueries still see it settle only when the table does.
+        expect(isSettled()).toBe(false);
+
+        finishTable();
+        await promise;
+        expect(isSettled()).toBe(true);
+      });
+
+      it('still skips the RED queries when the streamed table has no rows', async () => {
+        tableRows = 'none';
+        const { dispatch, promise } = start();
+        await flush();
+        expect(types(dispatch)).not.toContain('query/executeRequestCountQuery/pending');
+
+        finishTable();
+        await promise;
+        expect(types(dispatch)).not.toContain('query/executeRequestCountQuery/pending');
+      });
+
+      // A changed query, dataset or time range has different keys, so the new run replaces nothing
+      // by registering; an earlier query left streaming would write into this one's page.
+      it("stops an earlier query's streams, which run under other keys", async () => {
+        const earlier = jest.fn();
+        registerStreamingAbort('source=earlier-query', earlier, {});
+
+        const { dispatch, promise } = start();
+        await flush();
+
+        expect(earlier).toHaveBeenCalledTimes(1);
+        // It can no longer publish, so its last "loading" status must go, or the page stays loading.
+        expect(dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'queryEditor/clearQueryStatusMapByKey',
+            payload: 'source=earlier-query',
+          })
+        );
+        finishTable();
+        await promise;
       });
     });
 
@@ -2541,7 +3117,8 @@ describe('Query Actions - Comprehensive Test Suite', () => {
       mockDispatch = jest.fn();
       mockGetState.mockReturnValue(stateWithKey());
       (dataPublicModule.indexPatterns as any).isDefault.mockReturnValue(true);
-      (queryHasAggregation as jest.Mock).mockReturnValue(false);
+      (queryIsAggregation as jest.Mock).mockReturnValue(false);
+      (queryIsBucketCountable as jest.Mock).mockReturnValue(false);
     });
 
     it('streams partial rows for a row query and reports scan progress', async () => {
@@ -2564,10 +3141,25 @@ describe('Query Actions - Comprehensive Test Suite', () => {
     });
 
     it('does not stream partials for an aggregation query', async () => {
-      (queryHasAggregation as jest.Mock).mockReturnValue(true);
+      (queryIsAggregation as jest.Mock).mockReturnValue(true);
+      (queryIsBucketCountable as jest.Mock).mockReturnValue(true);
       fetchWithOnePartial();
 
       await runDataTableQuery('source=logs | stats count() by host');
+
+      expect(mockSearchSource.fetch.mock.calls[0][0].onPartialResults).toBeUndefined();
+      expect(setResults).toHaveBeenCalledTimes(1); // the final result only
+      expect(progressDispatches()).toHaveLength(0);
+    });
+
+    it('does not stream partials for an aggregation whose buckets cannot be counted', async () => {
+      // e.g. timewrap: an aggregation, but excluded from the bucket-count probe. Streaming is gated
+      // on queryIsAggregation, not queryIsBucketCountable.
+      (queryIsAggregation as jest.Mock).mockReturnValue(true);
+      (queryIsBucketCountable as jest.Mock).mockReturnValue(false);
+      fetchWithOnePartial();
+
+      await runDataTableQuery('source=logs | timechart span=1h count() | timewrap 1d');
 
       expect(mockSearchSource.fetch.mock.calls[0][0].onPartialResults).toBeUndefined();
       expect(setResults).toHaveBeenCalledTimes(1); // the final result only

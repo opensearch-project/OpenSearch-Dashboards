@@ -4,3 +4,4 @@
  */
 
 export { QueryPanel } from './query_panel';
+export { QueryBuilderPanel } from './query_builder_panel';

@@ -12,4 +12,9 @@
       font-weight: $euiFontWeightRegular;
     }
   }
+
+  &__nonTimeSeries,
+  &__partial {
+    margin-left: $euiSizeM;
+  }
 }

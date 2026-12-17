@@ -7,8 +7,6 @@ This document contains a list of maintainers in this repo. See [Responsibilities
 | Maintainer            | GitHub ID                                           | Affiliation          |
 |-----------------------|-----------------------------------------------------|----------------------|
 | Anan Zhuang           | [ananzh](https://github.com/ananzh)                 | Amazon               |
-| Kawika (Rocky) Avilla | [kavilla](https://github.com/kavilla)               | Amazon               |
-| Ashwin P Chandran     | [ashwin-pc](https://github.com/ashwin-pc)           | Amazon               |
 | Abby Hu               | [abbyhu2000](https://github.com/abbyhu2000)         | Amazon               |
 | Yan Zeng              | [zengyan-amazon](https://github.com/zengyan-amazon) | Amazon               |
 | Zhongnan Su           | [zhongnansu](https://github.com/zhongnansu)         | Amazon               |
@@ -57,6 +55,8 @@ This document contains a list of maintainers in this repo. See [Responsibilities
 | Miki Barahmand            | [AMoo-Miki](https://github.com/AMoo-Miki)       | Amazon               |
 | Viraj Sanghvi             | [virajsanghvi](https://github.com/virajsanghvi) | Amazon               |
 | Paul Sebastian            | [paulstn](https://github.com/paulstn)           | Amazon               |
+| Kawika (Rocky) Avilla     | [kavilla](https://github.com/kavilla)           | Amazon               |
+| Ashwin P Chandran         | [ashwin-pc](https://github.com/ashwin-pc)       | Amazon               |
 
 ## Responsibilities
 

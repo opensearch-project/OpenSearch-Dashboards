@@ -30,6 +30,11 @@
     }
   }
 
+  &__titleAppend {
+    margin-left: $euiSizeS;
+    vertical-align: middle;
+  }
+
   &__selection {
     background-color: $euiColorEmptyShade;
 

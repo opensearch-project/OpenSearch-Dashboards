@@ -21,6 +21,7 @@ jest.mock('./state_management/actions/query_editor/run_query', () => ({
 }));
 jest.mock('./state_management/actions/query_actions', () => ({
   executeQueries: jest.fn(() => ({ type: 'EXECUTE_QUERIES' })),
+  supersedeAllActiveQueries: jest.fn(),
 }));
 jest.mock('./state_management/actions/detect_optimal_tab', () => ({
   detectAndSetOptimalTab: jest.fn(() => ({ type: 'DETECT_OPTIMAL_TAB' })),
@@ -79,7 +80,10 @@ describe.each([
       queryEditor: {},
       query: { query: '', dataset },
     });
-    await resetExploreStateActionCreator(services, jest.fn())(dispatch);
+    await resetExploreStateActionCreator(services, jest.fn())(
+      dispatch,
+      () => ({ queryEditor: {} }) as any
+    );
     expect((executeQueries as unknown as jest.Mock).mock.calls.length > 0).toBe(runs);
   });
 });

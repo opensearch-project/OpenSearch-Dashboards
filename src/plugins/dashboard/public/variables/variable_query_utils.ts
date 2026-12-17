@@ -4,6 +4,7 @@
  */
 
 import { DataPublicPluginStart, Query } from '../../../data/public';
+import { prependPPLDatasetSource } from '../../../data/common';
 import {
   NormalizedVariableOption,
   QueryResultBaseParams,
@@ -33,41 +34,17 @@ function parseVariableRegex(regex?: string): RegExp | undefined {
 /**
  * Adds "source = <dataset>" clause to PPL query if not present.
  * Handles backtick escaping for INDEXES and INDEX_PATTERN dataset types.
+ * Same rules as Explore's `addPPLSourceClause` (see `prependPPLDatasetSource`).
  */
 function addPPLSourceClause(query: Query): Query {
-  const queryString = typeof query.query === 'string' ? query.query : '';
-  const lowerCaseQuery = queryString.toLowerCase();
-  const hasSource = /^[^|]*\bsource\s*=/.test(lowerCaseQuery);
-  const hasDescribe = /^\s*describe\s+/.test(lowerCaseQuery);
-  const hasShow = /^\s*show\s+/.test(lowerCaseQuery);
-
-  // Add backticks to dataset type INDEXES or INDEX_PATTERNS
-  let datasetTitle: string;
-  if (query.dataset && ['INDEXES', 'INDEX_PATTERN'].includes(query.dataset.type)) {
-    if (hasSource) {
-      // Replace source=anything with source=`anything`
-      const updatedQuery = queryString.replace(/(\bsource\s*=\s*)([^`\s][^\s|]*)/gi, '$1`$2`');
-      return { ...query, query: updatedQuery };
-    }
-    datasetTitle = `\`${query.dataset.title}\``;
-  } else {
-    datasetTitle = query.dataset?.title || '';
-  }
-
-  if (hasSource || hasDescribe || hasShow) {
-    return { ...query, query: queryString };
-  }
-
-  let queryStringWithSource: string;
-  if (queryString.trim() === '') {
-    queryStringWithSource = `source = ${datasetTitle}`;
-  } else {
-    queryStringWithSource = `source = ${datasetTitle} ${queryString}`;
-  }
-
+  const quoteIdentifiers =
+    !!query.dataset && ['INDEXES', 'INDEX_PATTERN'].includes(query.dataset.type);
   return {
     ...query,
-    query: queryStringWithSource,
+    query: prependPPLDatasetSource(typeof query.query === 'string' ? query.query : '', {
+      title: query.dataset?.title || '',
+      quoteIdentifiers,
+    }),
   };
 }
 

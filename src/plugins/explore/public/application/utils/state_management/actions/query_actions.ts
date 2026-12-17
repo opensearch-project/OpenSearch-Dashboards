@@ -22,7 +22,9 @@ import { setResults, clearResultsByKey, ISearchResult, IPrometheusSearchResult }
 import {
   clearQueryStatusMapByKey,
   setHasUserInitiatedQuery,
+  setFoldBuilderAfterRun,
   setIndividualQueryStatus,
+  setIsSelectionStale,
 } from '../slices/query_editor/query_editor_slice';
 import { ExploreServices } from '../../../../types';
 import {
@@ -42,6 +44,7 @@ import { executeStreamingQuery, isStreamUnavailable } from './streaming_query_ac
 import {
   isCurrentStreamingRun,
   registerStreamingAbort,
+  supersedeOtherStreamingQueries,
   unregisterStreamingAbort,
 } from '../../streaming/streaming_abort_registry';
 import { findDateHistogramAggId, isStreamingEligible } from '../../streaming/streaming_config';
@@ -63,8 +66,15 @@ import {
   buildSQLTopBreakdownQuery,
   processRawResultsForHistogram,
   createHistogramConfigWithInterval,
-  queryHasAggregation,
+  queryHasRunningAggregation,
+  queryIsAggregation,
+  queryIsBucketCountable,
 } from './utils';
+import {
+  ensurePatternsDefaultMode,
+  getPatternsDefaultMode,
+  patternsDefaultModeNeedsFetch,
+} from '../../languages/ppl/aggregation_commands';
 import { getCurrentFlavor } from '../../../../helpers/get_flavor_from_app_id';
 import { hasFieldValue } from '../../../../utils/has_field_value';
 import { ExploreFlavor } from '../../../../../common';
@@ -72,12 +82,14 @@ import { TRACES_CHART_BAR_TARGET } from '../constants';
 import { createTraceAggregationConfig } from './trace_aggregation_builder';
 import {
   abortAllTraceQueries,
+  supersedeAllTraceQueries,
   prepareTraceCacheKeys,
   executeRequestCountQuery,
   executeErrorCountQuery,
   executeLatencyQuery,
 } from './trace_query_actions';
 import { getSourceTypeRegistry } from '../../../../services/source_type_registry';
+import { datasetRequiresExplicitRun } from '../../requires_explicit_run';
 
 // Module-level storage for abort controllers keyed by cacheKey
 const activeQueryAbortControllers = new Map<string, AbortController>();
@@ -95,6 +107,33 @@ export const abortAllActiveQueries = () => {
   });
   activeQueryAbortControllers.clear();
   abortAllTraceQueries();
+};
+
+// The same selection: a dataset's id names it (e.g. the source's selection).
+const isSameDataset = (a: Query['dataset'], b: Query['dataset']) =>
+  a?.id === b?.id && a?.type === b?.type;
+
+// Runs stopped by `supersedeAllActiveQueries`: they settle without reporting anything.
+const supersededQueryAbortControllers = new WeakSet<AbortController>();
+
+/**
+ * Stops every query in flight because what they were run for is being replaced: a new run, a new
+ * search, or another dataset. Aborting reaches the search strategy (and a source's interceptor,
+ * which cancels the query server-side), as Stop does.
+ *
+ * Unlike Stop (`abortAllActiveQueries`), the stopped runs publish nothing, not even their
+ * cancellation: the caller clears or replaces the results and statuses, and a late status from a
+ * stopped run would land on its replacement's (an UNINITIALIZED key keeps the overall status from
+ * settling as READY).
+ */
+export const supersedeAllActiveQueries = () => {
+  activeQueryAbortControllers.forEach((controller) =>
+    supersededQueryAbortControllers.add(controller)
+  );
+  supersedeAllTraceQueries();
+  abortAllActiveQueries();
+  // The caller clears the status map, so the keys returned here need no clearing of their own.
+  supersedeOtherStreamingQueries([]);
 };
 
 /**
@@ -169,16 +208,19 @@ export const defaultResultsProcessor: DefaultDataProcessor = (
   rawResults: ISearchResult,
   dataset: DataView
 ): ProcessedSearchResults => {
-  const fieldCounts: Record<string, number> = {};
+  // Mapped field names can collide with Object.prototype members.
+  const fieldCounts: Record<string, number> = Object.create(null);
   // Counts only occurrences that carry an actual value. Tabular responses (e.g. PPL)
   // include every field of the schema on every row, with null for the ones a document
   // doesn't populate, so fieldCounts alone can't tell a populated field from an empty
   // one. Kept separate from fieldCounts because the fields sidebar relies on the
   // latter's "present in the response" meaning.
-  const nonEmptyFieldCounts: Record<string, number> = {};
+  const nonEmptyFieldCounts: Record<string, number> = Object.create(null);
   if (rawResults.hits && rawResults.hits.hits && dataset) {
+    const flattenedHits: Array<Record<string, unknown>> = [];
     for (const hit of rawResults.hits.hits) {
       const flattened = dataset.flattenHit(hit);
+      flattenedHits.push(flattened);
       for (const fieldName of Object.keys(flattened)) {
         fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
         if (hasFieldValue(flattened[fieldName])) {
@@ -188,7 +230,7 @@ export const defaultResultsProcessor: DefaultDataProcessor = (
     }
 
     // Update topAggValues for valid fields when we have search results
-    updateFieldTopQueryValues(rawResults.hits.hits, dataset);
+    updateFieldTopQueryValues(rawResults.hits.hits, dataset, flattenedHits, nonEmptyFieldCounts);
   }
 
   const result: ProcessedSearchResults = {
@@ -212,16 +254,23 @@ export const defaultResultsProcessor: DefaultDataProcessor = (
  * Updates topAggValues for string fields based on search results
  * This removes the cold start issue in autocomplete
  */
-const updateFieldTopQueryValues = (hits: any[], dataset: DataView): void => {
+const updateFieldTopQueryValues = (
+  hits: ISearchResult['hits']['hits'],
+  dataset: DataView,
+  flattenedHits: Array<Record<string, unknown>>,
+  nonEmptyFieldCounts: Record<string, number>
+): void => {
   if (!hits.length || !dataset) return;
 
   // Get string fields that don't already have topQueryValues
   const stringFields = dataset.fields.filter(
     (field) =>
-      field.isSuggestionAvailable() && !field.subType && !field.spec?.suggestions?.topValues
+      nonEmptyFieldCounts[field.name] > 0 &&
+      field.isSuggestionAvailable() &&
+      !field.subType &&
+      !field.spec?.suggestions?.topValues
   );
 
-  // Limit to prevent performance issues
   const fieldUpdates: Array<{ field: IndexPatternField; topValues: string[] }> = [];
 
   // Gather field values for all fields first
@@ -229,6 +278,7 @@ const updateFieldTopQueryValues = (hits: any[], dataset: DataView): void => {
     try {
       const result = getFieldValueCounts({
         hits,
+        flattenedHits,
         field: field as any,
         dataSet: dataset, // DataView extends IndexPattern
         count: 5,
@@ -326,6 +376,8 @@ const getStreamingConfig = async (
     ) {
       return undefined;
     }
+    // Metrics shows only the Visualization tab, which would chart a partial table as complete.
+    if ((await getCurrentFlavor(services)) === ExploreFlavor.Metrics) return undefined;
 
     const timeFieldName = query.dataset?.timeFieldName;
     const timeRange = services.data.query.timefilter.timefilter.getTime();
@@ -337,6 +389,8 @@ const getStreamingConfig = async (
       timeFieldName,
       timeRange,
       engineType,
+      // Resolved by executeQueries before this runs.
+      patternsDefaultMode: getPatternsDefaultMode(query),
     });
 
     if (!timeFieldName || !query.dataset?.id) {
@@ -394,6 +448,46 @@ const getStreamingConfig = async (
 };
 
 /**
+ * The streaming query for a tab's aggregation, or undefined to run it on the standard path. Only a
+ * query whose running result the engine reports is streamed: every other aggregation arrives whole
+ * either way, and the standard path cancels it on the cluster when stopped, which releasing an
+ * async job does not (opensearch-project/sql#6004).
+ */
+const getStreamingTabQuery = (
+  state: RootState,
+  services: ExploreServices,
+  flavorId: ExploreFlavor | null,
+  tabQueryString: string
+): string | undefined => {
+  try {
+    const query = state.query;
+    const engineType = query.dataset?.dataSource?.engineType ?? query.dataset?.dataSource?.type;
+    if (
+      flavorId === ExploreFlavor.Metrics ||
+      !queryHasRunningAggregation(tabQueryString) ||
+      !isStreamingEligible(services, {
+        language: query.language,
+        engineType,
+        datasetType: query.dataset?.type,
+      })
+    ) {
+      return undefined;
+    }
+    return enrichStreamingQuery({
+      queryString: tabQueryString,
+      timeFieldName: query.dataset?.timeFieldName,
+      timeRange: services.data.query.timefilter.timefilter.getTime(),
+      engineType,
+      skipDefaultSort: true,
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[STREAMING] Running the tab query on the non-streaming path:', error);
+    return undefined;
+  }
+};
+
+/**
  * Enhanced executeQueries orchestrator - executes queries independently without blocking.
  *
  * A dataset type can require an explicit Run (DatasetTypeConfig meta.requiresExplicitRun): code
@@ -414,6 +508,21 @@ export const executeQueries = createAsyncThunk<
     return;
   }
 
+  // The results about to load are for the current selection (see the dataset change middleware).
+  if (state.queryEditor.isSelectionStale) {
+    dispatch(setIsSelectionStale(false));
+  }
+
+  // The cache keys below come from the stripped query, and whether a `patterns` without `mode=` is
+  // stripped depends on the cluster's default mode, so resolve it first. Awaited only when it must
+  // fetch (a `patterns` without `mode=`, once per data source; tab detection usually already has):
+  // the setup up to the run's abort registration below stays synchronous, so Stop takes effect
+  // from the moment the run starts.
+  if (patternsDefaultModeNeedsFetch(query)) {
+    await ensurePatternsDefaultMode(services.http, query);
+  }
+  const patternsDefaultMode = getPatternsDefaultMode(query);
+
   const defaultCacheKey = defaultPrepareQueryString(query);
   // Use separate cache keys for data table and histogram
   const dataTableCacheKey = defaultCacheKey;
@@ -427,6 +536,7 @@ export const executeQueries = createAsyncThunk<
   const histogramQueryStatus = state.queryEditor.queryStatusMap[histogramCacheKey];
   // Early exit if query should be skipped
   if (shouldSkipQueryExecution(query)) {
+    dispatch(setFoldBuilderAfterRun(false));
     return;
   }
 
@@ -446,6 +556,14 @@ export const executeQueries = createAsyncThunk<
   const isUserInitiated = needsDataTableQuery || needsHistogramQuery;
   if (isUserInitiated) {
     dispatch(setHasUserInitiatedQuery(true));
+  } else if (
+    !Object.values(state.queryEditor.queryStatusMap).some(
+      (status) => status?.status === QueryExecutionStatus.LOADING
+    )
+  ) {
+    // Nothing runs and nothing is under way, so there is no run for the builder to fold after.
+    // (A second call that finds the run already going must leave it armed.)
+    dispatch(setFoldBuilderAfterRun(false));
   }
 
   // The run itself counts as a query until its tab queries are dispatched. They start only once
@@ -477,12 +595,24 @@ export const executeQueries = createAsyncThunk<
   }
 
   const tabPromises = [];
+  let tablePromises: Promise<unknown> = Promise.resolve();
   try {
     const promises = [];
     // Set when the histogram is streamed as its own job, so the synchronous one is not also run.
     let streamedHistogram = false;
+    let streamingTable = false;
+    let reportFirstRows: () => void = () => undefined;
+    const firstRows = new Promise<void>((resolve) => (reportFirstRows = resolve));
     // Execute query without aggregations
     if (needsDataTableQuery) {
+      // An earlier query's streams run under other keys, so registering this run replaces nothing.
+      for (const supersededKey of supersedeOtherStreamingQueries([
+        dataTableCacheKey,
+        histogramCacheKey,
+        prepareHistogramCacheKey(query),
+      ])) {
+        dispatch(clearQueryStatusMapByKey(supersededKey));
+      }
       // Streaming replaces the single-shot data-table fetch when enabled.
       const streamingConfig = await getStreamingConfig(state, services, getState);
       if (runController.signal.aborted) {
@@ -497,6 +627,7 @@ export const executeQueries = createAsyncThunk<
         // the thunk returns the promise.
         let abortTable: () => void = () => undefined;
         registerStreamingAbort(dataTableCacheKey, () => abortTable(), tableToken);
+        streamingTable = true;
         const run = dispatch(
           executeStreamingQuery({
             services,
@@ -505,6 +636,7 @@ export const executeQueries = createAsyncThunk<
             indexName: query.dataset?.title,
             dataSourceId: query.dataset?.dataSource?.id,
             isCurrent: () => isCurrentStreamingRun(dataTableCacheKey, tableToken),
+            onFirstRows: () => reportFirstRows(),
           })
         );
         abortTable = () => run.abort();
@@ -596,9 +728,14 @@ export const executeQueries = createAsyncThunk<
     }
 
     // Execute bucket count query for aggregation queries (non-blocking)
-    // This appends | stats count() to get the true total bucket count
+    // This appends | stats count() to get the true total bucket count. Gated on
+    // queryIsBucketCountable: `timewrap` and label-mode `patterns` are skipped because a count probe
+    // can't reproduce their rendered bucket count.
     const originalQueryString = typeof query.query === 'string' ? query.query : '';
-    if (query.language === 'PPL' && queryHasAggregation(originalQueryString)) {
+    if (
+      query.language === 'PPL' &&
+      queryIsBucketCountable(originalQueryString, { patternsDefaultMode })
+    ) {
       const bucketCountCacheKey = prepareBucketCountCacheKey(query);
       const bucketCountQueryStatus = state.queryEditor.queryStatusMap[bucketCountCacheKey];
       const needsBucketCountQuery =
@@ -615,8 +752,9 @@ export const executeQueries = createAsyncThunk<
       }
     }
 
-    // Wait only for data table query to complete (not histogram)
-    await Promise.all(promises);
+    // Traces and tab queries read the table's first rows, not the whole stream.
+    tablePromises = Promise.all(promises);
+    await (streamingTable ? Promise.race([firstRows, tablePromises]) : tablePromises);
     if (runController.signal.aborted) {
       return;
     }
@@ -730,30 +868,42 @@ export const executeQueries = createAsyncThunk<
       activeTabCacheKey !== defaultCacheKey &&
       !results[activeTabCacheKey];
 
+    // For tabs, the cache key IS the query string. Dispatched synchronously either way, so the tab
+    // reports LOADING before the run's own status is cleared below.
+    const runTabQuery = (cacheKey: string) => {
+      const standard = () =>
+        dispatch(executeTabQuery({ services, cacheKey, queryString: cacheKey }));
+      const streamingQuery = getStreamingTabQuery(state, services, flavorId, cacheKey);
+      if (!streamingQuery) return standard();
+
+      const token = {};
+      let abortTab: () => void = () => undefined;
+      registerStreamingAbort(cacheKey, () => abortTab(), token);
+      const run = dispatch(
+        executeStreamingQuery({
+          services,
+          cacheKey,
+          queryString: streamingQuery,
+          indexName: query.dataset?.title,
+          dataSourceId: query.dataset?.dataSource?.id,
+          runningResult: true,
+          isCurrent: () => isCurrentStreamingRun(cacheKey, token),
+        })
+      );
+      abortTab = () => run.abort();
+      return run
+        .finally(() => unregisterStreamingAbort(cacheKey, token))
+        .then((outcome) => (isStreamUnavailable(outcome) ? standard() : outcome));
+    };
+
     // Execute visualization tab query independently
     if (needsVisualizationTabQuery) {
-      tabPromises.push(
-        dispatch(
-          executeTabQuery({
-            services,
-            cacheKey: visualizationTabCacheKey,
-            queryString: visualizationTabCacheKey, // For tabs, cache key IS the query string
-          })
-        )
-      );
+      tabPromises.push(runTabQuery(visualizationTabCacheKey));
     }
 
     // Execute active tab query if needed and different from default and visualization tab
     if (needsActiveTabQuery) {
-      tabPromises.push(
-        dispatch(
-          executeTabQuery({
-            services,
-            cacheKey: activeTabCacheKey,
-            queryString: activeTabCacheKey, // For tabs, cache key IS the query string
-          })
-        )
-      );
+      tabPromises.push(runTabQuery(activeTabCacheKey));
     }
   } finally {
     // Each tab query now counts as LOADING under its own key, so the run's status can go. That
@@ -767,7 +917,7 @@ export const executeQueries = createAsyncThunk<
   }
 
   // Wait for all tab queries to complete
-  await Promise.all(tabPromises);
+  await Promise.all([...tabPromises, tablePromises]);
 });
 
 /**
@@ -808,11 +958,31 @@ const executeQueryBase = async (
   const queryStartTime = Date.now();
   let abortController: AbortController | undefined;
   let partialRowsShown = false;
-  // A newer run for the same key replaces this run's controller. A superseded run must leave the
-  // key's results, status and controller to its successor.
+  // A superseded run must leave the key's results, status and controller to whatever replaced it:
+  // a newer run for the same key (which replaces this run's controller), or a new search or another
+  // dataset (`supersedeAllActiveQueries`, whose caller clears the statuses).
   const isSuperseded = () => {
+    if (abortController === undefined) return false;
+    if (supersededQueryAbortControllers.has(abortController)) return true;
     const current = activeQueryAbortControllers.get(cacheKey);
-    return abortController !== undefined && current !== undefined && current !== abortController;
+    return current !== undefined && current !== abortController;
+  };
+  // The page shows another dataset than this run's, and nothing superseded the run. Keys don't
+  // name the dataset (results are kept by query text across a refined selection), so its rows
+  // would show as the new selection's: the run settles as stopped instead (no rows, the key back
+  // to UNINITIALIZED), as a run stopped for a refined selection does. It must still settle when its
+  // own LOADING status is still there: a key left LOADING would keep the page loading, and
+  // auto-refresh would skip every tick.
+  const isForAnotherDataset = () => !isSameDataset(getState().query.dataset, query.dataset);
+  // The key's status is still this run's: the statuses weren't cleared or replaced since it started
+  // (a cleared map, e.g. a state replaced by browser history, is the new page's to fill).
+  const ownsStatus = () =>
+    getState().queryEditor.queryStatusMap[cacheKey]?.startTime === queryStartTime;
+  // A run replaced by a newer run of its key no longer owns the key's controller.
+  const releaseController = () => {
+    if (abortController && activeQueryAbortControllers.get(cacheKey) === abortController) {
+      activeQueryAbortControllers.delete(cacheKey);
+    }
   };
 
   try {
@@ -903,19 +1073,29 @@ const executeQueryBase = async (
       // the histogram (an interval or breakdown change) would otherwise never do.
       if (!sourceHistogramQuery) {
         // A newer run of this key aborted this one: the key is that run's to settle.
-        if (isSuperseded() || abortController.signal.aborted) {
+        if (isSuperseded()) {
           return;
         }
         activeQueryAbortControllers.delete(cacheKey);
+        // Stopped (Stop) while it was being built, or the page moved to another dataset.
+        const stopped = abortController.signal.aborted || isForAnotherDataset();
+        if (stopped && !ownsStatus()) return;
         dispatch(
           setIndividualQueryStatus({
             cacheKey,
-            status: {
-              status: QueryExecutionStatus.NO_RESULTS,
-              startTime: queryStartTime,
-              elapsedMs: Date.now() - queryStartTime,
-              error: undefined,
-            },
+            status: stopped
+              ? {
+                  status: QueryExecutionStatus.UNINITIALIZED,
+                  startTime: undefined,
+                  elapsedMs: undefined,
+                  error: undefined,
+                }
+              : {
+                  status: QueryExecutionStatus.NO_RESULTS,
+                  startTime: queryStartTime,
+                  elapsedMs: Date.now() - queryStartTime,
+                  error: undefined,
+                },
           })
         );
         return;
@@ -931,8 +1111,9 @@ const executeQueryBase = async (
     ) {
       let sqlHistogramConfig = histogramConfig;
       let breakdownValues: Array<string | number> | undefined;
-      // Pass 1 finds the top-N breakdown values; pass 2 buckets by them.
-      if (histogramConfig.breakdownField) {
+      // Pass 1 finds the top-N breakdown values; pass 2 buckets by them. A run stopped meanwhile
+      // sends neither (the main fetch below settles it).
+      if (histogramConfig.breakdownField && !abortController.signal.aborted) {
         try {
           const topBreakdownQuery = buildSQLTopBreakdownQuery(queryString, histogramConfig);
           const topBreakdownSource = await createSearchSourceWithQuery(
@@ -1008,12 +1189,27 @@ const executeQueryBase = async (
     // Async sources that return rows while still running hand them to `onPartialResults` on
     // each poll. Only row views stream them: an aggregation's running values reorder as the
     // scan proceeds, so aggregation views wait for the final result.
-    const streamsPartialRows = !isHistogramQuery && !queryHasAggregation(queryString);
+    const streamsPartialRows =
+      !isHistogramQuery &&
+      !queryIsAggregation(queryString, {
+        patternsDefaultMode: getPatternsDefaultMode(getState().query),
+        // A query of an explicit-Run source can start with a command (`stats count(*) by level`).
+        leadingCommand: datasetRequiresExplicitRun(services.data.query.queryString, query.dataset),
+      });
 
     const onPartialResults = (partialResults: SearchResponse<any>, dataFrame: IDataFrame) => {
-      // Drop partials once this run is cancelled (a newer run of the key aborts it) or a newer
-      // query cleared its key; writing them would bring the key back and keep the page loading.
-      if (abortController?.signal.aborted || !getState().queryEditor.queryStatusMap[cacheKey]) {
+      // Drop partials once this run is cancelled (a newer run of the key aborts it), replaced, or a
+      // newer query cleared its key; writing them would bring the key back and keep the page loading.
+      if (
+        abortController?.signal.aborted ||
+        isSuperseded() ||
+        !getState().queryEditor.queryStatusMap[cacheKey]
+      ) {
+        return;
+      }
+      // The page moved to another dataset: stop the query, which then settles as stopped.
+      if (isForAnotherDataset()) {
+        abortController?.abort();
         return;
       }
       partialRowsShown = true;
@@ -1046,6 +1242,17 @@ const executeQueryBase = async (
       );
     };
 
+    // Stopped or superseded while the query was being built (e.g. while its data view loaded):
+    // don't send it. An interceptor that overrides `search()` skips the base class's
+    // already-aborted check (PPLSearchInterceptor does), so a source's interceptor can start a
+    // server-side job before the signal stops anything. The catch below settles this run as
+    // stopped, or leaves the key to whatever superseded it.
+    if (abortController.signal.aborted) {
+      throw Object.assign(new Error('The query was stopped before it was sent'), {
+        name: 'AbortError',
+      });
+    }
+
     // `onPartialResults` and `pollInterval` only matter to polling sources.
     const rawResults = await searchSource.fetch({
       abortSignal: abortController.signal,
@@ -1056,7 +1263,15 @@ const executeQueryBase = async (
     });
 
     if (isSuperseded()) {
+      releaseController();
       return;
+    }
+    // Stopped for a refined selection but answered anyway, or the page moved to another dataset
+    // meanwhile: the rows are the previous selection's, so the run settles as stopped instead.
+    if (isForAnotherDataset()) {
+      throw Object.assign(new Error('The query was stopped for another dataset'), {
+        name: 'AbortError',
+      });
     }
 
     // Add response stats to inspector
@@ -1110,7 +1325,9 @@ const executeQueryBase = async (
 
     return rawResultsWithMeta;
   } catch (error: any) {
-    if (isSuperseded()) {
+    // Replaced, or for a dataset the page no longer shows with statuses that are no longer its own.
+    if (isSuperseded() || (isForAnotherDataset() && !ownsStatus())) {
+      releaseController();
       return;
     }
 
@@ -1122,8 +1339,9 @@ const executeQueryBase = async (
     // Clean up aborted/failed query from active controllers
     activeQueryAbortControllers.delete(cacheKey);
 
-    // Handle abort errors - reset query status to initial state
-    if (error instanceof Error && error.name === 'AbortError') {
+    // Handle abort errors - reset query status to initial state. A run that failed after the page
+    // moved to another dataset settles the same way: its error is about the previous selection.
+    if ((error instanceof Error && error.name === 'AbortError') || isForAnotherDataset()) {
       dispatch(
         setIndividualQueryStatus({
           cacheKey,

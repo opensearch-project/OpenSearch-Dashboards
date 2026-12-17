@@ -34,7 +34,10 @@ export const useMultiQueryDecorations = () => {
 
       const collection = getCollection(editor);
 
+      // Agent Traces queries are PPL only, with no multi-query labels, so the gutter column for
+      // them is not drawn: otherwise the line number sits indented, unlike Logs and Traces.
       collection.clear();
+      editor.updateOptions({ glyphMargin: false });
     },
     [getCollection]
   );

@@ -9,7 +9,7 @@ import { merge, Subscription } from 'rxjs';
 import { distinctUntilChanged, map } from 'rxjs/operators';
 import { createRoot, Root } from 'react-dom/client';
 import { i18n } from '@osd/i18n';
-import { RequestAdapter, DataAdapter, Adapters, FormattedData } from '../../../inspector/public';
+import { RequestAdapter, DataAdapter, Adapters } from '../../../inspector/public';
 import {
   opensearchFilters,
   Filter,
@@ -23,7 +23,9 @@ import { Container, Embeddable, IEmbeddable } from '../../../embeddable/public';
 import {
   DashboardContainer,
   IVariableInterpolationService,
+  VariableValue,
   createNoOpVariableInterpolationService,
+  hasLoadingVariables,
 } from '../../../dashboard/public';
 import { ExploreInput, ExploreOutput } from './types';
 import {
@@ -40,6 +42,7 @@ import { ExploreServices } from '../types';
 import { ExpressionRenderError } from '../../../expressions/public';
 import { AxisFieldNameMappings, RenderChartConfig } from '../components/visualizations/types';
 import { DOC_HIDE_TIME_COLUMN_SETTING, SAMPLE_SIZE_SETTING } from '../../common';
+import { datasetRequiresExplicitRun } from '../application/utils/requires_explicit_run';
 import * as columnActions from '../application/legacy/discover/application/utils/state_management/common';
 import { buildColumns } from '../application/legacy/discover/application/utils/columns';
 import { UiActionsStart, APPLY_FILTER_TRIGGER } from '../../../ui_actions/public';
@@ -70,8 +73,31 @@ import {
   ExploreEmbeddableContent,
   ExploreEmbeddableError,
   ExploreEmbeddableState,
+  hasResults,
 } from './explore_embeddable_state';
 import { DocViewFilterFn } from '../types/doc_views_types';
+import { visDataToTabular } from '../components/visualizations/utils/vis_data_to_tabular';
+import { parseErrorEnvelope } from '../application/utils/parse_error_envelope';
+
+/**
+ * The text a failed fetch shows on the panel. A search strategy's error arrives as a serialised
+ * envelope in the message: show its details, else its reason, as Explore's error panel does, and
+ * never the raw JSON or the envelope's type (an internal code). A plain message is shown as it is.
+ */
+const getFetchErrorMessage = (error: unknown): string => {
+  const { body, message } = (error ?? {}) as {
+    body?: { message?: unknown };
+    message?: unknown;
+  };
+  for (const candidate of [body?.message, message]) {
+    if (typeof candidate !== 'string' || candidate === '') continue;
+    const envelope = parseErrorEnvelope(candidate);
+    if (!envelope) return candidate;
+    const text = envelope.details || envelope.reason;
+    if (text) return text;
+  }
+  return 'An error occurred';
+};
 
 interface ExploreEmbeddableConfig {
   savedExplore: SavedExplore;
@@ -132,11 +158,17 @@ export class ExploreEmbeddable
   private filterManager: FilterManager;
   private services: ExploreServices;
   private readonly indexPattern?: IndexPattern;
+  /**
+   * Whether the panel's dataset needs an explicit Run (DatasetTypeConfig meta.requiresExplicitRun).
+   * The Logs-tab columns, the loading state and what triggers a fetch differ for those.
+   */
+  private readonly requiresExplicitRun: boolean;
   private state?: ExploreEmbeddableState;
-  private prevState = {
-    filters: undefined as Filter[] | undefined,
-    query: undefined as Query | undefined,
-    timeRange: undefined as TimeRange | undefined,
+  // The inputs of the last fetch, undefined until the first one.
+  private prevState?: {
+    filters: Filter[] | undefined;
+    query: Query | undefined;
+    timeRange: TimeRange | undefined;
   };
   private node?: HTMLElement;
   private root?: Root;
@@ -145,6 +177,8 @@ export class ExploreEmbeddable
   private interpolationService: IVariableInterpolationService =
     createNoOpVariableInterpolationService();
   private variableSubscription?: Subscription;
+  // Dashboard variables, for table data links.
+  private variables?: VariableValue[];
   public originalQuery?: string;
   private lastInterpolatedQuery?: string;
 
@@ -189,6 +223,10 @@ export class ExploreEmbeddable
     this.activeTab = activeTab;
     this.visualization = visualization;
     this.indexPattern = savedExplore.searchSource.getField('index') ?? undefined;
+    this.requiresExplicitRun = datasetRequiresExplicitRun(
+      services.data?.query?.queryString,
+      savedExplore.searchSource.getField('query')?.dataset
+    );
     // manage data adapters for CSV export
     this.inspectorAdaptors = {
       requests: new RequestAdapter(),
@@ -203,6 +241,7 @@ export class ExploreEmbeddable
     // Initialize variable support before SearchSource setup so the interpolation
     // service is available for the initial query.
     this.initializeVariableSubscription(parent);
+    this.variables = this.interpolationService.getVariables();
     this.initializeSearchSource();
 
     this.inputSubscription = this.getInput$().subscribe(() => {
@@ -211,6 +250,12 @@ export class ExploreEmbeddable
     this.autoRefreshFetchSubscription = getServices()
       .timefilter.getAutoRefreshFetch$()
       .subscribe(() => {
+        // A tick while the panel's query runs would restart it, and with an interval shorter than
+        // the query the panel would never show a result. The next tick after it settles refreshes;
+        // the dashboard's Refresh (reload) still replaces a running query.
+        if (this.isFetching()) {
+          return;
+        }
         this.handleInputChange(true);
       });
     // Must include output$ here: when a panel title is edited, the base Embeddable.onResetInput()
@@ -279,9 +324,7 @@ export class ExploreEmbeddable
         this.variableSubscription = dashboardContainer.variableService
           .getVariables$()
           .subscribe((variables) => {
-            const hasLoading = variables.some((v) => 'loading' in v && v?.loading);
-            if (hasLoading) return;
-
+            if (hasLoadingVariables(variables)) return;
             this.handleVariablesChange();
           });
       }
@@ -289,33 +332,44 @@ export class ExploreEmbeddable
   }
 
   /**
-   * Handle variable changes - interpolate query and refetch
+   * Handle variable changes. Table data links can use dashboard variables, so
+   * keep them first. Then refetch when the interpolated query changes, and
+   * otherwise re-render only if the link variables changed. Variable option
+   * reloads (e.g. on a time range change) emit with the same values, and must
+   * not re-render the panel.
    */
   private handleVariablesChange() {
-    if (!this.originalQuery || !this.interpolationService.hasVariables(this.originalQuery)) {
-      return;
+    const variables = this.interpolationService.getVariables();
+    const linkVariablesChanged = !isEqual(variables, this.variables);
+    if (linkVariablesChanged) {
+      this.variables = variables;
     }
 
-    const { searchSource } = this.savedExplore;
-    const currentQuery = searchSource.getField('query');
-    const interpolatedQuery = this.interpolationService.interpolate(
-      this.originalQuery,
-      currentQuery?.language
-    );
+    if (this.originalQuery && this.interpolationService.hasVariables(this.originalQuery)) {
+      const { searchSource } = this.savedExplore;
+      const currentQuery = searchSource.getField('query');
+      const interpolatedQuery = this.interpolationService.interpolate(
+        this.originalQuery,
+        currentQuery?.language
+      );
 
-    if (interpolatedQuery === this.lastInterpolatedQuery) {
-      return;
+      if (interpolatedQuery !== this.lastInterpolatedQuery) {
+        this.lastInterpolatedQuery = interpolatedQuery;
+        if (currentQuery) {
+          searchSource.setField('query', {
+            ...currentQuery,
+            query: interpolatedQuery,
+          });
+        }
+        // The refetch re-renders with the new variables.
+        this.handleInputChange(true);
+        return;
+      }
     }
-    this.lastInterpolatedQuery = interpolatedQuery;
 
-    if (currentQuery) {
-      searchSource.setField('query', {
-        ...currentQuery,
-        query: interpolatedQuery,
-      });
+    if (linkVariablesChanged) {
+      this.renderComponent();
     }
-
-    this.handleInputChange(true);
   }
 
   private initializeSearchSource() {
@@ -447,10 +501,14 @@ export class ExploreEmbeddable
 
   private async handleInputChange(force = false) {
     const { filters, query, timeRange } = this.input;
+    // For a dataset that needs an explicit Run, the dashboard's query (DQL or Lucene) is not
+    // compared: the panel runs its own query, which the dashboard query can't be combined with, so
+    // a change to it alone returns the same rows and only costs a billed scan.
     const fetchRequested =
       force ||
+      !this.prevState ||
       !opensearchFilters.onlyDisabledFiltersChanged(filters, this.prevState.filters) ||
-      !isEqual(query, this.prevState.query) ||
+      (!this.requiresExplicitRun && !isEqual(query, this.prevState.query)) ||
       !isEqual(timeRange, this.prevState.timeRange);
 
     // Pause fetching while not visible (e.g. a collapsed section). Owe a fetch
@@ -494,6 +552,11 @@ export class ExploreEmbeddable
     this.abortController = abortController;
 
     this.updateOutput({ loading: true, error: undefined });
+    // For a dataset that needs an explicit Run, nothing to show until the first run settles; "No
+    // results found" only once one returned none. A refresh keeps the previous rows on screen.
+    if (this.requiresExplicitRun && !this.hasRenderedResults()) {
+      this.transitionToLoading();
+    }
 
     try {
       const content = await this.fetchContent(abortController.signal, { ...this.input.timeRange });
@@ -676,38 +739,11 @@ export class ExploreEmbeddable
       });
     }
 
-    // set tabular for DataViewComponent to display via adapters.data.getTabular()
     if (this.inspectorAdaptors.data && visualizationData?.transformedData) {
-      const tabularColumns = [
-        ...(visualizationData.numericalColumns ?? []),
-        ...(visualizationData.categoricalColumns ?? []),
-        ...(visualizationData.dateColumns ?? []),
-        ...(visualizationData.unknownColumns ?? []),
-      ].sort((a, b) => a.id - b.id);
       const indexPattern = searchSource.getField('index');
 
       this.inspectorAdaptors.data.setTabularLoader(
-        () => ({
-          columns: tabularColumns.map((col) => ({
-            name: col.name,
-            field: col.column,
-          })),
-
-          // format data rows and transform into shape {raw, formatted}
-          rows: visualizationData.transformedData.map((row) => {
-            const formattedRow: Record<string, FormattedData> = {};
-            for (const col of tabularColumns) {
-              const value = row[col.column];
-              const field = indexPattern?.fields.getByName(col.name);
-              const formatted =
-                field && indexPattern?.getFormatterForField
-                  ? indexPattern.getFormatterForField(field).convert(value)
-                  : String(value ?? '');
-              formattedRow[col.column] = new FormattedData(value, formatted);
-            }
-            return formattedRow;
-          }),
-        }),
+        () => visDataToTabular(visualizationData, indexPattern),
         { returnsFormattedValues: true }
       );
     }
@@ -723,13 +759,27 @@ export class ExploreEmbeddable
   private normalizeError(error: unknown): ExploreEmbeddableError {
     const requestError = error as {
       name?: string;
-      message?: string;
-      body?: { error?: string; message?: string };
+      body?: { error?: string };
     };
     return {
       name: requestError?.body?.error || requestError?.name || 'Error',
-      message: requestError?.body?.message || requestError?.message || 'An error occurred',
+      message: getFetchErrorMessage(error),
     };
+  }
+
+  // A fetch is running while it owns the abort controller; a superseded one doesn't clear its
+  // successor's.
+  private isFetching() {
+    return this.abortController !== undefined;
+  }
+
+  private hasRenderedResults() {
+    return this.state?.status === 'ready' && hasResults(this.state.content);
+  }
+
+  private transitionToLoading() {
+    this.state = { status: 'loading' };
+    this.renderComponent();
   }
 
   private transitionToReady(content: ExploreEmbeddableContent) {
@@ -754,6 +804,8 @@ export class ExploreEmbeddable
         state={this.state}
         selectedColumns={this.getSelectedColumns()}
         hideTimeColumn={this.services.uiSettings.get(DOC_HIDE_TIME_COLUMN_SETTING, false)}
+        requiresExplicitRun={this.requiresExplicitRun}
+        variables={this.variables}
         onAddColumn={this.onAddColumn}
         onRemoveColumn={this.onRemoveColumn}
         onFilter={this.onFilter}

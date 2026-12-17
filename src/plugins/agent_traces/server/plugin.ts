@@ -32,6 +32,8 @@ export class AgentTracesPlugin implements Plugin<AgentTracesPluginSetup, AgentTr
     core.capabilities.registerProvider(() => ({
       agentTraces: {
         agentTracesEnabled: false,
+        queryBuilderEnabled: false,
+        pplAnalyzeEnabled: false,
       },
     }));
 
@@ -53,6 +55,9 @@ export class AgentTracesPlugin implements Plugin<AgentTracesPluginSetup, AgentTr
           agentTraces: {
             ...(capabilities.agentTraces || {}),
             agentTracesEnabled: config.agentTraces?.enabled ?? false,
+            queryBuilderEnabled: config.agentTracesQueryBuilder?.enabled ?? false,
+            // Inspect query is one flag across Explore and Agent Traces: explore.pplAnalyze.enabled.
+            pplAnalyzeEnabled: config.pplAnalyze?.enabled ?? false,
           },
         };
       } catch (error) {

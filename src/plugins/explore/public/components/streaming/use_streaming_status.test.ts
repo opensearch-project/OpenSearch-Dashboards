@@ -3,9 +3,27 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useStreamingStatus } from './use_streaming_status';
+import { usePageStreamingStatus, useStreamingStatus } from './use_streaming_status';
 
 let mockPrepareThrows = false;
+let mockActiveTabId = 'logs';
+const mockTabKeys: Record<string, string | undefined> = {
+  statistics: 'stats-key',
+  visualization: 'tab-key',
+  finished: 'finished-key',
+  logs: undefined,
+};
+
+jest.mock('../../../../opensearch_dashboards_react/public', () => ({
+  useOpenSearchDashboards: () => ({
+    services: {
+      tabRegistry: {
+        getTab: (id: string) =>
+          mockTabKeys[id] ? { prepareQuery: () => mockTabKeys[id] } : { prepareQuery: undefined },
+      },
+    },
+  }),
+}));
 
 jest.mock('../../application/utils/state_management/actions/query_actions', () => ({
   defaultPrepareQueryString: () => {
@@ -20,6 +38,8 @@ jest.mock('../../application/utils/state_management/actions/query_actions', () =
 const statusMap: Record<string, unknown> = {
   'results-key': { streaming: { isPolling: true, fractionDone: 0.4 } },
   'tab-key': { status: 'ready' },
+  'stats-key': { streaming: { isPolling: false, fractionDone: 0.8, aborted: true } },
+  'finished-key': { streaming: { isPolling: false, fractionDone: 1 } },
 };
 
 jest.mock('react', () => ({
@@ -32,6 +52,7 @@ jest.mock('react-redux', () => ({
     selector({
       query: { query: 'source=logs', language: 'PPL' },
       queryEditor: { queryStatusMap: statusMap },
+      ui: { activeTabId: mockActiveTabId },
     }),
 }));
 
@@ -77,5 +98,50 @@ describe('useStreamingStatus', () => {
 
     expect(cacheKey).toBeUndefined();
     expect(isPolling).toBe(false);
+  });
+});
+
+describe('usePageStreamingStatus', () => {
+  beforeEach(() => {
+    mockPrepareThrows = false;
+    mockActiveTabId = 'logs';
+  });
+
+  it('follows the results query on a tab that runs no query of its own', () => {
+    const { cacheKey, isPolling } = usePageStreamingStatus();
+
+    expect(cacheKey).toBe('results-key');
+    expect(isPolling).toBe(true);
+  });
+
+  it("follows the active tab's query once it has streamed, so its own end state shows", () => {
+    // The aggregation was stopped while the results query is still running: the bar and the
+    // announcement describe the aggregation the tab shows.
+    mockActiveTabId = 'statistics';
+
+    const { cacheKey, streaming, isPolling } = usePageStreamingStatus();
+
+    expect(cacheKey).toBe('stats-key');
+    expect(streaming).toEqual(expect.objectContaining({ aborted: true, fractionDone: 0.8 }));
+    expect(isPolling).toBe(false);
+  });
+
+  it("stays on the tab's query once it finishes, even while the results query still runs", () => {
+    // The tab shows the aggregation, so the bar ends with it; Stop stays offered for the rest.
+    mockActiveTabId = 'finished';
+
+    const { cacheKey, isPolling } = usePageStreamingStatus();
+
+    expect(cacheKey).toBe('finished-key');
+    expect(isPolling).toBe(false);
+  });
+
+  it('falls back to the results query when the tab query ran on the standard path', () => {
+    mockActiveTabId = 'visualization';
+
+    const { cacheKey, isPolling } = usePageStreamingStatus();
+
+    expect(cacheKey).toBe('results-key');
+    expect(isPolling).toBe(true);
   });
 });

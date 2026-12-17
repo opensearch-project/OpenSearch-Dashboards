@@ -3,15 +3,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BehaviorSubject } from 'rxjs';
+import { useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from '@testing-library/react';
+import { BehaviorSubject, Subject } from 'rxjs';
 import { skip } from 'rxjs/operators';
 import { ExploreEmbeddable, getCrosshairGroup } from './explore_embeddable';
+import { ExploreEmbeddableComponent } from './explore_embeddable_component';
 import { ExploreInput } from './types';
 import { EXPLORE_EMBEDDABLE_TYPE } from './constants';
 import { discoverPluginMock } from '../application/legacy/discover/mocks';
 import { visualizationRegistry } from '../components/visualizations/visualization_registry';
+import { VisFieldType } from '../components/visualizations/types';
 import { Container, ContainerInput, EmbeddableInput } from '../../../embeddable/public';
 import { IVariableInterpolationService } from '../../../dashboard/public';
+import { getServices } from '../application/legacy/discover/opensearch_dashboards_services';
 
 // Mock react-dom/client
 const mockUnmount = jest.fn();
@@ -436,6 +442,192 @@ describe('ExploreEmbeddable', () => {
     expect(errorElement.type).toBe(readyElement.type);
   });
 
+  describe('fetch error message', () => {
+    // A failed request as the http service rejects it: `body.message` holds the server's message,
+    // which a search strategy sets to a serialised `{ error: { type, reason, details }, status }`.
+    const httpError = (message: string, statusText = 'Forbidden') =>
+      Object.assign(new Error(statusText), {
+        body: { statusCode: 403, error: statusText, message },
+      });
+    const envelope = (error: Record<string, string>) => JSON.stringify({ error, status: 403 });
+
+    const failWith = async (error: unknown) => {
+      mockSavedExplore.searchSource.fetch.mockRejectedValueOnce(error);
+      (embeddable as any).node = mockNode;
+      await (embeddable as any).handleInputChange(true);
+      const output = embeddable.getOutput();
+      expect(output.loading).toBe(false);
+      expect((embeddable as any).state).toEqual({ status: 'error', error: output.error });
+      return output.error!;
+    };
+
+    test('shows the details of a serialised error', async () => {
+      const error = await failWith(
+        httpError(
+          envelope({
+            type: 'FakeQueryException',
+            reason: 'Fake query failed',
+            details: 'The fake source refused the query.',
+          })
+        )
+      );
+      expect(error.message).toBe('The fake source refused the query.');
+      expect(error.name).toBe('Forbidden');
+    });
+
+    test('shows the reason of a serialised error without details', async () => {
+      const error = await failWith(httpError(envelope({ reason: 'Fake query failed' })));
+      expect(error.message).toBe('Fake query failed');
+    });
+
+    test("never shows a serialised error's type", async () => {
+      const withText = await failWith(
+        httpError(envelope({ type: 'FAKE_INTERNAL_CODE', details: 'The fake source is down.' }))
+      );
+      expect(withText.message).toBe('The fake source is down.');
+      expect(withText.name).not.toBe('FAKE_INTERNAL_CODE');
+
+      // No text to show: neither the raw JSON nor the type, but the error's own message.
+      const typeOnly = await failWith(httpError(envelope({ type: 'FAKE_INTERNAL_CODE' })));
+      expect(typeOnly.message).toBe('Forbidden');
+      expect(typeOnly.name).not.toBe('FAKE_INTERNAL_CODE');
+    });
+
+    test('falls back to the default text when a serialised error has no text at all', async () => {
+      const error = await failWith(httpError(envelope({ type: 'FAKE_INTERNAL_CODE' }), ''));
+      expect(error.message).toBe('An error occurred');
+    });
+
+    test('shows the details of a serialised error thrown without a response body', async () => {
+      const error = await failWith(
+        new Error(envelope({ reason: 'Fake query failed', details: 'Fake details.' }))
+      );
+      expect(error.message).toBe('Fake details.');
+    });
+
+    test('shows a plain message as it is', async () => {
+      const error = await failWith(httpError('Fake source is not reachable', 'Bad Request'));
+      expect(error.message).toBe('Fake source is not reachable');
+      expect(error.name).toBe('Bad Request');
+    });
+
+    test('shows a malformed serialised error as it is', async () => {
+      const malformed = '{"error":{"reason":"Fake query failed","details":"cut';
+      const error = await failWith(httpError(malformed));
+      expect(error.message).toBe(malformed);
+    });
+  });
+
+  // With an interval shorter than the query, a tick that restarted the running query meant the
+  // panel never showed a result, and each restart started the scan over on the source.
+  describe('auto-refresh', () => {
+    const response = (id: string) => ({
+      hits: { hits: [{ _id: id, _source: { field1: id } }], total: 1 },
+    });
+    const flush = async () => {
+      for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    let ticks: Subject<void>;
+    let panel: ExploreEmbeddable;
+    let pending: Array<{ signal: AbortSignal; resolve: (value: unknown) => void }>;
+
+    beforeEach(() => {
+      ticks = new Subject<void>();
+      (getServices().timefilter.getAutoRefreshFetch$ as jest.Mock).mockReturnValueOnce(ticks);
+      pending = [];
+      mockSavedExplore.searchSource.fetch.mockImplementation(
+        ({ abortSignal }: { abortSignal: AbortSignal }) =>
+          new Promise((resolve) => pending.push({ signal: abortSignal, resolve }))
+      );
+      const services = createMockServices();
+      panel = new ExploreEmbeddable(
+        {
+          savedExplore: mockSavedExplore,
+          editUrl: '/app/explore/logs/test',
+          editPath: 'test',
+          indexPatterns: [],
+          editable: true,
+          filterManager: services.filterManager,
+          services,
+          editApp: 'explore/logs',
+        },
+        mockInput,
+        mockExecuteTriggerActions,
+        container
+      );
+      (panel as any).node = mockNode;
+    });
+
+    afterEach(() => panel.destroy());
+
+    test('a tick while the query runs neither starts another nor stops it', async () => {
+      panel.reload();
+      await flush();
+      expect(pending).toHaveLength(1);
+
+      ticks.next();
+      ticks.next();
+      await flush();
+      expect(pending).toHaveLength(1);
+      expect(pending[0].signal.aborted).toBe(false);
+
+      pending[0].resolve(response('first'));
+      await flush();
+      expect((panel as any).state.content.rows).toEqual(response('first').hits.hits);
+    });
+
+    test('the next tick after the query settles runs it again', async () => {
+      panel.reload();
+      await flush();
+      pending[0].resolve(response('first'));
+      await flush();
+
+      ticks.next();
+      await flush();
+      expect(pending).toHaveLength(2);
+    });
+
+    test('a tick after a failed query runs it again', async () => {
+      mockSavedExplore.searchSource.fetch.mockRejectedValueOnce(new Error('failed'));
+      panel.reload();
+      await flush();
+      expect(panel.getOutput().error).toBeDefined();
+
+      ticks.next();
+      await flush();
+      expect(pending).toHaveLength(1);
+    });
+
+    test("the dashboard's Refresh still replaces the running query", async () => {
+      panel.reload();
+      await flush();
+      panel.reload();
+      await flush();
+      expect(pending).toHaveLength(2);
+      expect(pending[0].signal.aborted).toBe(true);
+
+      // The replaced query no longer holds the ticks back once its successor settles.
+      pending[1].resolve(response('second'));
+      await flush();
+      ticks.next();
+      await flush();
+      expect(pending).toHaveLength(3);
+    });
+
+    test('is loading, with no view state, until the first run settles', async () => {
+      panel.reload();
+      await flush();
+      expect(panel.getOutput().loading).toBe(true);
+      expect((panel as any).state).toBeUndefined();
+
+      pending[0].resolve(response('first'));
+      await flush();
+      expect(panel.getOutput().loading).toBe(false);
+      expect((panel as any).state.status).toBe('ready');
+    });
+  });
+
   test('reload requests a forced input refresh', () => {
     const spy = jest.spyOn(embeddable as any, 'handleInputChange').mockResolvedValue(undefined);
     embeddable.reload();
@@ -677,6 +869,181 @@ describe('ExploreEmbeddable', () => {
     expect(fetchSpy).toHaveBeenCalled();
   });
 
+  test('handleInputChange fetches on the first render even without a time range', async () => {
+    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    (embeddable as any).node = mockNode;
+    (embeddable as any).input.timeRange = undefined;
+
+    await (embeddable as any).handleInputChange();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  // A panel whose saved search's dataset type does (or doesn't) need an explicit Run.
+  const createPanelOn = (requiresExplicitRun: boolean, { mockFetch = true } = {}) => {
+    const services = createMockServices();
+    services.data.query.queryString.getDatasetService = jest.fn().mockReturnValue({
+      getType: jest.fn().mockReturnValue({ meta: { requiresExplicitRun } }),
+    });
+    const panelContainer = createTestContainer('dataset-panel');
+    const searchSource = createMockSearchSource({
+      getField: jest.fn((field) => {
+        if (field === 'index') return { id: 'test-index' };
+        if (field === 'query') {
+          return { query: 'test', language: 'PPL', dataset: { id: 'd', type: 'MY_TYPE' } };
+        }
+        return null;
+      }),
+    });
+    const panel = new ExploreEmbeddable(
+      {
+        savedExplore: { ...mockSavedExplore, searchSource },
+        editUrl: '/app/explore/logs/test',
+        editPath: 'test',
+        indexPatterns: [],
+        editable: true,
+        filterManager: services.filterManager,
+        services,
+        editApp: 'explore/logs',
+      },
+      { ...mockInput, id: 'dataset-panel' },
+      mockExecuteTriggerActions,
+      panelContainer
+    );
+    const fetchSpy = mockFetch
+      ? jest.spyOn(panel as any, 'fetch').mockResolvedValue(undefined)
+      : undefined;
+    (panel as any).node = mockNode;
+    const cleanup = () => {
+      panel.destroy();
+      panelContainer.destroy();
+    };
+    return { panel: panel as any, fetchSpy, searchSource, cleanup };
+  };
+
+  test('reads requiresExplicitRun from the saved search dataset type', () => {
+    const explicit = createPanelOn(true);
+    const other = createPanelOn(false);
+    expect(explicit.panel.requiresExplicitRun).toBe(true);
+    expect(other.panel.requiresExplicitRun).toBe(false);
+    explicit.cleanup();
+    other.cleanup();
+  });
+
+  test('does not re-run an explicit-Run panel when only the dashboard query changes', async () => {
+    // The panel's own query is what runs; a dashboard query (DQL or Lucene) can't be added to it,
+    // so re-running would return the same rows as if they had been filtered.
+    const { panel, fetchSpy, cleanup } = createPanelOn(true);
+    await panel.handleInputChange();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    panel.input.query = { query: 'level:ERROR', language: 'kuery' };
+    await panel.handleInputChange();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // A time range change still re-runs it.
+    panel.input.timeRange = { from: 'now-1h', to: 'now' };
+    await panel.handleInputChange();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    cleanup();
+  });
+
+  test('re-runs another panel when the dashboard query changes, as before', async () => {
+    const { panel, fetchSpy, cleanup } = createPanelOn(false);
+    await panel.handleInputChange();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    panel.input.query = { query: 'level:ERROR', language: 'kuery' };
+    await panel.handleInputChange();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    cleanup();
+  });
+
+  test('owes no fetch for a dashboard query change on a hidden explicit-Run panel', async () => {
+    const { panel, fetchSpy, cleanup } = createPanelOn(true);
+    await panel.handleInputChange();
+    panel.input.isVisible = false;
+    panel.input.query = { query: 'level:ERROR', language: 'kuery' };
+    await panel.handleInputChange();
+    expect(panel.pendingFetchOnResume).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  describe('loading state', () => {
+    // The search starts after the panel awaits a setting, so settle it once it has started.
+    const deferFetch = (searchSource: any) => {
+      let resolveFetch: ((value: unknown) => void) | undefined;
+      searchSource.fetch.mockImplementationOnce(
+        () => new Promise((resolve) => (resolveFetch = resolve))
+      );
+      return async (rows: unknown[]) => {
+        while (!resolveFetch) await new Promise((resolve) => setTimeout(resolve, 0));
+        resolveFetch({ hits: { hits: rows, total: rows.length } });
+      };
+    };
+    const lastRenderedState = () => mockRender.mock.calls.at(-1)?.[0].props.state;
+
+    test('shows a loading state, not "No results", before the first explicit run settles', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      const settle = deferFetch(searchSource);
+
+      const run = panel.fetch();
+      expect(lastRenderedState()).toEqual({ status: 'loading' });
+
+      await settle([{ _id: '1', _source: { field1: 'value1' } }]);
+      await run;
+      expect(lastRenderedState()).toEqual(expect.objectContaining({ status: 'ready' }));
+      cleanup();
+    });
+
+    test('shows the loading state again while a run follows one that returned nothing', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      searchSource.fetch.mockResolvedValueOnce({ hits: { hits: [], total: 0 } });
+      await panel.fetch();
+      expect(lastRenderedState().content.rows).toEqual([]);
+
+      const settle = deferFetch(searchSource);
+      const run = panel.fetch();
+      expect(lastRenderedState()).toEqual({ status: 'loading' });
+      await settle([]);
+      await run;
+      cleanup();
+    });
+
+    test('keeps the previous results on screen while a refresh runs', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      searchSource.fetch.mockResolvedValueOnce({
+        hits: { hits: [{ _id: '1', _source: { field1: 'value1' } }], total: 1 },
+      });
+      await panel.fetch();
+      const previous = panel.state;
+      mockRender.mockClear();
+
+      const settle = deferFetch(searchSource);
+      const run = panel.fetch();
+      expect(panel.state).toBe(previous);
+      expect(mockRender).not.toHaveBeenCalled();
+      await settle([]);
+      await run;
+      cleanup();
+    });
+
+    test('shows no loading state for another dataset, as before', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(false, { mockFetch: false });
+      panel.root = mockRoot;
+      const settle = deferFetch(searchSource);
+
+      const run = panel.fetch();
+      expect(panel.state).toBeUndefined();
+      expect(mockRender).not.toHaveBeenCalled();
+
+      await settle([]);
+      await run;
+      cleanup();
+    });
+  });
+
   test('handleInputChange skips fetch while not visible and records one is owed', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
     (embeddable as any).node = mockNode;
@@ -703,8 +1070,8 @@ describe('ExploreEmbeddable', () => {
 
   test('does not refetch a mounted panel after a visibility-only collapse and expansion', () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    // The first render fetches, even without a time range from the container.
     embeddable.render(mockNode);
-    embeddable.reload();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     container.updateInput({ isVisible: false });
@@ -715,8 +1082,8 @@ describe('ExploreEmbeddable', () => {
 
   test('fetches once on expansion after repeated forced refreshes while hidden', () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    // The first render fetches, even without a time range from the container.
     embeddable.render(mockNode);
-    embeddable.reload();
     container.updateInput({ isVisible: false });
 
     embeddable.reload();
@@ -745,8 +1112,8 @@ describe('ExploreEmbeddable', () => {
     },
   ])('fetches once on expansion after $name changes while hidden', ({ input }) => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    // The first render fetches, even without a time range from the container.
     embeddable.render(mockNode);
-    embeddable.reload();
     container.updateInput({ isVisible: false });
 
     container.updateInput(input);
@@ -761,8 +1128,8 @@ describe('ExploreEmbeddable', () => {
   test('does not refetch on expansion when only disabled filters changed while hidden', () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
     container.updateInput({ filters: [] });
+    // The first render fetches, even without a time range from the container.
     embeddable.render(mockNode);
-    embeddable.reload();
     container.updateInput({ isVisible: false });
 
     container.updateInput({
@@ -1018,7 +1385,7 @@ describe('ExploreEmbeddable', () => {
   test('formats row values using field formatter when available', async () => {
     const mockConverter = jest.fn().mockReturnValue('formatted');
     const mockGetFormatterForField = jest.fn().mockReturnValue({ convert: mockConverter });
-    const mockGetByName = jest.fn().mockReturnValue({ name: 'price' });
+    const mockGetByName = jest.fn().mockReturnValue({ name: 'price', type: 'number' });
 
     mockSavedExplore.searchSource.getField = jest.fn().mockImplementation((field: string) => {
       if (field === 'index') {
@@ -1034,7 +1401,7 @@ describe('ExploreEmbeddable', () => {
       await import('../components/visualizations/utils/normalize_result_rows');
     jest.spyOn(mockNormalizeResultRows, 'normalizeResultRows').mockReturnValueOnce({
       transformedData: [{ price: 42 }],
-      numericalColumns: [{ name: 'price', column: 'price' } as any],
+      numericalColumns: [{ id: 0, name: 'price', column: 'price', schema: VisFieldType.Numerical }],
       categoricalColumns: [],
       dateColumns: [],
       unknownColumns: [],
@@ -1094,6 +1461,251 @@ describe('ExploreEmbeddable', () => {
 
     instance.destroy();
     localContainer.destroy();
+  });
+
+  describe('data link variables', () => {
+    const createEmbeddableInDashboard = (
+      id: string,
+      interpolation: Partial<IVariableInterpolationService>,
+      { rendered = true } = {}
+    ) => {
+      const parent = createTestContainer(
+        id,
+        { panels: { [id]: { type: EXPLORE_EMBEDDABLE_TYPE, explicitInput: { id } } } },
+        interpolation
+      );
+      const mockServices = createMockServices();
+      const emb = new ExploreEmbeddable(
+        {
+          savedExplore: mockSavedExplore,
+          editUrl: '/app/explore/logs/test',
+          editPath: 'test',
+          indexPatterns: [],
+          editable: true,
+          filterManager: mockServices.filterManager,
+          services: mockServices,
+          editApp: 'explore/logs',
+        },
+        { ...mockInput, id },
+        mockExecuteTriggerActions,
+        parent
+      );
+      if (rendered) {
+        emb.render(document.createElement('div'));
+      }
+      return { parent, emb };
+    };
+
+    test('keeps dashboard variables, before the first render too', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard(
+        'links-var-emb',
+        { getVariables },
+        { rendered: false }
+      );
+
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'a' }]);
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'b' }]);
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('ignores emits while variables are loading', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard('links-loading-emb', { getVariables });
+      const renderSpy = jest.spyOn(emb as any, 'renderComponent');
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'], loading: true }]);
+
+      expect(renderSpy).not.toHaveBeenCalled();
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'a' }]);
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('re-renders once on a variable change, and not when the values are unchanged', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard('links-render-emb', { getVariables });
+      const renderSpy = jest.spyOn(emb as any, 'renderComponent');
+
+      // Option reloads emit with the same values: no re-render.
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['a'] }]);
+      expect(renderSpy).not.toHaveBeenCalled();
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('does not render again when the query uses variables and refetches', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard('links-refetch-emb', {
+        getVariables,
+        hasVariables: jest.fn((str: string) => str.includes('$')),
+        interpolate: jest.fn().mockReturnValue('source = logs | where service = "b"'),
+      });
+      emb.originalQuery = 'source = logs | where service = "$service"';
+      const renderSpy = jest.spyOn(emb as any, 'renderComponent');
+      let variablesAtRefetch: unknown;
+      const updateSpy = jest.spyOn(emb as any, 'handleInputChange').mockImplementation(async () => {
+        variablesAtRefetch = (emb as any).variables;
+      });
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(updateSpy).toHaveBeenCalledWith(true);
+      // The refetch must carry the new values, not the ones before this emit.
+      expect(variablesAtRefetch).toEqual([{ name: 'service', value: 'b' }]);
+      expect(renderSpy).not.toHaveBeenCalled();
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('re-renders without a refetch when the interpolated query is unchanged', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard('links-same-query-emb', {
+        getVariables,
+        hasVariables: jest.fn((str: string) => str.includes('$')),
+        interpolate: jest.fn().mockReturnValue('source = logs | where env = "prod"'),
+      });
+      emb.originalQuery = 'source = logs | where env = "$env"';
+      (emb as any).lastInterpolatedQuery = 'source = logs | where env = "prod"';
+      const renderSpy = jest.spyOn(emb as any, 'renderComponent');
+      const updateSpy = jest
+        .spyOn(emb as any, 'handleInputChange')
+        .mockImplementation(async () => {});
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'b' }]);
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('keeps every added column after a variable-only change', () => {
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard(
+        'links-columns-emb',
+        { getVariables },
+        { rendered: false }
+      );
+      jest.spyOn(emb as any, 'fetch').mockResolvedValue(undefined);
+      emb.render(document.createElement('div'));
+
+      getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+      parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+
+      (emb as any).onAddColumn('column3');
+      (emb as any).onAddColumn('column4');
+
+      expect(emb.getInput().columns).toEqual(['column1', 'column2', 'column3', 'column4']);
+
+      emb.destroy();
+      parent.destroy();
+    });
+
+    test('a variable-only re-render updates the panel without remounting it', async () => {
+      const realCreateRoot = jest.requireActual('react-dom/client').createRoot;
+      (createRoot as jest.Mock).mockImplementationOnce((node: HTMLElement) => realCreateRoot(node));
+      let mounts = 0;
+      let renderedVariables: unknown;
+      (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(({ variables }) => {
+        useEffect(() => {
+          mounts++;
+        }, []);
+        renderedVariables = variables;
+        return null;
+      });
+      const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
+      const { parent, emb } = createEmbeddableInDashboard(
+        'links-remount-emb',
+        { getVariables },
+        { rendered: false }
+      );
+
+      try {
+        await act(async () => {
+          emb.render(document.createElement('div'));
+        });
+        expect(mounts).toBe(1);
+
+        getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
+        await act(async () => {
+          parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
+        });
+
+        expect(renderedVariables).toEqual([{ name: 'service', value: 'b' }]);
+        // A remount would reset TableVis pagination and column filters.
+        expect(mounts).toBe(1);
+      } finally {
+        (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(() => null);
+        await act(async () => {
+          emb.destroy();
+        });
+        parent.destroy();
+      }
+    });
+
+    test('a fetch hands the new rows to the mounted panel', async () => {
+      const realCreateRoot = jest.requireActual('react-dom/client').createRoot;
+      (createRoot as jest.Mock).mockImplementationOnce((node: HTMLElement) => realCreateRoot(node));
+      let mounts = 0;
+      let renderedRows: unknown;
+      (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(({ state }) => {
+        useEffect(() => {
+          mounts++;
+        }, []);
+        renderedRows = state.status === 'ready' ? state.content.rows : undefined;
+        return null;
+      });
+      const { parent, emb } = createEmbeddableInDashboard(
+        'links-refetch-emb',
+        { getVariables: jest.fn().mockReturnValue([]) },
+        { rendered: false }
+      );
+
+      try {
+        await act(async () => {
+          emb.render(document.createElement('div'));
+        });
+        expect(mounts).toBe(1);
+        const rowsBeforeReload = renderedRows;
+
+        // The reload's response carries other rows than the first render's fetch.
+        mockSavedExplore.searchSource.fetch.mockResolvedValueOnce({
+          hits: { hits: [{ _id: '3', _source: { field1: 'value3' } }] },
+        });
+        await act(async () => {
+          emb.reload();
+        });
+        expect(renderedRows).toBeDefined();
+        expect(renderedRows).not.toBe(rowsBeforeReload);
+        expect(mounts).toBe(1);
+      } finally {
+        (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(() => null);
+        await act(async () => {
+          emb.destroy();
+        });
+        parent.destroy();
+      }
+    });
   });
 
   describe('variable interpolation in panel metadata', () => {

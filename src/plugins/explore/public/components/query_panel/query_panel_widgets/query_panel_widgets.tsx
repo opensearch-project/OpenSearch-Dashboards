@@ -30,7 +30,11 @@ interface QueryPanelWidgetsProps {
   onToggleAnalyze?: () => void;
   hasAnalyzeResult?: boolean;
   hideAskAI?: boolean;
+  /** The Ask AI link is not shown: Prompt is a choice of the mode toggle, which takes its place. */
+  askAIInModeToggle?: boolean;
   builderOnly?: boolean;
+  /** The Code / Builder switch, kept in this row so it doesn't take a column of the panel. */
+  modeToggle?: React.ReactNode;
 }
 
 export const QueryPanelWidgets = ({
@@ -38,7 +42,9 @@ export const QueryPanelWidgets = ({
   onToggleAnalyze,
   hasAnalyzeResult,
   hideAskAI,
+  askAIInModeToggle,
   builderOnly,
+  modeToggle,
 }: QueryPanelWidgetsProps) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { queryPanelActionsRegistry } = services;
@@ -88,7 +94,8 @@ export const QueryPanelWidgets = ({
             <div className="exploreQueryPanelWidgets__verticalSeparator" />
           </>
         )}
-        {!hideAskAI && <AskAIButton />}
+        {!hideAskAI && !askAIInModeToggle && <AskAIButton />}
+        {modeToggle}
       </div>
     </div>
   );

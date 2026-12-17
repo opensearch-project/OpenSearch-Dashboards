@@ -782,9 +782,11 @@ const DatasetSelect: React.FC<DatasetSelectProps> = ({
                           if (saveDataset) {
                             // Convert dataView back to dataset to get the correct type
                             const updatedDataset = await dataViews.convertToDataset(dataView);
-                            onSelect(updatedDataset);
-                            // Clear the saved-objects cache so the refetch below picks up the newly saved dataset.
+                            // Clear before selecting: the selection loads the saved data view back
+                            // into the cache, and clearing after it would evict the view before
+                            // the selection's query reads it.
                             dataViews.clearCache();
+                            onSelect(updatedDataset);
                             await fetchDatasets();
                           } else {
                             onSelect(query.dataset);

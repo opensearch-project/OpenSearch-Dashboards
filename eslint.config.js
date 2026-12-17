@@ -811,6 +811,7 @@ module.exports = defineConfig([
     '**/*.js.snap',
     '.opensearch',
     '.chromium',
+    '.cache',
     'build',
     'built_assets',
     'preinstall_check.js',

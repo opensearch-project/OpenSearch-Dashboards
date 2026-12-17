@@ -4,20 +4,51 @@
  */
 
 import React, { useMemo } from 'react';
-import { EuiFlexGroup, EuiFlexItem } from '@elastic/eui';
+import { EuiFlexGroup, EuiFlexItem, EuiLoadingChart } from '@elastic/eui';
 import { VisualizationNoResults, VisualizationRequestError } from '../../../visualizations/public';
-import { getDocViewsRegistry } from '../application/legacy/discover/opensearch_dashboards_services';
+import {
+  getDocViewsRegistry,
+  getServices,
+  IndexPattern,
+} from '../application/legacy/discover/opensearch_dashboards_services';
 import { DataTable } from '../components/data_table/data_table';
 import { TableVis } from '../components/visualizations/table/table_vis';
 import { TableChartStyle } from '../components/visualizations/table/table_vis_config';
 import { CommonVisualizationRender } from '../components/visualizations/visualization_render';
+import { processDisplayedColumns } from '../helpers/use_displayed_columns';
 import { getLegacyDisplayedColumns } from '../helpers/data_table_helper';
-import { ExploreEmbeddableContent, ExploreEmbeddableViewProps } from './explore_embeddable_state';
+import { UI_SETTINGS } from '../../../data/common';
+import {
+  ExploreEmbeddableContent,
+  ExploreEmbeddableViewProps,
+  hasResults,
+} from './explore_embeddable_state';
 
 type LogsContent = Extract<ExploreEmbeddableContent, { kind: 'logs' }>;
+
+/** How many rows carry each field, as Discover counts them for its fields list. */
+const getFieldCounts = (rows: LogsContent['rows'], indexPattern: IndexPattern) => {
+  const fieldCounts: Record<string, number> = {};
+  for (const row of rows) {
+    const flattened =
+      typeof indexPattern.flattenHit === 'function'
+        ? indexPattern.flattenHit(row)
+        : (row?._source ?? {});
+    for (const fieldName of Object.keys(flattened)) {
+      fieldCounts[fieldName] = (fieldCounts[fieldName] || 0) + 1;
+    }
+  }
+  return fieldCounts;
+};
+
 type ExploreEmbeddableDataTableProps = Pick<
   ExploreEmbeddableViewProps,
-  'selectedColumns' | 'hideTimeColumn' | 'onAddColumn' | 'onRemoveColumn' | 'onFilter'
+  | 'selectedColumns'
+  | 'hideTimeColumn'
+  | 'requiresExplicitRun'
+  | 'onAddColumn'
+  | 'onRemoveColumn'
+  | 'onFilter'
 > & {
   content: LogsContent;
 };
@@ -26,21 +57,38 @@ const ExploreEmbeddableDataTable = ({
   content,
   selectedColumns,
   hideTimeColumn,
+  requiresExplicitRun,
   onAddColumn,
   onRemoveColumn,
   onFilter,
 }: ExploreEmbeddableDataTableProps) => {
+  const { uiSettings } = getServices();
   const docViewsRegistry = useMemo(() => getDocViewsRegistry(), []);
+  // For a dataset that needs an explicit Run, process the saved columns the way Discover's table
+  // does: drop columns that neither the dataset nor the returned rows have, falling back to
+  // _source, so a panel never shows only "-". Other sources show the saved columns as before.
+  const { dataset, rows } = content;
   const displayedColumns = useMemo(() => {
-    // Preserve the current argument order and effective display behavior. Correcting the legacy
-    // helper call is a separate product-semantic change, not part of this structural refactor.
-    return getLegacyDisplayedColumns(
-      selectedColumns ?? [],
-      content.dataset,
-      !hideTimeColumn,
-      false
+    if (!selectedColumns) {
+      return [];
+    }
+    if (!requiresExplicitRun) {
+      // As Discover's legacy table: no column left shows the document (_source), and the
+      // shortDots:enable and doc_table:hideTimeColumn settings apply.
+      return getLegacyDisplayedColumns(
+        selectedColumns.length ? selectedColumns : ['_source'],
+        dataset,
+        !!uiSettings.get(UI_SETTINGS.SHORT_DOTS_ENABLE),
+        hideTimeColumn
+      );
+    }
+    return processDisplayedColumns(
+      selectedColumns,
+      dataset,
+      uiSettings,
+      rows.length ? { fieldCounts: getFieldCounts(rows, dataset) } : undefined
     );
-  }, [content.dataset, hideTimeColumn, selectedColumns]);
+  }, [selectedColumns, dataset, rows, requiresExplicitRun, hideTimeColumn, uiSettings]);
 
   return (
     <DataTable
@@ -59,16 +107,6 @@ const ExploreEmbeddableDataTable = ({
   );
 };
 
-const hasResults = (content: ExploreEmbeddableContent) => {
-  switch (content.kind) {
-    case 'logs':
-    case 'table':
-      return content.rows.length > 0;
-    case 'chart':
-      return content.data.transformedData.length > 0;
-  }
-};
-
 const renderContent = (
   content: ExploreEmbeddableContent,
   {
@@ -77,6 +115,8 @@ const renderContent = (
     onFilter,
     selectedColumns,
     hideTimeColumn,
+    requiresExplicitRun,
+    variables,
     onSelectTimeRange,
     crosshairGroup,
   }: ExploreEmbeddableViewProps
@@ -92,6 +132,7 @@ const renderContent = (
           content={content}
           selectedColumns={selectedColumns}
           hideTimeColumn={hideTimeColumn}
+          requiresExplicitRun={requiresExplicitRun}
           onAddColumn={onAddColumn}
           onRemoveColumn={onRemoveColumn}
           onFilter={onFilter}
@@ -103,6 +144,7 @@ const renderContent = (
           columns={content.columns}
           rows={content.rows}
           styleOptions={content.config.styles as TableChartStyle}
+          variables={variables}
           disableActions={true}
         />
       );
@@ -125,7 +167,20 @@ const ExploreEmbeddableView = (props: ExploreEmbeddableViewProps) => {
   const { state } = props;
 
   let content: React.ReactNode = null;
-  if (state.status === 'error') {
+  if (state.status === 'loading') {
+    content = (
+      <EuiFlexGroup
+        justifyContent="center"
+        alignItems="center"
+        responsive={false}
+        data-test-subj="exploreEmbeddableLoading"
+      >
+        <EuiFlexItem grow={false}>
+          <EuiLoadingChart size="xl" />
+        </EuiFlexItem>
+      </EuiFlexGroup>
+    );
+  } else if (state.status === 'error') {
     content = (
       <VisualizationRequestError
         error={state.error.message || state.error.name || 'An error occurred'}

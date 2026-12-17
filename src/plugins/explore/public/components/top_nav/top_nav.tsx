@@ -10,7 +10,6 @@ import { AppMountParameters } from 'opensearch-dashboards/public';
 import { useSelector as useNewStateSelector, useDispatch } from 'react-redux';
 import { useOpenOnUrlMarker } from '../../../../opensearch_dashboards_utils/public';
 import { useSyncQueryStateWithUrl, cancelPPLAnalyze } from '../../../../data/public';
-import { runPPLAnalyzeWithSource } from '../../application/utils/languages';
 import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
 import { TopNavMenuItemRenderType } from '../../../../navigation/public';
 import { PLUGIN_ID } from '../../../common';
@@ -29,12 +28,13 @@ import { getSaveButtonRun } from './top_nav_links/top_nav_save/top_nav_save';
 import { SavedExplore } from '../../saved_explore';
 import {
   setDateRange,
+  setFoldBuilderAfterRun,
   setHasUserInitiatedQuery,
   setOverallQueryStatus,
 } from '../../application/utils/state_management/slices/query_editor/query_editor_slice';
 import { clearResults } from '../../application/utils/state_management/slices';
 import { useClearEditors, useEditorRef } from '../../application/hooks';
-import { onEditorRunActionCreator } from '../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
+import { runEditorQuery } from '../../application/utils/run_editor_query';
 import { abortAllActiveQueries } from '../../application/utils/state_management/actions/query_actions';
 import { abortAllStreamingQueries } from '../../application/utils/streaming/streaming_abort_registry';
 import { QueryExecutionButton } from './query_execution_button';
@@ -102,6 +102,9 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
 
   const dispatch = useDispatch();
 
+  // The editor's text for Save to compare with the query that last ran (undefined when unmounted).
+  const getEditorText = useCallback(() => editorRef.current?.getValue(), [editorRef]);
+
   const topNavLinks = useMemo(() => {
     return getTopNavLinks(
       services,
@@ -113,11 +116,13 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
         flavorId,
         tabDefinition,
         activeTabId,
+        getEditorText,
       },
       clearEditors,
       savedExplore
     );
   }, [
+    getEditorText,
     savedExplore,
     dataset,
     searchContext,
@@ -157,23 +162,14 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
         dispatch(setDateRange(payload.dateRange));
       }
 
-      const editorText =
-        editorRef.current?.getValue() ?? String(queryString.getQuery().query || '');
-      // @ts-expect-error TS2345 TODO(ts-error): fixme
-      dispatch(onEditorRunActionCreator(services, editorText));
-
-      // Refresh the analyze panel (if open) with the freshly-executed query text.
-      // Sourced from the editor rather than the query bar's own state so it stays
-      // in sync with what actually ran.
-      const currentQuery = queryString.getQuery();
-      runPPLAnalyzeWithSource({
-        query: { ...currentQuery, query: editorText },
-        http: services.http,
-        timefilter: timefilter.timefilter,
-        onlyIfOpen: true,
-      });
+      // Runs the editor's text and refreshes the analyze panel if it is open.
+      // Everything that comes through here is a run the person asked for (Run, Refresh, Update,
+      // Cmd/Ctrl+Enter, or a range picked from the date picker, which the search bar submits the
+      // same way), so the builder folds when it finishes. The page's own queries (auto-refresh,
+      // a dataset change) do not come through here.
+      runEditorQuery(dispatch, services, editorRef, { foldBuilder: true });
     },
-    [dispatch, services, editorRef, queryString, timefilter]
+    [dispatch, services, editorRef]
   );
 
   const handleQueryCancel = useCallback(() => {
@@ -182,6 +178,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
     const stoppedStreaming = abortAllStreamingQueries();
     cancelPPLAnalyze();
     dispatch(setHasUserInitiatedQuery(false));
+    dispatch(setFoldBuilderAfterRun(false));
 
     // A stopped streaming query keeps the rows it already rendered, and each run publishes its own
     // terminal status with how far it got, so clearing results or resetting the status here would
@@ -232,12 +229,14 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
           flavorId,
           tabDefinition,
           activeTabId,
+          getEditorText,
         },
         savedExplore
       );
       saveButtonRun({} as HTMLElement);
     }
   }, [
+    getEditorText,
     services,
     startSyncingQueryStateWithUrl,
     searchContext,
@@ -299,6 +298,16 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
   // When chrome is hidden (e.g. `?embed=true`) the header portal isn't
   // rendered, so render the search bar + date picker inline instead.
   const isEmbedded = !useObservable(services.chrome.getIsVisible$(), true);
+
+  // A new (unsaved) search sets its own crumb, the flavor's name ("Logs"), so the trail reads
+  // "Workspace / Logs" rather than the chrome's fallback app title ("Overview"). A saved search's
+  // crumbs are set when it loads (`usePageInitialization`).
+  const newSearchCrumb = flavorId ? `${flavorId[0].toUpperCase()}${flavorId.slice(1)}` : '';
+  useEffect(() => {
+    if (savedExplore?.id || !newSearchCrumb) return;
+    services.chrome.setBreadcrumbs([{ text: newSearchCrumb }]);
+  }, [savedExplore?.id, newSearchCrumb, services.chrome]);
+
   const datePickerMode = isEmbedded
     ? TopNavMenuItemRenderType.IN_PLACE
     : showDatePicker && TopNavMenuItemRenderType.IN_PORTAL;

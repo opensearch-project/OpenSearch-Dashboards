@@ -222,6 +222,7 @@ export const DiscoverChartContainer = () => {
           data={data}
           services={services}
           showHistogram={showHistogram}
+          warnings={rawResults?.warnings}
         />
       )}
       {flavorId === ExploreFlavor.Traces && (

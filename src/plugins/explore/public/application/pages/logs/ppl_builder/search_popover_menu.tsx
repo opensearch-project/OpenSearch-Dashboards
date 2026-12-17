@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   EuiFieldSearch,
   EuiIcon,
+  EuiLink,
   EuiLoadingSpinner,
   EuiPopover,
   EuiPopoverTitle,
@@ -28,6 +29,10 @@ export interface SearchMenuOption {
   leadingIcon?: string;
   hint?: React.ReactNode;
   tooltip?: string;
+  /** Shown but not choosable, its `tooltip` saying why. */
+  disabled?: boolean;
+  /** Show the label in the body font, not the code font, for text rather than an identifier. */
+  plainLabel?: boolean;
   onSelect: () => void;
   dataTestSubj?: string;
 }
@@ -40,8 +45,11 @@ export interface TriggerParts {
 
 interface SearchPopoverMenuProps {
   options: SearchMenuOption[];
-  trigger: (toggle: () => void) => TriggerParts;
+  /** `isOpen` is for the anchor's `aria-expanded`. */
+  trigger: (toggle: () => void, isOpen: boolean) => TriggerParts;
   checkable?: boolean;
+  /** Whether the list is announced as a multi-select. Defaults to `checkable`: a checked list is one. */
+  multiSelect?: boolean;
   allowCreate?: {
     onCreate: (value: string) => void;
     dataTestSubj?: string;
@@ -54,32 +62,64 @@ interface SearchPopoverMenuProps {
   onSearchChange?: (search: string) => void;
   // Server-side fetch in flight: drives the search-box spinner and "Loading…" row.
   loading?: boolean;
+  /** The options could not be loaded: says so, with a retry, and still takes a typed value. */
+  error?: { message: string; retryLabel: string; onRetry: () => void };
   // Reorder filtered options by how well they match the typed text (prefix first,
   // then shortest). Off by default so semantic lists (operators, fields) keep their order.
   rankByQuery?: boolean;
   searchPlaceholder: string;
   emptyMessage: string;
+  /** A small-caps label over the list, such as "Slower than", when the menu edits one value. */
+  title?: string;
   searchDataTestSubj?: string;
+  /** A short, fixed list needs no search box. On by default. */
+  searchable?: boolean;
 }
+
+const getItems = (list: HTMLElement | null): HTMLElement[] =>
+  list ? Array.from(list.querySelectorAll<HTMLElement>('[role="option"]')) : [];
+
+const focusItem = (
+  list: HTMLElement | null,
+  where: 'next' | 'previous' | 'first' | 'last',
+  current = -1
+) => {
+  const items = getItems(list);
+  if (!items.length) return;
+  const index =
+    where === 'first'
+      ? 0
+      : where === 'last'
+        ? items.length - 1
+        : where === 'next'
+          ? Math.min(current + 1, items.length - 1)
+          : Math.max(current - 1, 0);
+  items[index].focus();
+};
 
 export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
   options,
   trigger,
   checkable,
+  multiSelect,
   allowCreate,
   keepOpenOnSelect,
   autoOpen,
   onOpen,
   onSearchChange,
   loading,
+  error,
   rankByQuery,
   searchPlaceholder,
   emptyMessage,
+  title,
   searchDataTestSubj,
+  searchable = true,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const firstMatchRef = useRef<SearchMenuOption | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (autoOpen) {
@@ -120,6 +160,7 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     });
 
   const selectOption = (option: SearchMenuOption) => {
+    if (option.disabled) return;
     option.onSelect();
     // On multi-select, clear via changeSearch (not setSearch) so a server-side
     // source restores its unfiltered list.
@@ -151,15 +192,45 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     else if (allowCreate && q) create(q);
   };
 
-  const { anchor, leading, wrapperClassName } = trigger(toggleOpen);
+  const { anchor, leading, wrapperClassName } = trigger(toggleOpen, isOpen);
+
+  // Arrow keys move through the options, as in any listbox; Up from the first goes back to the
+  // search box.
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys: Record<string, 'next' | 'previous' | 'first' | 'last'> = {
+      ArrowDown: 'next',
+      ArrowUp: 'previous',
+      Home: 'first',
+      End: 'last',
+    };
+    const move = keys[e.key];
+    if (!move) return;
+    e.preventDefault();
+    const items = getItems(listRef.current);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (move === 'previous' && index <= 0 && searchable) {
+      listRef.current?.closest('.plqFnPopover')?.querySelector<HTMLElement>('input')?.focus();
+      return;
+    }
+    focusItem(listRef.current, move, index);
+  };
 
   const renderRow = (option: SearchMenuOption) => {
+    // An option that is off says why to a screen reader too, not only in a tooltip on hover.
+    const reasonId = option.disabled && option.tooltip ? `plqReason-${option.key}` : null;
     const asFieldOption = checkable || !!option.leadingIcon;
     const button = (
       <button
         key={option.key}
         type="button"
-        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}`}
+        className={`plqFnPopover__item${asFieldOption ? ' plqFieldOption' : ''}${
+          option.disabled ? ' plqFnPopover__item--disabled' : ''
+        }`}
+        // Not natively disabled, which would take it out of the tab order and its reason with it.
+        role="option"
+        aria-selected={checkable ? !!option.selected : undefined}
+        aria-disabled={option.disabled}
+        aria-describedby={reasonId ?? undefined}
         onClick={() => selectOption(option)}
         data-test-subj={option.dataTestSubj}
       >
@@ -177,7 +248,11 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
           )
         )}
         {option.description != null ? (
-          <span className="plqFnPopover__labeled">
+          <span
+            className={`plqFnPopover__labeled${
+              option.plainLabel ? ' plqFnPopover__labeled--plain' : ''
+            }`}
+          >
             <strong>{option.label}</strong>
             <span className="plqFnPopover__desc">{option.description}</span>
           </span>
@@ -190,7 +265,17 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
     if (!option.tooltip) return button;
     return (
       <EuiToolTip key={option.key} content={option.tooltip} position="right">
-        {button}
+        {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
+        {option.disabled ? (
+          <span className="plqFnPopover__disabledWrap">
+            {button}
+            <span id={reasonId ?? undefined} className="euiScreenReaderOnly">
+              {option.tooltip}
+            </span>
+          </span>
+        ) : (
+          button
+        )}
       </EuiToolTip>
     );
   };
@@ -206,11 +291,20 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
         </div>
       );
     }
+    const errorRow = error ? (
+      <div className="plqFnPopover__empty" role="alert" data-test-subj="pplBuilderMenuError">
+        {error.message}{' '}
+        <EuiLink onClick={error.onRetry} data-test-subj="pplBuilderMenuRetry">
+          {error.retryLabel}
+        </EuiLink>
+      </div>
+    ) : null;
     if (filtered.length === 0 && !allowCreateNow) {
-      return <div className="plqFnPopover__empty">{emptyMessage}</div>;
+      return errorRow ?? <div className="plqFnPopover__empty">{emptyMessage}</div>;
     }
     return (
       <>
+        {errorRow}
         {filtered.map((option, i) => {
           const header =
             option.group && option.group !== filtered[i - 1]?.group ? (
@@ -249,22 +343,38 @@ export const SearchPopoverMenu: React.FC<SearchPopoverMenuProps> = ({
       anchorPosition="downLeft"
       panelClassName="plqFnPopover"
     >
-      <EuiPopoverTitle paddingSize="s">
-        <EuiFieldSearch
-          compressed
-          autoFocus
-          isLoading={loading}
-          value={search}
-          onChange={(e) => changeSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !isImeComposing(e)) applyFirst();
-            if (e.key === 'Escape') close();
-          }}
-          placeholder={searchPlaceholder}
-          data-test-subj={searchDataTestSubj}
-        />
-      </EuiPopoverTitle>
-      <div className="plqFnPopover__list">{renderListBody()}</div>
+      {searchable && (
+        <EuiPopoverTitle paddingSize="s">
+          <EuiFieldSearch
+            compressed
+            autoFocus
+            isLoading={loading}
+            value={search}
+            onChange={(e) => changeSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !isImeComposing(e)) applyFirst();
+              if (e.key === 'Escape') close();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                focusItem(listRef.current, 'first');
+              }
+            }}
+            placeholder={searchPlaceholder}
+            data-test-subj={searchDataTestSubj}
+          />
+        </EuiPopoverTitle>
+      )}
+      {title && <div className="plqFnPopover__title">{title}</div>}
+      <div
+        ref={listRef}
+        className="plqFnPopover__list"
+        role="listbox"
+        tabIndex={-1}
+        aria-multiselectable={(multiSelect ?? checkable) || undefined}
+        onKeyDown={onListKeyDown}
+      >
+        {renderListBody()}
+      </div>
     </EuiPopover>
   );
 

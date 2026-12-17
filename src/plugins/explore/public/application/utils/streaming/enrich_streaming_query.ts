@@ -4,8 +4,13 @@
  */
 
 import {
+  canAppendPPLDefaultSort,
   formatTimePickerDate,
   getDataSourceEngineCapabilities,
+  getPPLFirstCommand,
+  insertPPLWhereCommand,
+  isPPLMultiDatasetQuery,
+  PPLPatternsMode,
   TimeRange,
 } from '../../../../../data/common';
 
@@ -13,29 +18,14 @@ import {
  * Applies the query enrichment that `PPLSearchInterceptor` performs, for the streaming path which
  * bypasses that interceptor.
  *
- * Must stay byte-identical to `PPLSearchInterceptor.buildQuery` and `appendDefaultSort`; a
+ * Must stay byte-identical to `PPLSearchInterceptor.buildQuery` and `appendDefaultSort` (the sort
+ * decision is the shared `canAppendPPLDefaultSort`); a
  * divergence means the same query returns different results depending on whether streaming is
  * enabled. Dashboard filters are intentionally absent: the interceptor applies those only for the
  * `dashboards` app.
  */
 
 const DATE_FORMAT = 'YYYY-MM-DD HH:mm:ss.SSS';
-
-// chart and timechart emit their own time column, so a trailing sort on the dataset field fails.
-const SORT_BLOCKING_COMMANDS = [
-  'sort',
-  'stats',
-  'head',
-  'rare',
-  'top',
-  'rename',
-  'chart',
-  'timechart',
-];
-const SORT_BLOCKING_COMMAND_REGEX = new RegExp(
-  `\\|\\s*(${SORT_BLOCKING_COMMANDS.join('|')})\\b`,
-  'i'
-);
 
 /**
  * Open Distro PPL rejects a bare string compared against a timestamp and needs `TIMESTAMP(...)`.
@@ -59,32 +49,27 @@ export const buildTimeFilterWhereClause = (
 };
 
 /**
- * Inserts a where command directly after the source clause.
+ * Inserts a where command directly after the source clause, or into each dataset of a multisearch
+ * or union query.
  *
- * Kept byte-identical to `PPLFilterUtils.insertWhereCommand`, which the standard (interceptor) path
- * uses: the streaming and non-streaming paths must enrich a query the same way or one query returns
- * different results depending on whether streaming is on. That shared implementation splits on a
- * bare `|`, which mis-handles a `|` inside a string literal or bracketed subquery; the bug is
- * tracked against the util so both paths can be fixed together rather than diverging here.
+ * The same implementation as `PPLFilterUtils.insertWhereCommand`, which the standard (interceptor)
+ * path uses: the streaming and non-streaming paths must enrich a query the same way or one query
+ * returns different results depending on whether streaming is on. Both call the data plugin's
+ * `insertPPLWhereCommand`, which does not split on a `|` inside a string literal, identifier or
+ * bracketed subsearch.
  */
-export const insertWhereCommand = (query: string, whereCommand: string): string => {
-  if (!whereCommand) return query;
-  const commands = query.split('|');
-  commands.splice(1, 0, whereCommand);
-  return commands.map((cmd) => cmd.trim()).join(' | ');
-};
+export const insertWhereCommand = (query: string, whereCommand: string): string =>
+  insertPPLWhereCommand(query, whereCommand);
 
 /**
  * A default sort is only appended when the query neither projects specific fields nor contains a
- * command whose output order the sort would override.
+ * command whose output order the sort would override. Shared with `PPLSearchInterceptor` (see
+ * `canAppendPPLDefaultSort`), so both paths decide identically.
  */
-export const canAppendDefaultSort = (queryString: string): boolean => {
-  const masked = queryString
-    .replace(/\[.*?\]/g, (match) => '\0'.repeat(match.length))
-    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (match) => '\0'.repeat(match.length));
-  const hasFieldsProjection = /\|\s*fields\b/i.test(masked) && !/\|\s*fields\s+\*/i.test(masked);
-  return !hasFieldsProjection && !SORT_BLOCKING_COMMAND_REGEX.test(masked);
-};
+export const canAppendDefaultSort = (
+  queryString: string,
+  patternsDefaultMode?: PPLPatternsMode
+): boolean => canAppendPPLDefaultSort(queryString, { patternsDefaultMode });
 
 export interface EnrichStreamingQueryArgs {
   queryString: string;
@@ -96,6 +81,11 @@ export interface EnrichStreamingQueryArgs {
    * meaningless over buckets.
    */
   skipDefaultSort?: boolean;
+  /**
+   * The cluster's default `patterns` mode, which decides whether a `patterns` without `mode=` drops
+   * the time field. Undefined when unknown.
+   */
+  patternsDefaultMode?: PPLPatternsMode;
 }
 
 export const enrichStreamingQuery = ({
@@ -104,17 +94,27 @@ export const enrichStreamingQuery = ({
   timeRange,
   engineType,
   skipDefaultSort = false,
+  patternsDefaultMode,
 }: EnrichStreamingQueryArgs): string => {
   let enriched = queryString;
+  // As in the interceptor: a search query gets the time filter and the default sort, a multisearch
+  // or union query the time filter in each dataset and no sort, anything else (describe, show)
+  // neither.
+  const isSearch = getPPLFirstCommand(queryString) === 'search';
 
-  if (timeFieldName && timeRange) {
+  if (timeFieldName && timeRange && (isSearch || isPPLMultiDatasetQuery(queryString))) {
     enriched = insertWhereCommand(
       enriched,
       buildTimeFilterWhereClause(timeFieldName, timeRange, engineType)
     );
   }
 
-  if (!skipDefaultSort && timeFieldName && canAppendDefaultSort(enriched)) {
+  if (
+    isSearch &&
+    !skipDefaultSort &&
+    timeFieldName &&
+    canAppendDefaultSort(enriched, patternsDefaultMode)
+  ) {
     enriched = `${enriched} | sort - \`${timeFieldName}\``;
   }
 

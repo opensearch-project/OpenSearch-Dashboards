@@ -94,10 +94,14 @@ export const VisualizationContainer = React.memo(() => {
         paddingSize="none"
       >
         <div className="exploreVisPanel__inner">
-          {visualizationBuilder.renderVisualization({
-            timeRange: searchContext?.timeRange,
-            onSelectTimeRange,
-          })}
+          {/* The builder keeps the last data it was given, so cleared results (a stopped running
+              aggregation) would otherwise leave the previous chart on screen. */}
+          {results
+            ? visualizationBuilder.renderVisualization({
+                timeRange: searchContext?.timeRange,
+                onSelectTimeRange,
+              })
+            : null}
         </div>
       </EuiPanel>
     </div>

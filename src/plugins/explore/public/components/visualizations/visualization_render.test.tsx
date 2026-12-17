@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { BehaviorSubject } from 'rxjs';
 import dateMath from '@elastic/datemath';
 import { VisualizationRender, CommonVisualizationRender } from './visualization_render';
@@ -176,6 +176,43 @@ describe('VisualizationRender', () => {
     expect(screen.getByTestId('tableVisualization')).toBeInTheDocument();
   });
 
+  describe('table data link variables', () => {
+    const lastTableVisVariables = () => {
+      const { TableVis } = jest.requireMock('./table/table_vis');
+      const calls = (TableVis as jest.Mock).mock.calls;
+      return calls[calls.length - 1][0].variables;
+    };
+
+    it('passes the latest dashboard variables to the table visualization', () => {
+      const variables$ = new BehaviorSubject([{ name: 'env', value: 'prod' }]);
+      render(
+        <VisualizationRender
+          data$={new BehaviorSubject<VisData | undefined>(mockVisData)}
+          config$={new BehaviorSubject<RenderChartConfig | undefined>(mockTableConfig)}
+          showRawTable$={new BehaviorSubject<boolean>(false)}
+          variables$={variables$}
+        />
+      );
+
+      const next = [{ name: 'env', value: 'stage' }];
+      act(() => variables$.next(next));
+
+      expect(lastTableVisVariables()).toBe(next);
+    });
+
+    it('passes no variables without a variables$ stream', () => {
+      render(
+        <VisualizationRender
+          data$={new BehaviorSubject<VisData | undefined>(mockVisData)}
+          config$={new BehaviorSubject<RenderChartConfig | undefined>(mockTableConfig)}
+          showRawTable$={new BehaviorSubject<boolean>(false)}
+        />
+      );
+
+      expect(lastTableVisVariables()).toEqual([]);
+    });
+  });
+
   it('renders EchartsRender when there is a selection mapping', () => {
     const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
     const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(mockChartConfig);
@@ -246,75 +283,89 @@ describe('VisualizationRender', () => {
     expect(parseSpy).toHaveBeenCalledWith('now', { roundUp: true });
   });
 
-  it.each([
-    {
-      name: 'relative',
-      inputTimeRange: { from: 'now-15m', to: 'now' },
-      refreshedTimeRange: '2026-10-29T07:50:00.000Z / 2026-10-29T08:05:00.000Z',
-    },
-    {
-      name: 'absolute',
-      inputTimeRange: {
-        from: '2026-10-29T07:45:00.000Z',
-        to: '2026-10-29T08:00:00.000Z',
-      },
-      refreshedTimeRange: '2026-10-29T07:45:00.000Z / 2026-10-29T08:00:00.000Z',
-    },
-  ])(
-    'resolves $name bounds when refreshed results arrive',
-    ({ inputTimeRange, refreshedTimeRange }) => {
-      jest.useFakeTimers({ now: new Date('2026-10-29T08:00:00.000Z') });
+  describe('relative time range on refresh', () => {
+    const lastRenderedTimeRange = () => {
+      const calls = mockRender.mock.calls as unknown as Array<
+        [{ timeRange: { from: string; to: string } }]
+      >;
+      const range = calls[calls.length - 1][0].timeRange;
+      return { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() };
+    };
 
-      try {
-        const initialTimeRange = '2026-10-29T07:45:00.000Z / 2026-10-29T08:00:00.000Z';
-        const chartRender = ({ timeRange }: { timeRange: { from: string; to: string } }) => (
-          <div data-test-subj="chartTimeRange">
-            {new Date(timeRange.from).toISOString()} / {new Date(timeRange.to).toISOString()}
-          </div>
-        );
-        mockFindRuleByAxesMapping.mockReturnValue({ render: chartRender });
-        const { rerender } = render(
-          <CommonVisualizationRender
-            visualizationData={mockVisData}
-            visConfig={mockChartConfig}
-            showRawTable={false}
-            timeRange={inputTimeRange}
-          />
-        );
+    let nowSpy: jest.SpyInstance<number, []>;
 
-        expect(screen.getByTestId('chartTimeRange')).toHaveTextContent(initialTimeRange);
+    beforeEach(() => {
+      nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-14T20:10:00.000Z'));
+    });
 
-        jest.setSystemTime(new Date('2026-10-29T08:05:00.000Z'));
-        // Updating presentation without fetching keeps the range aligned with the current results.
-        rerender(
-          <CommonVisualizationRender
-            visualizationData={mockVisData}
-            visConfig={mockChartConfig}
-            showRawTable={false}
-            timeRange={inputTimeRange}
-            crosshairGroup="dashboard-123"
-          />
-        );
-        expect(screen.getByTestId('chartTimeRange')).toHaveTextContent(initialTimeRange);
+    afterEach(() => {
+      nowSpy.mockRestore();
+    });
 
-        rerender(
-          <CommonVisualizationRender
-            visualizationData={{
-              ...mockVisData,
-              transformedData: [{ field1: 'new-value', count: 30 }],
-            }}
-            visConfig={mockChartConfig}
-            showRawTable={false}
-            timeRange={inputTimeRange}
-            crosshairGroup="dashboard-123"
-          />
-        );
-        expect(screen.getByTestId('chartTimeRange')).toHaveTextContent(refreshedTimeRange);
-      } finally {
-        jest.useRealTimers();
-      }
-    }
-  );
+    it('moves the time range forward when new data arrives for the same relative range', () => {
+      const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);
+      const visConfig$ = new BehaviorSubject<RenderChartConfig | undefined>(mockChartConfig);
+      const showRawTable$ = new BehaviorSubject<boolean>(false);
+
+      render(
+        <VisualizationRender
+          data$={data$}
+          config$={visConfig$}
+          showRawTable$={showRawTable$}
+          timeRange={{ from: 'now-15m', to: 'now' }}
+        />
+      );
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T19:55:00.000Z',
+        to: '2026-12-14T20:10:00.000Z',
+      });
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      act(() => {
+        data$.next({ ...mockVisData });
+      });
+
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T20:00:00.000Z',
+        to: '2026-12-14T20:15:00.000Z',
+      });
+    });
+
+    it('moves the time range forward when a dashboard panel re-renders with new data', () => {
+      const props = {
+        visConfig: mockChartConfig,
+        showRawTable: false,
+        timeRange: { from: 'now-15m', to: 'now' },
+      };
+      const { rerender } = render(
+        <CommonVisualizationRender {...props} visualizationData={mockVisData} />
+      );
+      expect(lastRenderedTimeRange().to).toBe('2026-12-14T20:10:00.000Z');
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      rerender(<CommonVisualizationRender {...props} visualizationData={{ ...mockVisData }} />);
+
+      expect(lastRenderedTimeRange()).toEqual({
+        from: '2026-12-14T20:00:00.000Z',
+        to: '2026-12-14T20:15:00.000Z',
+      });
+    });
+
+    it('keeps the time range when the panel re-renders without new data', () => {
+      const props = {
+        visConfig: mockChartConfig,
+        showRawTable: false,
+        timeRange: { from: 'now-15m', to: 'now' },
+        visualizationData: mockVisData,
+      };
+      const { rerender } = render(<CommonVisualizationRender {...props} />);
+
+      nowSpy.mockReturnValue(Date.parse('2026-12-14T20:15:00.000Z'));
+      rerender(<CommonVisualizationRender {...props} />);
+
+      expect(lastRenderedTimeRange().to).toBe('2026-12-14T20:10:00.000Z');
+    });
+  });
 
   it('renders raw table when showRawTable is true', () => {
     const data$ = new BehaviorSubject<VisData | undefined>(mockVisData);

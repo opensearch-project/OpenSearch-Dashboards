@@ -1,0 +1,2 @@
+test:
+- [Explore Vis] Add a Cypress test for the time axis on dashboard refresh ([#13413](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13413))

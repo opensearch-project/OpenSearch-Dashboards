@@ -15,6 +15,18 @@ export interface UIState {
    * for until the user opts in.
    */
   hideEmptyFields: boolean;
+  /**
+   * Draws string values that hold JSON as a collapsible tree. Unset by default, which
+   * selectShowJsonFormat reads as off, so cells keep showing text until the user opts in.
+   */
+  showJsonFormat?: boolean;
+  /**
+   * Opens up to MAX_LEVELS_TO_AUTO_OPEN levels of each JSON tree in the table, each branch only
+   * while it fits MAX_BRANCH_CHARS_TO_AUTO_OPEN, and only the root of a whole field value over
+   * MAX_RAW_CHARS_TO_AUTO_OPEN, all in components/json_tree/json_tree.tsx. Only applies while
+   * showJsonFormat is on.
+   */
+  expandAllJson?: boolean;
   metricsPageMode?: 'explore' | 'query';
 }
 
@@ -44,6 +56,12 @@ const uiSlice = createSlice({
     setHideEmptyFields: (state, action: PayloadAction<boolean>) => {
       state.hideEmptyFields = action.payload;
     },
+    setShowJsonFormat: (state, action: PayloadAction<boolean>) => {
+      state.showJsonFormat = action.payload;
+    },
+    setExpandAllJson: (state, action: PayloadAction<boolean>) => {
+      state.expandAllJson = action.payload;
+    },
     setMetricsPageMode: (state, action: PayloadAction<'explore' | 'query'>) => {
       state.metricsPageMode = action.payload;
     },
@@ -56,6 +74,8 @@ export const {
   setShowHistogram,
   setWrapCellText,
   setHideEmptyFields,
+  setShowJsonFormat,
+  setExpandAllJson,
   setMetricsPageMode,
 } = uiSlice.actions;
 export const uiReducer = uiSlice.reducer;

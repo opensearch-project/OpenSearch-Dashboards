@@ -14,7 +14,14 @@ import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_re
 import './query_panel_widgets.scss';
 import { AskAIButton } from './ask_ai_button';
 
-export const QueryPanelWidgets = () => {
+interface QueryPanelWidgetsProps {
+  /** The Code / Builder switch, kept in this row so it doesn't take a column of the panel. */
+  modeToggle?: React.ReactNode;
+  /** The Ask AI link is not shown: Prompt is a choice of the mode toggle, which takes its place. */
+  askAIInModeToggle?: boolean;
+}
+
+export const QueryPanelWidgets = ({ modeToggle, askAIInModeToggle }: QueryPanelWidgetsProps) => {
   const { services } = useOpenSearchDashboards<AgentTracesServices>();
   const { queryPanelActionsRegistry } = services;
 
@@ -38,7 +45,8 @@ export const QueryPanelWidgets = () => {
 
       {/* Right Section */}
       <div className="agentTracesQueryPanelWidgets__right">
-        <AskAIButton />
+        {!askAIInModeToggle && <AskAIButton />}
+        {modeToggle}
       </div>
     </div>
   );

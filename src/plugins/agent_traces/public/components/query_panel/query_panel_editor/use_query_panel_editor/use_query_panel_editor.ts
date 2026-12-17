@@ -162,6 +162,13 @@ export const useQueryPanelEditor = (): UseQueryPanelEditorReturnType => {
     [editorRef]
   );
 
+  // The editor unmounts in Builder mode: drop the ref so a stale (disposed) editor isn't read.
+  useEffect(() => {
+    return () => {
+      editorRef.current = null;
+    };
+  }, [editorRef]);
+
   // Real autocomplete implementation using the data plugin's autocomplete service
   const provideCompletionItems = useCallback(
     async (
@@ -310,7 +317,7 @@ export const useQueryPanelEditor = (): UseQueryPanelEditorReturnType => {
         // Read the resizable panel's allocated height rather than the editor's
         // immediate parent, which may have been pushed taller by content.
         const domNode = editor.getDomNode();
-        const panelEl = domNode?.closest('.exploreResizableQueryContainer__queryPanel');
+        const panelEl = domNode?.closest('.agentTracesResizableQueryContainer__queryPanel');
         const containerHeight =
           panelEl?.clientHeight ?? domNode?.parentElement?.clientHeight ?? 100;
         const maxHeight = Math.max(containerHeight, 36);

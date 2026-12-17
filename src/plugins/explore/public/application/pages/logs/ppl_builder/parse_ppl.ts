@@ -5,6 +5,7 @@
 
 import { CharStream, CommonTokenStream } from 'antlr4ng';
 import { SimplifiedOpenSearchPPLLexer, SimplifiedOpenSearchPPLParser } from '@osd/antlr-grammar';
+import { isNegativeOperator } from './build_ppl';
 import {
   AggFn,
   Aggregation,
@@ -204,6 +205,71 @@ function parseComparison(text: string): Comparison | null {
   return { field, op: m[3], value: unquoteValue(rhs) };
 }
 
+/** `(a AND b)` -> `a AND b`, when the parentheses wrap the whole text. */
+function stripOuterParens(text: string): string {
+  const t = text.trim();
+  if (t[0] !== '(' || t[t.length - 1] !== ')') return t;
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (quote) {
+      if (c === quote) quote = '';
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0 && i < t.length - 1) return t;
+    }
+  }
+  return t.slice(1, -1).trim();
+}
+
+/**
+ * The same condition on several fields, joined with OR (or AND, for a condition that excludes):
+ * `(a >= 400 AND a < 500) OR (b >= 400 AND b < 500)`. Anything else with more than one field has no
+ * filter to show it as.
+ */
+function parseAlternates(
+  text: string,
+  mk: (f: string, o: WhereOperator, v: string[]) => WhereFilter
+) {
+  const split = splitTopLevelBool(text);
+  if (split.kind !== 'split') return null;
+  const parts = split.operands.map((operand) => parseWherePredicate(stripOuterParens(operand)));
+  if (parts.some((part) => part === null || part.alternates)) return null;
+  const filters = parts as WhereFilter[];
+  const [first, ...rest] = filters;
+  const fields = filters.map((filter) => filter.field);
+  if (new Set(fields).size !== fields.length) return null;
+  const sameCondition = rest.every(
+    (filter) =>
+      filter.operator === first.operator &&
+      filter.values.length === first.values.length &&
+      filter.values.every((value, index) => value === first.values[index])
+  );
+  if (!sameCondition) {
+    // Different conditions on different fields, any one of which is enough.
+    if (split.joiner !== 'OR') return null;
+    return {
+      ...mk(first.field, first.operator, first.values),
+      orWith: rest.map(({ field, operator, values }) => ({ field, operator, values })),
+    };
+  }
+  if (isNegativeOperator(first.operator) !== (split.joiner === 'AND')) {
+    // A condition that excludes, joined with OR ("not this name, or not that one"), is not one
+    // condition on alternate names, but each side still stands for itself.
+    if (split.joiner !== 'OR') return null;
+    return {
+      ...mk(first.field, first.operator, first.values),
+      orWith: rest.map(({ field, operator, values }) => ({ field, operator, values })),
+    };
+  }
+  return { ...mk(first.field, first.operator, first.values), alternates: rest.map((f) => f.field) };
+}
+
 export function parseWherePredicate(text: string): WhereFilter | null {
   const trimmed = text.trim();
   const mkFilter = (field: string, operator: WhereOperator, values: string[]): WhereFilter => ({
@@ -222,6 +288,11 @@ export function parseWherePredicate(text: string): WhereFilter | null {
   const split = splitTopLevelBool(trimmed);
 
   if (split.kind === 'mixed') return null;
+
+  if (split.kind === 'split') {
+    const grouped = parseAlternates(trimmed, mkFilter);
+    if (grouped) return grouped;
+  }
 
   if (split.kind === 'single') {
     const cmp = parseComparison(trimmed);
@@ -369,14 +440,30 @@ export function parsePPL(query: string): PPLParseResult {
     const commandList = toArray(queryStmt.commands && queryStmt.commands());
     let seenStats = false;
     let seenSort = false;
+    // `eval name = expression` stages ahead of the stats: only an aggregation of one can use them.
+    const derives = new Map<string, string>();
 
     for (const cmd of commandList) {
+      const evalCtx = cmd.evalCommand && cmd.evalCommand();
+      if (evalCtx) {
+        if (seenStats || seenSort) return fallback;
+        for (const clause of toArray(evalCtx.evalClause && evalCtx.evalClause())) {
+          const range = exprRange(clause);
+          const text = range ? query.slice(range[0], range[1] + 1) : '';
+          const m = text.match(/^\s*`?([\w.@-]+)`?\s*=\s*([\s\S]+?)\s*$/);
+          if (!m) return fallback;
+          derives.set(m[1], m[2]);
+        }
+        continue;
+      }
       const whereCtx = cmd.whereCommand && cmd.whereCommand();
       const statsCtx = cmd.statsCommand && cmd.statsCommand();
       const sortCtx = cmd.sortCommand && cmd.sortCommand();
 
       if (whereCtx) {
-        if (seenStats || seenSort) return fallback;
+        // The builder writes every WHERE before the evals, so one written after an eval (it may
+        // filter on what the eval makes) would move ahead of it and fail. Only Code keeps the order.
+        if (seenStats || seenSort || derives.size > 0) return fallback;
         const exprCtx = whereCtx.logicalExpression && whereCtx.logicalExpression();
         const range = exprCtx ? exprRange(exprCtx) : null;
         const predicateText = range ? query.slice(range[0], range[1] + 1) : '';
@@ -405,14 +492,26 @@ export function parsePPL(query: string): PPLParseResult {
       if (statsCtx.dedupSplitArg && statsCtx.dedupSplitArg()) return fallback;
 
       const terms = toArray(statsCtx.statsAggTerm && statsCtx.statsAggTerm());
+      const usedDerives = new Set<string>();
       for (const term of terms) {
-        if (typeof term.AS === 'function' && term.AS()) return fallback;
         const fnCtx = term.statsFunction && term.statsFunction();
         if (!fnCtx) return fallback;
         const agg = parseAggFunctionText(fnCtx.getText());
         if (!agg) return fallback;
+        if (typeof term.AS === 'function' && term.AS()) {
+          const aliasCtx = term._alias ?? (term.wcFieldExpression && term.wcFieldExpression());
+          const alias = aliasCtx ? unquote(aliasCtx.getText()) : '';
+          if (!alias) return fallback;
+          agg.alias = alias;
+        }
+        if (agg.field && derives.has(agg.field)) {
+          agg.derive = { name: agg.field, expression: derives.get(agg.field) as string };
+          usedDerives.add(agg.field);
+        }
         state.aggregations.push(agg);
       }
+      // An `eval` nothing aggregates has no place in the builder.
+      if ([...derives.keys()].some((name) => !usedDerives.has(name))) return fallback;
 
       const byCtx = statsCtx.statsByClause && statsCtx.statsByClause();
       if (byCtx) {
@@ -420,6 +519,7 @@ export function parsePPL(query: string): PPLParseResult {
       }
     }
 
+    if (derives.size > 0 && !seenStats) return fallback;
     return { canBuild: true, state };
   } catch {
     return fallback;
