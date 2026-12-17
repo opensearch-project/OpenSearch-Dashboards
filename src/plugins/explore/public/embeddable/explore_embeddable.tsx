@@ -644,7 +644,7 @@ export class ExploreEmbeddable
     searchSource.getSearchRequestBody().then((body: Record<string, unknown>) => {
       inspectorRequest.json(body);
     });
-    this.updateOutput({ loading: true, error: undefined });
+    this.updateOutput({ loading: true, error: undefined, warnings: undefined });
     this.searchProps.isLoading = true;
     this.searchProps.error = undefined;
     const query = searchSource.getField('query');
@@ -783,7 +783,11 @@ export class ExploreEmbeddable
         }
       }
     }
-    this.updateOutput({ loading: false, error: undefined });
+    this.updateOutput({
+      loading: false,
+      error: undefined,
+      warnings: searchSource.getDataFrame()?.meta?.warnings,
+    });
     inspectorRequest.stats(getResponseInspectorStats(resp, searchSource)).ok({ json: resp });
     this.searchProps.rows = uiState.activeTab === 'logs' ? rawRows : transformedRows;
     // NOTE: PPL response is not the same as OpenSearch response, resp.hits.total here is 0.

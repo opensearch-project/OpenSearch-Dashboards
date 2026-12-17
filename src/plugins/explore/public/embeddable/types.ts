@@ -6,7 +6,7 @@
 import { SavedObjectReference } from 'opensearch-dashboards/public';
 import { Embeddable, EmbeddableInput, EmbeddableOutput } from '../../../embeddable/public';
 import { Filter, IIndexPattern, TimeRange } from '../../../data/public';
-import { QueryState } from '../application/utils/state_management/slices';
+import { QueryState, QueryWarning } from '../application/utils/state_management/slices';
 import { SortOrder, SavedExplore } from '../types/saved_explore_types';
 
 export interface ExploreInput extends EmbeddableInput {
@@ -27,6 +27,8 @@ export interface ExploreOutput extends EmbeddableOutput {
   editUrl: string;
   indexPatterns?: IIndexPattern[];
   editable: boolean;
+  /** Warnings the search strategy attached to the last result, e.g. PARTIAL_RESULT. */
+  warnings?: QueryWarning[];
 }
 
 export interface ExploreEmbeddable extends Embeddable<ExploreInput, ExploreOutput> {
