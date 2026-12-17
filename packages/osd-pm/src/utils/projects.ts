@@ -28,15 +28,12 @@
  * under the License.
  */
 
-import globSync from 'glob';
+import { globSync } from 'glob';
 import path from 'path';
-import { promisify } from 'util';
 
 import { CliError } from './errors';
 import { Project } from './project';
 import { workspacePackagePaths } from './workspaces';
-
-const glob = promisify(globSync);
 
 /** a Map of project names to Project instances */
 export type ProjectMap = Map<string, Project>;
@@ -103,7 +100,8 @@ function packagesFromGlobPattern({ pattern, rootPath }: { pattern: string; rootP
     noglobstar: true,
   };
 
-  return glob(path.join(pattern, 'package.json'), globOptions);
+  // glob v14 does not sort results, so sort for deterministic ordering
+  return globSync(path.join(pattern, 'package.json'), globOptions).sort();
 }
 
 // https://github.com/isaacs/node-glob/blob/master/common.js#L104

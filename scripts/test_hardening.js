@@ -30,7 +30,7 @@
 
 var execFileSync = require('child_process').execFileSync;
 var path = require('path');
-var syncGlob = require('glob').sync;
+var syncGlob = require('glob').globSync;
 var program = require('commander');
 
 program

@@ -28,16 +28,13 @@
  * under the License.
  */
 
-import globSync from 'glob';
+import { globSync } from 'glob';
 import path from 'path';
-import { promisify } from 'util';
 
 import { getProjectPaths } from '../config';
 import { copyDirectory, isSymlink, unlink } from './fs';
 import { readPackageJson } from './package_json';
 import { getProjects } from './projects';
-
-const glob = promisify(globSync);
 
 export async function workspacePackagePaths(rootPath: string): Promise<string[]> {
   const rootPkgJson = await readPackageJson(rootPath);
@@ -100,5 +97,6 @@ function packagesFromGlobPattern({ pattern, rootPath }: { pattern: string; rootP
     noglobstar: true,
   };
 
-  return glob(path.join(pattern, 'package.json'), globOptions);
+  // glob v14 does not sort results, so sort for deterministic ordering
+  return globSync(path.join(pattern, 'package.json'), globOptions).sort();
 }
