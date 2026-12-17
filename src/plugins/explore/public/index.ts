@@ -12,6 +12,7 @@ export { SavedExplore, SavedExploreLoader, createSavedExploreLoader } from './sa
 
 // PPL query utilities for use by other plugins
 export { addPPLSourceClause } from './application/utils/languages/ppl/get_query_string_with_source';
+export { runPPLAnalyzeWithSource } from './application/utils/languages/ppl/run_ppl_analyze_with_source/run_ppl_analyze_with_source';
 export type { QueryWithQueryAsString } from './application/utils/languages/types';
 
 export function plugin(initializerContext: PluginInitializerContext) {
@@ -98,11 +99,23 @@ export {
 } from './application/pages/traces/trace_details/server/ppl_request_logs';
 export type { LogHit } from './application/pages/traces/trace_details/server/ppl_request_logs';
 
+export {
+  AnalyzeResultPane,
+  QueryStatusFooter,
+  getLanguageTitle,
+  useAnalyzeQuery,
+} from './components/analyze';
+export type { AnalyzeQuery } from './components/analyze';
+export { QueryRunStopButton } from './components/top_nav/query_execution_button/query_run_stop_button';
+export { useBuilderPanelFit } from './components/container/resizable_query_container/use_builder_panel_fit';
+
 // The visual query builder (Code / Builder toggle), and the profile pieces a plugin curates it with
 export {
   PPLBuilder,
   ModeButtonGroup,
   useBuilderMode,
+  useBuilderCollapse,
+  usePromptModeToggle,
   HTTP_STATUS,
   ROOT_SPANS_TOGGLE,
   TRACES_PROFILE,

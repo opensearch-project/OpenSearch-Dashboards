@@ -6,7 +6,10 @@
 import type { AnyAction, Dispatch } from 'redux';
 import type { ExploreServices } from '../../types';
 import type { AppDispatch } from './state_management/store';
-import { onEditorRunActionCreator } from './state_management/actions/query_editor/on_editor_run/on_editor_run';
+import {
+  onEditorRunActionCreator,
+  OnEditorRunOptions,
+} from './state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { runPPLAnalyzeWithSource } from './languages';
 
 /** The part of the editor ref this reads: the text typed in the query editor. */
@@ -24,11 +27,12 @@ export const runEditorQuery = (
   // A plain `useDispatch()` result is accepted: the store has the thunk middleware.
   dispatch: Dispatch<AnyAction> | AppDispatch,
   services: ExploreServices,
-  editorRef: EditorTextRef
+  editorRef: EditorTextRef,
+  options?: OnEditorRunOptions
 ): void => {
   const { queryString, timefilter } = services.data.query;
   const editorText = editorRef.current?.getValue() ?? String(queryString.getQuery().query || '');
-  (dispatch as AppDispatch)(onEditorRunActionCreator(services, editorText));
+  (dispatch as AppDispatch)(onEditorRunActionCreator(services, editorText, options));
 
   // Sourced from the editor rather than the query bar's own state so it stays in sync with what
   // actually ran.

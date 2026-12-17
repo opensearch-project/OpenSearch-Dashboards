@@ -143,4 +143,40 @@ describe('FieldMenu', () => {
     fireEvent.click(screen.getByTestId('pplBuilderFieldOptionCreate'));
     expect(onChange).toHaveBeenCalledWith('custom_field');
   });
+
+  it('tells a screen reader it opens a list, and whether it is open', () => {
+    render(
+      <FieldMenu
+        options={['service']}
+        value=""
+        onChange={jest.fn()}
+        dataTestSubj="pplBuilderSortColumn"
+      />
+    );
+    const trigger = screen.getByTestId('pplBuilderSortColumn');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('is announced as multi-select only when several fields can be picked', () => {
+    const { unmount } = render(
+      <FieldMenu options={['service']} value="" onChange={jest.fn()} dataTestSubj="single" />
+    );
+    fireEvent.click(screen.getByTestId('single'));
+    expect(screen.getByRole('listbox')).not.toHaveAttribute('aria-multiselectable');
+    unmount();
+    render(
+      <FieldMenu
+        multi
+        options={['service']}
+        value={[]}
+        onChange={jest.fn()}
+        dataTestSubj="several"
+      />
+    );
+    fireEvent.click(screen.getByTestId('several'));
+    expect(screen.getByRole('listbox')).toHaveAttribute('aria-multiselectable', 'true');
+  });
 });
