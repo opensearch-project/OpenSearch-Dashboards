@@ -1,2 +1,0 @@
-fix:
-- [Explore Vis] Move the time axis forward when a dashboard panel refreshes ([#13411](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13411))
