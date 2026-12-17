@@ -14,10 +14,30 @@ import {
 import { getServices } from '../../../../services/services';
 import { getSourceTypeRegistry } from '../../../../services/source_type_registry';
 
+export interface LanguageLearnMoreLinkProps {
+  /** The active language id. */
+  language: string;
+  isPromptMode: boolean;
+  /** The active dataset, whose source can document the language for itself. */
+  dataset?: { type?: string };
+}
+
+/** Explore's query panel link, from its store. */
 export const LearnMoreLink = () => {
   const queryLanguage = useSelector(selectQueryLanguage);
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const dataset = useSelector(selectDataset);
+  return (
+    <LanguageLearnMoreLink language={queryLanguage} isPromptMode={isPromptMode} dataset={dataset} />
+  );
+};
+
+/** The link to the active language's documentation, from the given state. */
+export const LanguageLearnMoreLink = ({
+  language: queryLanguage,
+  isPromptMode,
+  dataset,
+}: LanguageLearnMoreLinkProps) => {
   const { data, docLinks } = getServices();
   const langConfig = data.query.queryString.getLanguageService().getLanguage(queryLanguage);
 

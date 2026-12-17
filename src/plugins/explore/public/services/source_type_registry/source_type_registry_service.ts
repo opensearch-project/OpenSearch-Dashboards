@@ -723,6 +723,24 @@ export class SourceTypeRegistryService {
     return this.getLanguageSettings(languageId);
   }
 
+  /**
+   * The flavor the visualization editor opens a source on, which is passed to its
+   * `resolveDefaultDataset`: the first of the source's flavors where one of its languages shows on
+   * the Visualization tab (its `tabs`, else that flavor's default tabs). A source that lists no
+   * languages of its own runs only built-in ones, which Explore charts: its first flavor. Undefined
+   * when none of its languages reaches the Visualization tab; the editor then doesn't offer it.
+   */
+  public getVisualizationFlavor(sourceType: SourceTypeDefinition): ExploreFlavor | undefined {
+    const flavors = sourceType.flavors ?? [ExploreFlavor.Logs];
+    const settings = Object.values(sourceType.languageSettings ?? {});
+    if (settings.length === 0) return flavors[0];
+    return flavors.find((flavor) =>
+      settings.some((languageSettings) =>
+        (languageSettings.tabs ?? DEFAULT_TABS[flavor]).includes(EXPLORE_VISUALIZATION_TAB_ID)
+      )
+    );
+  }
+
   /** Languages sources list for a tab on a flavor, to add to that tab's supported languages. */
   public getLanguagesForTab(tabId: string, flavor: ExploreFlavor): string[] {
     const languages = new Set<string>();

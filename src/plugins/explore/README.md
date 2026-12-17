@@ -145,6 +145,12 @@ explore.sourceTypes.register({
 
 See the TSDoc in `public/services/source_type_registry/visual_builder.ts` for the full contract.
 
+## A source type in the visualization editor
+
+The visualization editor (Add > Visualization editor on a dashboard) offers a registered source type when one of its languages shows the Visualization tab (`explore_visualization_tab` in `languageSettings[<language>].tabs`, or in the flavor's default tabs when the language sets none). Its language pill then opens the picker of Explore's query panel (`LanguagePicker` in `public/components/query_panel/query_panel_widgets/language_toggle`): the "Source type" column (OpenSearch, those sources, and the active source), and the active source's languages under "Query language for <source>". With no such source registered and an OpenSearch dataset active, the editor keeps its own language menu, which lists the languages only.
+
+Picking a source opens its default dataset (`resolveDefaultDataset`, on the first of its `flavors` where a language shows the Visualization tab) in that dataset's language, with an empty editor. Nothing runs until the user selects Update or Refresh in the top nav. The dataset picker and the language picker then offer the source's own datasets and languages (its `datasetSelector` and its dataset type's `supportedLanguages`).
+
 ## Future Plans
 
 The long-term goal is for Explore to completely replace the Discover plugin. This transition will happen gradually while maintaining backward compatibility to ensure a smooth transition for users and developers who have built workflows around Discover.

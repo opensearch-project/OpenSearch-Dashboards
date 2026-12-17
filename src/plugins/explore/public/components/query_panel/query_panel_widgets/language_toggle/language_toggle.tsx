@@ -5,9 +5,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { EuiIcon, EuiPopover, htmlIdGenerator } from '@elastic/eui';
-import { i18n } from '@osd/i18n';
-import classNames from 'classnames';
 import type { Query } from '../../../../../../data/common';
 import {
   selectActiveTabId,
@@ -28,40 +25,11 @@ import { onEditorRunActionCreator } from '../../../../application/utils/state_ma
 import { getServices } from '../../../../services/services';
 import {
   getSourceTypeRegistry,
-  OPENSEARCH_SOURCE_TYPE_ID,
   SourceTypeDefinition,
 } from '../../../../services/source_type_registry';
 import { useFlavorId } from '../../../../helpers/use_flavor_id';
-import { LearnMoreLink } from '../learn_more_link';
+import { LanguagePicker } from './language_picker';
 import './language_toggle.scss';
-
-const promptOptionText = i18n.translate('explore.queryPanelFooter.languageToggle.promptOption', {
-  defaultMessage: 'AI',
-});
-
-const sourceTypeSectionTitle = i18n.translate(
-  'explore.queryPanelFooter.languageToggle.sourceTypeSectionTitle',
-  {
-    defaultMessage: 'Source type',
-  }
-);
-
-const queryLanguageSectionTitle = i18n.translate(
-  'explore.queryPanelFooter.languageToggle.queryLanguageSectionTitle',
-  {
-    defaultMessage: 'Query language',
-  }
-);
-
-const queryLanguageForSourceSectionTitle = (source: string) =>
-  i18n.translate('explore.queryPanelFooter.languageToggle.queryLanguageForSourceSectionTitle', {
-    defaultMessage: 'Query language for {source}',
-    values: { source },
-  });
-
-const openPickerAriaLabel = i18n.translate('explore.queryPanelFooter.languageToggle.ariaLabel', {
-  defaultMessage: 'Select source type and query language',
-});
 
 interface LanguageToggleProps {
   hideAI?: boolean;
@@ -159,12 +127,6 @@ export const LanguageToggle = ({ hideAI = false, builderOnly = false }: Language
     [closePopover, switchSourceType]
   );
 
-  const languageService = getServices().data.query.queryString.getLanguageService();
-
-  const languageTitle = useMemo(() => {
-    return getSourceTypeRegistry().getLanguageLabel(language, activeDataset);
-  }, [language, activeDataset]);
-
   // Source types offered for this flavor (OpenSearch always is). Builder-only workspaces get only
   // sources whose languages the visual builder supports.
   const sourceTypes = useMemo(() => {
@@ -173,8 +135,6 @@ export const LanguageToggle = ({ hideAI = false, builderOnly = false }: Language
       .getAll(flavorId)
       .filter((sourceType) => !builderOnly || registry.hasVisualBuilder(sourceType));
   }, [flavorId, builderOnly]);
-
-  const activeSourceTypeId = getSourceTypeRegistry().getForDataset(activeDataset).id;
 
   // State for supported languages (async lookup required)
   const [supportedLanguages, setSupportedLanguages] = useState<string[]>(['PPL']);
@@ -247,262 +207,26 @@ export const LanguageToggle = ({ hideAI = false, builderOnly = false }: Language
     updateSupportedLanguages();
   }, [activeTabId, activeDataset, queryUpdates]);
 
-  const badgeLabel = isPromptMode ? promptOptionText : languageTitle;
-
-  // A source that describes its languages (so e.g. OpenSearch SQL and another source's SQL read
-  // differently) gets them as a list of rows, each with its name, tag and description, so they can
-  // be compared before picking one. Otherwise they stay compact chips.
-  const languageGuides = useMemo(
-    () =>
-      supportedLanguages.map((langId) => ({
-        langId,
-        guide: getSourceTypeRegistry().getLanguageGuide(langId, activeDataset),
-      })),
-    [supportedLanguages, activeDataset]
+  const getSourceTypeLabel = useCallback(
+    (sourceType: SourceTypeDefinition) => getSourceTypeRegistry().getLabel(sourceType, flavorId),
+    [flavorId]
   );
-  const describesLanguages = languageGuides.some(({ guide }) => !!guide.description || !!guide.tag);
-
-  // A registered source's languages are introduced as that source's ("Query language for ...").
-  const queryLanguageTitle = useMemo(() => {
-    const registry = getSourceTypeRegistry();
-    const activeSource = registry.getForDataset(activeDataset);
-    return activeSource.id === OPENSEARCH_SOURCE_TYPE_ID
-      ? queryLanguageSectionTitle
-      : queryLanguageForSourceSectionTitle(registry.getLabel(activeSource, flavorId));
-  }, [activeDataset, flavorId]);
-
-  // The active source's icon, else the one its dataset type declares for the dataset picker.
-  const triggerIcon = useMemo(() => {
-    const registry = getSourceTypeRegistry();
-    const sourceType = registry.get(activeSourceTypeId);
-    if (sourceType?.icon) return sourceType.icon;
-    const typeConfig = activeDataset
-      ? getServices().data.query.queryString.getDatasetService().getType(activeDataset.type)
-      : undefined;
-    return (
-      typeConfig?.meta?.icon?.type ?? registry.get(OPENSEARCH_SOURCE_TYPE_ID)?.icon ?? 'database'
-    );
-  }, [activeSourceTypeId, activeDataset]);
-
-  // The two columns are labelled groups, so the section headings are announced
-  // as the group name rather than as loose text before the controls.
-  const sourceTypeTitleId = useMemo(() => htmlIdGenerator('exploreLanguagePickerSourceType')(), []);
-  const queryLanguageTitleId = useMemo(
-    () => htmlIdGenerator('exploreLanguagePickerQueryLanguage')(),
-    []
-  );
-
-  const languageChips = useMemo(() => {
-    // A chip is selected exactly when it is the mode the editor is already in.
-    // Selection is announced with `aria-current` rather than by disabling the
-    // chip: a disabled button is announced as unavailable rather than as the
-    // current choice, and drops out of the tab order. Clicking the selected chip
-    // remains a no-op, as it was when the chip was disabled.
-    // `supportedLanguages` is already narrowed to the active dataset type's languages (see the
-    // effect above), so each source shows only the languages it can run.
-    return supportedLanguages.map((langId) => {
-      // The test subject keeps the registered title so it doesn't change with a source's label.
-      const title = languageService.getLanguage(langId)?.title ?? langId;
-      const label = getSourceTypeRegistry().getLanguageLabel(langId, activeDataset);
-      const guide = languageGuides.find((g) => g.langId === langId)?.guide;
-      const isSelected = !isPromptMode && langId === language;
-      return (
-        <button
-          type="button"
-          key={langId}
-          onClick={() => {
-            if (isSelected) return;
-            // Same language, but the editor is in prompt mode: go back to query mode.
-            if (langId === language) {
-              onItemClick(EditorMode.Query);
-            } else {
-              onLanguageClick(langId);
-            }
-          }}
-          aria-current={isSelected ? 'true' : undefined}
-          className={classNames(
-            describesLanguages ? 'exploreLanguagePicker__language' : 'exploreLanguagePicker__chip',
-            {
-              ['exploreLanguagePicker__language--selected']: describesLanguages && isSelected,
-              ['exploreLanguagePicker__chip--selected']: !describesLanguages && isSelected,
-            }
-          )}
-          data-test-subj={`queryPanelFooterLanguageToggle-${title}`}
-        >
-          {describesLanguages ? (
-            <>
-              <span className="exploreLanguagePicker__languageHeader">
-                <span className="exploreLanguagePicker__languageName">{label}</span>
-                {guide?.tag && (
-                  <span
-                    className="exploreLanguagePicker__languageTag"
-                    data-test-subj={`queryPanelFooterLanguageTag-${title}`}
-                  >
-                    {guide.tag}
-                  </span>
-                )}
-              </span>
-              {guide?.description && (
-                <span
-                  className="exploreLanguagePicker__languageDescription"
-                  data-test-subj={`queryPanelFooterLanguageRowDescription-${title}`}
-                >
-                  {guide.description}
-                </span>
-              )}
-            </>
-          ) : (
-            label
-          )}
-        </button>
-      );
-    });
-  }, [
-    supportedLanguages,
-    languageGuides,
-    describesLanguages,
-    languageService,
-    isPromptMode,
-    language,
-    onItemClick,
-    onLanguageClick,
-    activeDataset,
-  ]);
-
-  const aiChip = useMemo(() => {
-    if (!promptModeIsAvailable || hideAI) {
-      return null;
-    }
-
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          if (isPromptMode) return;
-          onItemClick(EditorMode.Prompt);
-        }}
-        aria-current={isPromptMode ? 'true' : undefined}
-        className={classNames('exploreLanguagePicker__chip', 'exploreLanguagePicker__chip--ai', {
-          ['exploreLanguagePicker__chip--selected']: isPromptMode,
-        })}
-        data-test-subj="queryPanelFooterLanguageToggle-AI"
-      >
-        {promptOptionText}
-      </button>
-    );
-  }, [promptModeIsAvailable, hideAI, isPromptMode, onItemClick]);
 
   return (
-    // This div is needed to allow for the gradient styling
-    <div className="exploreLanguagePicker">
-      <EuiPopover
-        button={
-          <button
-            type="button"
-            onClick={onButtonClick}
-            // A disclosure button: `aria-expanded` alone. `aria-haspopup` is
-            // deliberately absent — its `true` value means "menu", and the panel
-            // is a labelled group of buttons, not a menu with roving focus.
-            aria-expanded={isPopoverOpen}
-            aria-label={openPickerAriaLabel}
-            data-test-subj="queryPanelFooterLanguageToggle"
-            className={classNames('exploreLanguagePicker__trigger', {
-              ['exploreLanguagePicker__trigger--aiMode']: isPromptMode,
-              // Keep the hover outline while the popover is open, so moving the
-              // pointer off the button and into the panel does not drop it.
-              ['exploreLanguagePicker__trigger--open']: isPopoverOpen,
-            })}
-          >
-            <EuiIcon type={triggerIcon} size="m" data-test-subj="queryPanelFooterSourceTypeIcon" />
-            <span className="exploreLanguagePicker__triggerLabel">{badgeLabel}</span>
-            <EuiIcon type="arrowDown" size="s" className="exploreLanguagePicker__triggerCaret" />
-          </button>
-        }
-        isOpen={isPopoverOpen}
-        closePopover={closePopover}
-        anchorPosition="downLeft"
-        panelPaddingSize="none"
-        hasArrow={false}
-        // Without an arrow OuiPopover drops to an 8px gap, most of which the
-        // open trigger's 3px halo eats, so the panel reads as touching the
-        // pill. The extra 4px lands its top edge at the query editor below.
-        offset={4}
-        // Focus stays on the trigger. With the default focus trap the popover
-        // focuses the first focusable child on open, so a chip the user did not
-        // pick came up looking pre-highlighted. This branch of OuiPopover still
-        // closes on Escape and on an outside click.
-        ownFocus={false}
-      >
-        <div className="exploreLanguagePicker__panel">
-          <div
-            className="exploreLanguagePicker__section exploreLanguagePicker__section--sourceType"
-            role="group"
-            aria-labelledby={sourceTypeTitleId}
-          >
-            <div className="exploreLanguagePicker__sectionTitle" id={sourceTypeTitleId}>
-              {sourceTypeSectionTitle}
-            </div>
-            {sourceTypes.length > 1 ? (
-              sourceTypes.map((sourceType) => {
-                const isSelected = sourceType.id === activeSourceTypeId;
-                return (
-                  <button
-                    type="button"
-                    key={sourceType.id}
-                    onClick={() => {
-                      if (isSelected) return;
-                      onSourceTypeClick(sourceType);
-                    }}
-                    aria-current={isSelected ? 'true' : undefined}
-                    className={classNames('exploreLanguagePicker__sourceType', {
-                      ['exploreLanguagePicker__sourceType--selected']: isSelected,
-                    })}
-                    data-test-subj={`queryPanelFooterSourceType-${sourceType.label}`}
-                  >
-                    {getSourceTypeRegistry().getLabel(sourceType, flavorId)}
-                  </button>
-                );
-              })
-            ) : (
-              // Only OpenSearch is available: render it as the selected, non-interactive entry
-              // rather than a list with one choice.
-              <div
-                className="exploreLanguagePicker__sourceType exploreLanguagePicker__sourceType--selected"
-                aria-current="true"
-                data-test-subj={`queryPanelFooterSourceType-${sourceTypes[0]?.label}`}
-              >
-                {sourceTypes[0] && getSourceTypeRegistry().getLabel(sourceTypes[0], flavorId)}
-              </div>
-            )}
-          </div>
-          <div
-            className="exploreLanguagePicker__section"
-            role="group"
-            aria-labelledby={queryLanguageTitleId}
-          >
-            <div
-              className="exploreLanguagePicker__sectionTitle exploreLanguagePicker__sectionTitle--flush"
-              id={queryLanguageTitleId}
-            >
-              {queryLanguageTitle}
-            </div>
-            {describesLanguages ? (
-              <>
-                <div className="exploreLanguagePicker__languages">{languageChips}</div>
-                {aiChip && <div className="exploreLanguagePicker__chips">{aiChip}</div>}
-              </>
-            ) : (
-              // One wrapping row: the AI chip flows with the languages rather than being pinned
-              // to its own line.
-              <div className="exploreLanguagePicker__chips">
-                {languageChips}
-                {aiChip}
-              </div>
-            )}
-            <LearnMoreLink />
-          </div>
-        </div>
-      </EuiPopover>
-    </div>
+    <LanguagePicker
+      isOpen={isPopoverOpen}
+      onToggle={onButtonClick}
+      onClose={closePopover}
+      sourceTypes={sourceTypes}
+      getSourceTypeLabel={getSourceTypeLabel}
+      onSelectSourceType={onSourceTypeClick}
+      activeDataset={activeDataset}
+      languages={supportedLanguages}
+      language={language}
+      isPromptMode={isPromptMode}
+      showAI={promptModeIsAvailable && !hideAI}
+      onSelectLanguage={onLanguageClick}
+      onSelectEditorMode={onItemClick}
+    />
   );
 };
