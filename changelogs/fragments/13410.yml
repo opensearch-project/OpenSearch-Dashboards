@@ -1,0 +1,2 @@
+feat:
+- Replace the Partial chip on the Explore stats line with a warning icon ([#13410](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13410))

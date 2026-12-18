@@ -103,7 +103,7 @@ describe('hits counter', () => {
     expect(findTestSubject(component, 'exploreNonTimeSeriesBadge').length).toBe(0);
   });
 
-  it('renders a Partial badge when the result is partial', () => {
+  it('marks a partial result with a warning icon next to the counts', () => {
     component = mountWithIntl(
       <HitsCounter
         {...props}
@@ -112,14 +112,14 @@ describe('hits counter', () => {
         ]}
       />
     );
-    const badge = findTestSubject(component, 'explorePartialResultBadge').hostNodes();
-    expect(badge.length).toBeGreaterThan(0);
-    expect(badge.text()).toBe('Partial');
+    expect(findTestSubject(component, 'explorePartialResultIcon').length).toBeGreaterThan(0);
+    // The icon replaces the "Partial" chip.
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
   });
 
-  it('does not render the Partial badge by default', () => {
+  it('shows no warning icon for a complete result', () => {
     component = mountWithIntl(<HitsCounter {...props} />);
-    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+    expect(findTestSubject(component, 'explorePartialResultIcon').length).toBe(0);
   });
 
   it('renders a sub-second duration in milliseconds', () => {

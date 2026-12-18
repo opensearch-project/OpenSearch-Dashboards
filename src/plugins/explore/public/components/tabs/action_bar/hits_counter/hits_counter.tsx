@@ -46,7 +46,7 @@ import { formatDuration } from './format_duration';
 import { formatStreamingAnnotation } from './format_streaming_annotation';
 import { StreamingQueryStatus } from '../../../../application/utils/state_management/types';
 import { QueryWarning } from '../../../../application/utils/state_management/slices';
-import { PartialResultBadge, hasPartialResult } from '../../../data_table/query_warnings_callout';
+import { PartialResultIcon, hasPartialResult } from '../../../data_table/query_warnings_callout';
 
 export interface HitsCounterProps {
   /**
@@ -98,8 +98,8 @@ export interface HitsCounterProps {
    */
   isNonTimeSeries?: boolean;
   /**
-   * warnings the backend attached to the result; a partial result renders a "Partial" badge, so the
-   * counts don't read as complete, which opens the warning details
+   * warnings the backend attached to the result; a partial result renders a warning icon next to
+   * the counts, with the message on hover, so the numbers don't read as complete
    */
   warnings?: QueryWarning[];
 }
@@ -196,8 +196,8 @@ export function HitsCounter({
           </EuiText>
         </EuiFlexItem>
         {hasPartialResult(warnings) && (
-          <EuiFlexItem grow={false}>
-            <PartialResultBadge warnings={warnings} className="dscResultCount__partial" />
+          <EuiFlexItem grow={false} className="dscResultCount__partial">
+            <PartialResultIcon warnings={warnings} />
           </EuiFlexItem>
         )}
         {isNonTimeSeries && (

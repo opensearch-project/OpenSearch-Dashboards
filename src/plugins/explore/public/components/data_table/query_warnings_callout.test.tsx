@@ -6,7 +6,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
-  PartialResultBadge,
   PartialResultIcon,
   QueryWarningsCallout,
   hasMoreDetail,
@@ -157,53 +156,6 @@ describe('hasMoreDetail', () => {
     expect(hasMoreDetail(skippedCluster.detail)).toBe(true);
     expect(hasMoreDetail('clusters total 2, skipped 1')).toBe(true);
     expect(hasMoreDetail(undefined)).toBe(false);
-  });
-});
-
-describe('PartialResultBadge', () => {
-  it('carries the class the caller passes in', () => {
-    render(<PartialResultBadge warnings={[shardFailure]} className="callerClass" />);
-    expect(screen.getByTestId('explorePartialResultBadge')).toHaveClass('callerClass');
-  });
-
-  it('renders nothing for a complete result', () => {
-    const { container } = render(<PartialResultBadge warnings={[]} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it('opens the details under the badge', () => {
-    render(<PartialResultBadge warnings={[shardFailure]} />);
-    expect(screen.getByText('Partial')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Partial'));
-    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
-    expect(screen.getByText('4 total, 3 successful, 1 failed')).toBeInTheDocument();
-  });
-});
-
-describe('PartialResultBadge next to the warning line', () => {
-  it('opens its own details without touching the line', () => {
-    render(
-      <>
-        <PartialResultBadge warnings={[shardFailure]} />
-        <QueryWarningsCallout warnings={[shardFailure]} />
-      </>
-    );
-    fireEvent.click(screen.getByText('Partial'));
-    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
-    expect(screen.getByTestId('queryWarningsToggle')).toHaveAttribute('aria-expanded', 'false');
-  });
-
-  it('still opens the details after the line is dismissed', () => {
-    render(
-      <>
-        <PartialResultBadge warnings={[shardFailure]} />
-        <QueryWarningsCallout warnings={[shardFailure]} />
-      </>
-    );
-    fireEvent.click(screen.getByTestId('queryWarningsDismiss'));
-    fireEvent.click(screen.getByText('Partial'));
-    expect(screen.getByTestId('queryWarningsDetails')).toBeInTheDocument();
-    expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
   });
 });
 
