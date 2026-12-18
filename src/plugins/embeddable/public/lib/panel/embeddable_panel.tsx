@@ -37,6 +37,8 @@ import {
 import classNames from 'classnames';
 import React from 'react';
 import { Subscription } from 'rxjs';
+import { distinctUntilChanged, map, skip } from 'rxjs/operators';
+import { isEqual } from 'lodash';
 import { buildContextMenuForActions, UiActionsService, Action } from '../ui_actions';
 import { CoreStart, OverlayStart } from '../../../../../core/public';
 import { toMountPoint } from '../../../../opensearch_dashboards_react/public';
@@ -189,6 +191,20 @@ export class EmbeddablePanel extends React.Component<Props, State> {
           this.refreshNotifications();
         }
       })
+    );
+
+    // A notification can depend on what the embeddable reports it doesn't apply.
+    this.subscription.add(
+      embeddable
+        .getOutput$()
+        .pipe(
+          map((output) => output.unsupportedFeatures),
+          distinctUntilChanged(isEqual),
+          skip(1)
+        )
+        .subscribe(() => {
+          if (this.mounted) this.refreshNotifications();
+        })
     );
 
     if (parent) {

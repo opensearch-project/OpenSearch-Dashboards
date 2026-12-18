@@ -18,7 +18,7 @@ import {
 } from 'rxjs/operators';
 import deepEqual from 'fast-deep-equal';
 
-import { IndexPattern, opensearchFilters } from '../../../../data/public';
+import { BuiltInDatasetFeature, IndexPattern, opensearchFilters } from '../../../../data/public';
 import {
   DASHBOARD_CONTAINER_TYPE,
   DashboardContainer,
@@ -173,10 +173,33 @@ export const handleDashboardContainerInputs = (
   return () => subscriptions.unsubscribe();
 };
 
+/** The dashboard inputs whose controls roll up from what the panels apply. */
+export const ROLLED_UP_DASHBOARD_INPUTS: BuiltInDatasetFeature[] = [
+  'dashboard.queryBar',
+  'dashboard.filters',
+];
+
+/**
+ * The dashboard inputs that none of the dashboard's panels applies (each panel reports them in
+ * `EmbeddableOutput.unsupportedFeatures`). Empty while the dashboard has no panels, and a panel
+ * that hasn't loaded yet counts as applying every input.
+ */
+export const getInputsNoPanelApplies = (dashboardContainer: DashboardContainer): string[] => {
+  const childIds = dashboardContainer.getChildIds();
+  if (childIds.length === 0) return [];
+  return ROLLED_UP_DASHBOARD_INPUTS.filter((featureId) =>
+    childIds.every(
+      (childId) =>
+        !!dashboardContainer.getChild(childId)?.getOutput().unsupportedFeatures?.[featureId]
+    )
+  );
+};
+
 export const handleDashboardContainerOutputs = (
   services: DashboardServices,
   dashboardContainer: DashboardContainer,
-  setIndexPatterns: React.Dispatch<React.SetStateAction<IndexPattern[]>>
+  setIndexPatterns: React.Dispatch<React.SetStateAction<IndexPattern[]>>,
+  setInputsNoPanelApplies?: (featureIds: string[]) => void
 ) => {
   const subscriptions = new Subscription();
 
@@ -209,7 +232,7 @@ export const handleDashboardContainerOutputs = (
     })
   );
 
-  const outputSubscription = merge(
+  const containerOutputs$ = merge(
     // output of dashboard container itself
     dashboardContainer.getOutput$(),
     // plus output of dashboard container children,
@@ -228,15 +251,25 @@ export const handleDashboardContainerOutputs = (
         )
       )
     )
-  )
-    .pipe(
-      mapTo(dashboardContainer),
-      startWith(dashboardContainer), // to trigger initial index pattern update
-      updateIndexPatternsOperator
-    )
-    .subscribe();
+  ).pipe(
+    mapTo(dashboardContainer),
+    startWith(dashboardContainer) // to trigger initial index pattern update
+  );
 
+  const outputSubscription = containerOutputs$.pipe(updateIndexPatternsOperator).subscribe();
   subscriptions.add(outputSubscription);
+
+  if (setInputsNoPanelApplies) {
+    subscriptions.add(
+      containerOutputs$
+        .pipe(
+          filter((container) => !!container && !isErrorEmbeddable(container)),
+          map(getInputsNoPanelApplies),
+          distinctUntilChanged(deepEqual)
+        )
+        .subscribe(setInputsNoPanelApplies)
+    );
+  }
 
   return () => subscriptions.unsubscribe();
 };

@@ -26,6 +26,8 @@ interface DashboardTopNavProps {
   currentAppState: DashboardAppState;
   isEmbeddableRendered: boolean;
   indexPatterns: IndexPattern[];
+  /** The dashboard inputs that none of its panels applies, e.g. `dashboard.filters`. */
+  inputsNoPanelApplies?: string[];
   currentContainer?: DashboardContainer;
   dashboardIdFromUrl?: string;
   eventEmitter?: any;
@@ -48,6 +50,7 @@ const TopNav = ({
   isEmbeddableRendered,
   currentContainer,
   indexPatterns,
+  inputsNoPanelApplies = [],
   dashboardIdFromUrl,
   eventEmitter,
 }: DashboardTopNavProps) => {
@@ -259,7 +262,13 @@ const TopNav = ({
   const forceShowDatePicker = shouldForceDisplay(UrlParams.SHOW_TIME_FILTER);
   const forceHideFilterBar = shouldForceDisplay(UrlParams.HIDE_FILTER_BAR);
   const showTopNavMenu = shouldShowNavBarComponent(forceShowTopNavMenu);
-  const showQueryInput = shouldShowNavBarComponent(forceShowQueryInput);
+  const noPanelAppliesQuery = inputsNoPanelApplies.includes('dashboard.queryBar');
+  const noPanelAppliesFilters = inputsNoPanelApplies.includes('dashboard.filters');
+  // The query input also holds the filter menu, so it's hidden only when no panel applies the
+  // query or filters (unless the URL asks for it).
+  const showQueryInput =
+    shouldShowNavBarComponent(forceShowQueryInput) &&
+    (forceShowQueryInput || !(noPanelAppliesQuery && noPanelAppliesFilters));
   const showDatePicker = shouldShowNavBarComponent(forceShowDatePicker);
   const showQueryBar = showQueryInput || showDatePicker;
   const showFilterBar = shouldShowFilterBar(forceHideFilterBar);
@@ -284,6 +293,13 @@ const TopNav = ({
         showFilterBar={showFilterBar}
         useDefaultBehaviors={true}
         indexPatterns={indexPatterns}
+        addFilterDisabledReason={
+          noPanelAppliesFilters
+            ? i18n.translate('dashboard.topNav.noPanelAppliesFilters', {
+                defaultMessage: 'None of the panels on this dashboard apply filters.',
+              })
+            : undefined
+        }
         showSaveQuery={services.dashboardCapabilities.saveQuery as boolean}
         savedQuery={undefined}
         onSavedQueryIdChange={(savedQueryId?: string) => {
