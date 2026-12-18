@@ -423,9 +423,44 @@ export const setPinned = (
 };
 
 /** Whether every condition of a quick filter is in the query already. */
+/**
+ * Whether a filter is one of a quick filter's conditions. A preset whose value can be changed from
+ * its chip ("Slower than 1s") stays on at any value, so it matches on the field and the operator.
+ */
+const matchesPresetShape = (
+  filter: WhereFilter,
+  shape: FilterShape,
+  preset: ResolvedFilterPreset['preset']
+) =>
+  preset.valueEdit
+    ? sameSet(
+        [filter.field, ...(filter.alternates ?? [])],
+        [shape.field, ...(shape.alternates ?? [])]
+      ) &&
+      filter.operator === shape.operator &&
+      // Only the value the chip changes may differ: a range with its other bound set is a filter of
+      // its own ("1s to 5s"), not "slower than".
+      [0, 1].every(
+        (index) =>
+          index === preset.valueEdit?.valueIndex ||
+          (filter.values[index] ?? '') === (shape.values[index] ?? '')
+      )
+    : matchesShape(filter, shape);
+
+/** The query's filters that are a quick filter's conditions (none, when it is not all there). */
+export const presetFilters = (
+  filters: WhereFilter[],
+  resolved: ResolvedFilterPreset
+): WhereFilter[] => {
+  if (resolved.filters.length === 0) return [];
+  const found = resolved.filters.map((shape) =>
+    filters.find((filter) => matchesPresetShape(filter, shape, resolved.preset))
+  );
+  return found.every(Boolean) ? (found as WhereFilter[]) : [];
+};
+
 export const isPresetActive = (filters: WhereFilter[], resolved: ResolvedFilterPreset): boolean =>
-  resolved.filters.length > 0 &&
-  resolved.filters.every((shape) => filters.some((filter) => matchesShape(filter, shape)));
+  presetFilters(filters, resolved).length > 0;
 
 /** The filters with a quick filter's conditions added, or taken out when they are all there. */
 export const togglePreset = (
@@ -433,5 +468,8 @@ export const togglePreset = (
   resolved: ResolvedFilterPreset
 ): WhereFilter[] =>
   isPresetActive(filters, resolved)
-    ? filters.filter((filter) => !resolved.filters.some((shape) => matchesShape(filter, shape)))
+    ? filters.filter(
+        (filter) =>
+          !resolved.filters.some((shape) => matchesPresetShape(filter, shape, resolved.preset))
+      )
     : [...filters, ...resolved.filters.map(toFilter)];

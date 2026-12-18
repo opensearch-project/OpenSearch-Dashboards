@@ -123,4 +123,18 @@ describe('TraceDetailTabs', () => {
     const tabs = screen.getAllByRole('tab');
     expect(tabs).toHaveLength(4);
   });
+
+  it('marks the Related logs tab with the warning icon when its queries came back partial', () => {
+    const partial = [
+      {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 2 of 11 shards did not return data.',
+      },
+    ];
+    const { rerender } = render(<TraceDetailTabs {...defaultProps} logWarnings={partial} />);
+    expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
+
+    rerender(<TraceDetailTabs {...defaultProps} logWarnings={[]} />);
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+  });
 });

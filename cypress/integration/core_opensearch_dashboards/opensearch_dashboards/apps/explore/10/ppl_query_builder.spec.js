@@ -117,12 +117,12 @@ const pplQueryBuilderTestSuite = () => {
       cy.getElementByTestId('pplBuilderAddFilter').should('be.visible');
     });
 
-    it('has Service and Severity dropdowns, with Where on a row of its own below the buttons', () => {
+    it('has Service and Severity dropdowns in the Filters row, with Where on a row of its own below', () => {
       ['service', 'severity'].forEach((id) =>
         cy.getElementByTestId(`pplBuilderPinned-${id}`).should('be.visible')
       );
       cy.getElementByTestId('pplBuilderQuickFilters').then(($buttons) => {
-        cy.getElementByTestId('pplBuilderAddFilter').then(($where) => {
+        cy.getElementByTestId('pplBuilderWhere').then(($where) => {
           expect($where[0].getBoundingClientRect().top).to.be.greaterThan(
             $buttons[0].getBoundingClientRect().top
           );

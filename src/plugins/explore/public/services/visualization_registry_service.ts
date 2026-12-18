@@ -22,6 +22,8 @@ import { createStateTimelineConfig } from '../components/visualizations/state_ti
 import { createScatterConfig } from '../components/visualizations/scatter/scatter_vis_config';
 import { createTableConfig } from '../components/visualizations/table/table_vis_config';
 import { createSankeyConfig } from '../components/visualizations/sankey/sankey_vis_config';
+import { createTreeConfig } from '../components/visualizations/tree/tree_vis_config';
+import { createSunburstConfig } from '../components/visualizations/sunburst/sunburst_vis_config';
 
 /**
  * Service interface for the visualization registry
@@ -70,6 +72,8 @@ export class VisualizationRegistryService {
       createMetricConfig(),
       createPieConfig(),
       createSankeyConfig(),
+      createTreeConfig(),
+      createSunburstConfig(),
       createScatterConfig(),
       createStateTimelineConfig(),
       createTableConfig(),

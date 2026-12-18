@@ -182,6 +182,22 @@ describe('TraceTopNavMenu', () => {
     expect(mockSetMenuMountPoint).not.toHaveBeenCalled();
   });
 
+  it('puts the warning icon next to the title when the span query came back partial', () => {
+    const partial = [
+      {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 2 of 11 shards did not return data.',
+      },
+    ];
+    const { rerender } = render(
+      <TraceTopNavMenu {...defaultProps} isFlyout={true} warnings={partial} />
+    );
+    expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
+
+    rerender(<TraceTopNavMenu {...defaultProps} isFlyout={true} warnings={[]} />);
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+  });
+
   describe('Trace ID Badge', () => {
     it('displays trace ID badge with correct format when traceId is provided', async () => {
       const mockSetMenuMountPoint = jest.fn();

@@ -38,3 +38,8 @@
     height: 200px;
   }
 }
+
+// The partial-result icon above the trace timeline
+.exploreTraceDetailsView__partial {
+  padding: $euiSizeXS $euiSizeS 0;
+}

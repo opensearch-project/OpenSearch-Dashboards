@@ -211,4 +211,47 @@ describe('SearchPopoverMenu', () => {
     expect(screen.getByTestId('menuLeading')).toBeInTheDocument();
     expect(container.querySelector('.plqWrap')).toBeInTheDocument();
   });
+
+  describe('keyboard', () => {
+    const options = (): SearchMenuOption[] => [
+      { key: 'a', label: 'A', onSelect: jest.fn(), dataTestSubj: 'opt-a' },
+      { key: 'b', label: 'B', onSelect: jest.fn(), dataTestSubj: 'opt-b' },
+      { key: 'c', label: 'C', onSelect: jest.fn(), dataTestSubj: 'opt-c' },
+    ];
+
+    it('moves from the search box to the first option with Down, and through the list with arrows', () => {
+      renderMenu(options());
+      open();
+      fireEvent.keyDown(screen.getByTestId('menuSearch'), { key: 'ArrowDown' });
+      expect(screen.getByTestId('opt-a')).toHaveFocus();
+      fireEvent.keyDown(screen.getByTestId('opt-a'), { key: 'ArrowDown' });
+      expect(screen.getByTestId('opt-b')).toHaveFocus();
+      fireEvent.keyDown(screen.getByTestId('opt-b'), { key: 'End' });
+      expect(screen.getByTestId('opt-c')).toHaveFocus();
+      fireEvent.keyDown(screen.getByTestId('opt-c'), { key: 'ArrowDown' });
+      expect(screen.getByTestId('opt-c')).toHaveFocus();
+      fireEvent.keyDown(screen.getByTestId('opt-c'), { key: 'ArrowUp' });
+      expect(screen.getByTestId('opt-b')).toHaveFocus();
+      fireEvent.keyDown(screen.getByTestId('opt-b'), { key: 'Home' });
+      expect(screen.getByTestId('opt-a')).toHaveFocus();
+    });
+
+    it('goes back to the search box with Up from the first option', () => {
+      renderMenu(options());
+      open();
+      screen.getByTestId('opt-a').focus();
+      fireEvent.keyDown(screen.getByTestId('opt-a'), { key: 'ArrowUp' });
+      expect(screen.getByTestId('menuSearch')).toHaveFocus();
+    });
+  });
+
+  it('is announced as multi-select only when it is one', () => {
+    const { unmount } = renderMenu(makeOptions(), { checkable: true });
+    open();
+    expect(screen.getByRole('listbox')).toHaveAttribute('aria-multiselectable', 'true');
+    unmount();
+    renderMenu(makeOptions(), { checkable: true, multiSelect: false });
+    open();
+    expect(screen.getByRole('listbox')).not.toHaveAttribute('aria-multiselectable');
+  });
 });
