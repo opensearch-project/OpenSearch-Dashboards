@@ -8,13 +8,11 @@ const mockGetTimeFilterWhereClause = jest.fn(() => "WHERE `ts` >= '1' AND `ts` <
 
 jest.mock('../search/filters', () => ({
   PPLFilterUtils: {
-    // Real behavior: splice the where-clause in after the first command.
-    insertWhereCommand: (query: string, whereCommand: string) => {
-      if (!whereCommand) return query;
-      const commands = query.split('|');
-      commands.splice(1, 0, whereCommand);
-      return commands.map((c) => c.trim()).join(' | ');
-    },
+    // Real behavior: the shared structure-aware insertion PPLFilterUtils delegates to.
+    insertWhereCommand: (query: string, whereCommand: string) =>
+      jest
+        .requireActual('../../../data/common/datasets/ppl_query_structure')
+        .insertPPLWhereCommand(query, whereCommand),
     convertFiltersToWhereClause: (...args: unknown[]) => mockConvertFiltersToWhereClause(...args),
     getTimeFilterWhereClause: (...args: unknown[]) => mockGetTimeFilterWhereClause(...args),
   },
@@ -173,6 +171,28 @@ describe('createExplainQueryPreparer', () => {
     expect(query).toBe('describe logs');
     expect(cacheKey).toBe('describe logs');
     expect(mockConvertFiltersToWhereClause).not.toHaveBeenCalled();
+  });
+
+  it('explains a leading-pipe multisearch without a source, with the time filter in each subsearch', () => {
+    const prepare = createExplainQueryPreparer(
+      makeServices({ appId: 'dashboards', filters: [{ any: true }] })
+    );
+    const { query, cacheKey, injectedWhereCount } = prepare(
+      '| multisearch [search source=logs-* | head 1] [search source=logs-*]'
+    );
+    const time = "WHERE `ts` >= '1' AND `ts` <= '2'";
+    expect(query).toBe(
+      `multisearch [search source=logs-* | ${time} | head 1] [search source=logs-* | ${time}]`
+    );
+    expect(cacheKey).toBe('multisearch [search source=logs-* | head 1] [search source=logs-*]');
+    expect(injectedWhereCount).toBe(1);
+    // Dashboard filters stay limited to search queries, as in the interceptor.
+    expect(mockConvertFiltersToWhereClause).not.toHaveBeenCalled();
+  });
+
+  it('drops a leading pipe before describe instead of prepending a source', () => {
+    const prepare = createExplainQueryPreparer(makeServices({}));
+    expect(prepare('| describe logs').query).toBe('describe logs');
   });
 
   it('reports how many where commands it injected (dashboard + time)', () => {

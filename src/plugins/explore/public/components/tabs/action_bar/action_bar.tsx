@@ -125,6 +125,7 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
       extraActions={compatibleSlotItems}
       rowsCountOverride={filteredRowsCount}
       warnings={warnings}
+      partialAsIcon={dataset?.signalType === 'traces'}
     />
   );
 };

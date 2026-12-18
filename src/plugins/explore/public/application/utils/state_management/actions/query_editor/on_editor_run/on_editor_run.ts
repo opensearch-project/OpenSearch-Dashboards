@@ -10,11 +10,22 @@ import { EditorMode } from '../../../types';
 import { callAgentActionCreator } from './call_agent';
 import { runQueryActionCreator } from '../run_query';
 import { clearLastExecutedData } from '../../../slices';
-import { setHasUserInitiatedQuery } from '../../../slices/query_editor/query_editor_slice';
+import {
+  setFoldBuilderAfterRun,
+  setHasUserInitiatedQuery,
+} from '../../../slices/query_editor/query_editor_slice';
+
+export interface OnEditorRunOptions {
+  /**
+   * The run is one the person asked for (Run, Refresh, Update, Cmd/Ctrl+Enter, a range picked in
+   * the date picker), which the visual builder folds for. Not the page's own queries.
+   */
+  foldBuilder?: boolean;
+}
 
 // This is used when user submits a query or a prompt. This called runQueryActionCreator under the hood
 export const onEditorRunActionCreator =
-  (services: ExploreServices, editorText: string) =>
+  (services: ExploreServices, editorText: string, options?: OnEditorRunOptions) =>
   (dispatch: AppDispatch, getState: () => RootState) => {
     const {
       queryEditor: { editorMode, promptModeIsAvailable, queryExecutionButtonStatus },
@@ -43,6 +54,9 @@ export const onEditorRunActionCreator =
 
       dispatch(callAgentActionCreator({ services, editorText }));
     } else {
+      // Armed here, after the early returns above, so a run that never starts leaves it unset. It
+      // is cleared again if the run turns out to have nothing to execute (see `executeQueries`).
+      dispatch(setFoldBuilderAfterRun(Boolean(options?.foldBuilder)));
       dispatch(runQueryActionCreator(services, editorText));
     }
   };

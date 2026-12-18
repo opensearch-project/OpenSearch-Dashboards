@@ -14,16 +14,26 @@ interface ModeButtonGroupProps {
   onChange: (mode: LogsBuilderMode) => void;
   builderDisabled?: boolean;
   tooltip?: string;
+  /**
+   * Offers a third choice, Prompt (ask in natural language), where the AI is available. While it
+   * is the editor's mode it is the one selected, and Code or Builder go back to the query.
+   */
+  prompt?: { selected: boolean; onSelect: () => void };
+  /** The page has no visual builder, so the choice is Code or Prompt. */
+  hideBuilder?: boolean;
 }
 
 const CODE_ID = 'code';
 const BUILDER_ID = 'builder';
+const PROMPT_ID = 'prompt';
 
 export const ModeButtonGroup: React.FC<ModeButtonGroupProps> = ({
   mode,
   onChange,
   builderDisabled,
   tooltip,
+  prompt,
+  hideBuilder,
 }) => {
   const group = (
     <SegmentedButtons
@@ -36,15 +46,35 @@ export const ModeButtonGroup: React.FC<ModeButtonGroupProps> = ({
           label: i18n.translate('explore.pplBuilder.codeMode', { defaultMessage: 'Code' }),
           testId: 'pplBuilderModeToggle-code',
         },
-        {
-          id: BUILDER_ID,
-          label: i18n.translate('explore.pplBuilder.builderMode', { defaultMessage: 'Builder' }),
-          testId: 'pplBuilderModeToggle-builder',
-          disabled: builderDisabled,
-        },
+        ...(hideBuilder
+          ? []
+          : [
+              {
+                id: BUILDER_ID,
+                label: i18n.translate('explore.pplBuilder.builderMode', {
+                  defaultMessage: 'Builder',
+                }),
+                testId: 'pplBuilderModeToggle-builder',
+                disabled: builderDisabled,
+              },
+            ]),
+        ...(prompt
+          ? [
+              {
+                id: PROMPT_ID,
+                label: i18n.translate('explore.pplBuilder.promptMode', {
+                  defaultMessage: 'Prompt',
+                }),
+                testId: 'pplBuilderModeToggle-prompt',
+              },
+            ]
+          : []),
       ]}
-      selected={[mode === 'builder' ? BUILDER_ID : CODE_ID]}
-      onChange={(id) => onChange(id === BUILDER_ID ? 'builder' : 'code')}
+      selected={[prompt?.selected ? PROMPT_ID : mode === 'builder' ? BUILDER_ID : CODE_ID]}
+      onChange={(id) => {
+        if (id === PROMPT_ID) prompt?.onSelect();
+        else onChange(id === BUILDER_ID ? 'builder' : 'code');
+      }}
       testId="pplBuilderModeToggle"
     />
   );
