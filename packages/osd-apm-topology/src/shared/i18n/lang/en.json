@@ -32,7 +32,7 @@
     "activeSLIBreach": "Active SLI breach",
     "errors": "Client error rate (4xx)",
     "faults": "Server error rate (5xx)",
-    "ok": "Requests Ok percentage",
+    "ok": "Successful request rate",
     "recoveredSLI": "Recovered SLI",
     "title": "Legend",
     "toggle": "Toggle legend",
