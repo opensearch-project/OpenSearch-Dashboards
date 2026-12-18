@@ -86,8 +86,8 @@ describe('useDonutSegments', () => {
       };
 
       const { result } = renderHook(() => useDonutSegments(metrics));
-      expect(result.current[0].label).toBe('10.0% faults (5xx)');
-      expect(result.current[1].label).toBe('5.0% errors (4xx)');
+      expect(result.current[0].label).toBe('10.0% server errors (5xx)');
+      expect(result.current[1].label).toBe('5.0% client errors (4xx)');
       expect(result.current[2].label).toBe('85.0% requests ok');
     });
   });

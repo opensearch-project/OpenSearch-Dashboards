@@ -20,8 +20,8 @@
   },
   "healthDonut": {
     "legend": {
-      "errors": "{value}% errors (4xx)",
-      "faults": "{value}% faults (5xx)",
+      "errors": "{value}% client errors (4xx)",
+      "faults": "{value}% server errors (5xx)",
       "noIssue": "No issues",
       "ok": "{value}% requests ok",
       "sliBreach": "{value} SLI breaches",
@@ -30,8 +30,8 @@
   },
   "legend": {
     "activeSLIBreach": "Active SLI breach",
-    "errors": "Error percentage (4xx)",
-    "faults": "Fault percentage (5xx)",
+    "errors": "Client error rate (4xx)",
+    "faults": "Server error rate (5xx)",
     "ok": "Requests Ok percentage",
     "recoveredSLI": "Recovered SLI",
     "title": "Legend",

@@ -55,7 +55,7 @@ The library ships five node types. All are wrapped in `NodeShell`, which provide
 
 #### CelestialNode (Default APM Card)
 
-The default node type (`type: 'celestialNode'`). Displays a health donut chart showing the proportion of faults (5xx), errors (4xx), and OK requests. Shows SLI status (breached/recovered), request count, and a "View insights" action button. Supports group expand/collapse and node stacking.
+The default node type (`type: 'celestialNode'`). Displays a health donut chart showing the proportion of server errors (5xx), client errors (4xx), and OK requests. Shows SLI status (breached/recovered), request count, and a "View insights" action button. Supports group expand/collapse and node stacking.
 
 **Key data props:** `title`, `subtitle`, `icon`, `metrics` (`{ requests, faults5xx, errors4xx }`), `health` (`{ status, breached, recovered, total }`), `color`, `isGroup`, `stackedNodeIds`
 
