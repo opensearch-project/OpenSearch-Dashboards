@@ -9,15 +9,13 @@
  * GitHub history for details.
  */
 
-import { EuiFlexGroup, EuiFlexItem, EuiIcon, EuiSmallButtonIcon } from '@elastic/eui';
+import { EuiSmallButtonIcon } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import dompurify from 'dompurify';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 import { IndexPattern } from '../../../opensearch_dashboards_services';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { fetchSourceTypeDataCell } from '../data_grid/data_grid_table_cell_value';
-import { DocViewer } from '../doc_viewer/doc_viewer';
-import { DocViewerLinks } from '../doc_viewer_links/doc_viewer_links';
 import { TableCell } from './table_cell';
 import { isSourceColumn } from '../../../../../../helpers/is_source_column';
 
@@ -30,24 +28,23 @@ export interface TableRowProps {
   onFilter?: DocViewFilterFn;
   onClose?: () => void;
   isShortDots: boolean;
+  isExpanded?: boolean;
+  onToggleExpand?: (row: OpenSearchSearchHit) => void;
 }
 
 const TableRowUI = ({
   row,
   columns,
   indexPattern,
-  onRemoveColumn,
-  onAddColumn,
   onFilter,
-  onClose,
   isShortDots,
+  isExpanded = false,
+  onToggleExpand,
 }: TableRowProps) => {
   const flattened = indexPattern.flattenHit(row);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const handleExpanding = useCallback(
-    () => setIsExpanded((prevState) => !prevState),
-    [setIsExpanded]
-  );
+  const handleExpanding = useCallback(() => {
+    onToggleExpand?.(row);
+  }, [onToggleExpand, row]);
 
   const tableRow = (
     <tr key={row._id} className={row.isAnchor ? 'osdDocTable__row--highlight' : ''}>
@@ -144,67 +141,7 @@ const TableRowUI = ({
     </tr>
   );
 
-  const expandedTableRow = (
-    <tr key={'x' + row._id}>
-      <td
-        className="osdDocTable__detailsParent"
-        colSpan={columns.length + 1}
-        data-test-subj="osdDocTableDetailsParent"
-      >
-        <EuiFlexGroup gutterSize="m" alignItems="center">
-          <EuiFlexItem
-            grow={false}
-            className="osdDocTable__detailsIconContainer"
-            data-test-subj="osdDocTableDetailsIconContainer"
-          >
-            <EuiIcon type="folderOpen" />
-          </EuiFlexItem>
-          <EuiFlexItem>
-            <h4
-              className="euiTitle euiTitle--xxsmall"
-              // eslint-disable-next-line react/no-unknown-property
-              i18n-id="discover.docTable.tableRow.detailHeading"
-              // eslint-disable-next-line react/no-unknown-property
-              i18n-default-message="Expanded document"
-            >
-              Expanded document
-            </h4>
-          </EuiFlexItem>
-          <EuiFlexItem>
-            <DocViewerLinks hit={row} indexPattern={indexPattern} columns={columns} />
-          </EuiFlexItem>
-        </EuiFlexGroup>
-        <EuiFlexGroup gutterSize="m">
-          <EuiFlexItem>
-            <DocViewer
-              hit={row}
-              columns={columns}
-              indexPattern={indexPattern}
-              onRemoveColumn={(columnName: string) => {
-                onRemoveColumn?.(columnName);
-                onClose?.();
-              }}
-              onAddColumn={(columnName: string) => {
-                onAddColumn?.(columnName);
-                onClose?.();
-              }}
-              filter={(mapping, value, mode) => {
-                onFilter?.(mapping, value, mode);
-                onClose?.();
-              }}
-            />
-          </EuiFlexItem>
-        </EuiFlexGroup>
-      </td>
-    </tr>
-  );
-
-  return (
-    <>
-      {tableRow}
-      {isExpanded && expandedTableRow}
-    </>
-  );
+  return tableRow;
 };
 
 export const TableRow = React.memo(TableRowUI);
