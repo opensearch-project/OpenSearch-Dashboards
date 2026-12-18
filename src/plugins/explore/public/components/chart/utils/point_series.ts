@@ -113,6 +113,8 @@ export interface HistogramSeries {
   id: string;
   name: string;
   data: HistogramDataPoint[];
+  /** Overrides the palette color picked by the series' position. */
+  color?: string;
 }
 
 export interface Chart {
@@ -188,6 +190,45 @@ export const buildPointSeriesData = (table: Table, dimensions: Dimensions) => {
     values,
     yAxisLabel: table.columns[y.accessor].name,
   } as Chart;
+};
+
+type SeriesLabel = Omit<HistogramSeries, 'data'>;
+
+/**
+ * Splits each bucket's hits into the rows the table holds and the rest, as two stacked series.
+ * Before the hits arrive there is only the result-set series; before the rows arrive every hit is
+ * outside it. A bucket with more rows than hits (the data changed between the two queries) shows
+ * the rows.
+ */
+export const splitHitsByResultSet = (
+  rows: Chart | undefined,
+  hits: Chart | undefined,
+  labels: { resultSet: SeriesLabel; otherHits: SeriesLabel }
+): Chart | undefined => {
+  const base = hits ?? rows;
+  if (!base) return undefined;
+
+  const rowCounts = new Map((rows?.values ?? []).map((p) => [p.x, p.y]));
+  const hitCounts = new Map((hits?.values ?? []).map((p) => [p.x, p.y]));
+  const xs = uniq([...base.xAxisOrderedValues, ...(rows?.xAxisOrderedValues ?? [])]).sort(
+    (a, b) => a - b
+  );
+
+  const inResults = xs.map((x) => ({ x, y: rowCounts.get(x) ?? 0 }));
+  const otherHits = xs.map((x, i) => ({
+    x,
+    y: Math.max(0, (hitCounts.get(x) ?? 0) - inResults[i].y),
+  }));
+
+  const series: HistogramSeries[] = [{ ...labels.resultSet, data: inResults }];
+  if (hits) series.push({ ...labels.otherHits, data: otherHits });
+
+  return {
+    ...base,
+    xAxisOrderedValues: xs,
+    values: xs.map((x, i) => ({ x, y: inResults[i].y + otherHits[i].y })),
+    series,
+  };
 };
 
 /**
