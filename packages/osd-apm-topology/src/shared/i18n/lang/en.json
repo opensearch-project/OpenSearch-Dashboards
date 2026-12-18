@@ -23,7 +23,7 @@
       "errors": "{value}% client errors (4xx)",
       "faults": "{value}% server errors (5xx)",
       "noIssue": "No issues",
-      "ok": "{value}% requests ok",
+      "ok": "{value}% successful requests",
       "sliBreach": "{value} SLI breaches",
       "sliRecovered": "{value} SLI recovered"
     }
