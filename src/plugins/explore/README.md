@@ -151,6 +151,10 @@ The visualization editor (Add > Visualization editor on a dashboard) offers a re
 
 Picking a source opens its default dataset (`resolveDefaultDataset`, on the first of its `flavors` where a language shows the Visualization tab) in that dataset's language, with an empty editor. Nothing runs until the user selects Update or Refresh in the top nav. The dataset picker and the language picker then offer the source's own datasets and languages (its `datasetSelector` and its dataset type's `supportedLanguages`).
 
+A dataset type with `meta.requiresExplicitRun` runs nothing on its own in the editor either: not on page load (opening a saved visualization or a reloaded URL) and not when a dashboard variable's value changes. After a run, a changed value stages the query instead: the button reads "Update".
+
+While one of a registered source's datasets is active, the chart area shows the query states of Explore's Logs and Metrics pages: the "Start searching" prompt (for an explicit-run dataset its Update runs the text typed in the editor, as the top nav's Update does), Explore's no results (for PromQL, with the source's `metricsEmptyHint`), "Searching", and Explore's error panel. The source's `emptyState` can replace any of them at the `visualizationEditor` location, as it does Explore's results area at `logsResults`. An OpenSearch dataset keeps the editor's own states.
+
 ## Future Plans
 
 The long-term goal is for Explore to completely replace the Discover plugin. This transition will happen gradually while maintaining backward compatibility to ensure a smooth transition for users and developers who have built workflows around Discover.

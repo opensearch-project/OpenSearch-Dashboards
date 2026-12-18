@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useCallback, useState } from 'react';
+import React, { ReactNode, useEffect, useCallback, useState } from 'react';
 import { useObservable } from 'react-use';
 import moment from 'moment';
 import { i18n } from '@osd/i18n';
@@ -28,6 +28,18 @@ import { useQueryBuilderState } from '../hooks/use_query_builder_state';
 import { ErrorCodeBlock } from '../../../components/tabs/error_guard/error_code_block';
 import { EditorPanel } from './editor_panel';
 import { useVisualizationBuilder } from '../hooks/use_visualization_builder';
+import { useRunEditorQuery } from '../hooks/use_run_editor_query';
+import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
+import { ExploreServices } from '../../../types';
+import {
+  getSourceTypeRegistry,
+  OPENSEARCH_SOURCE_TYPE_ID,
+} from '../../../services/source_type_registry';
+import { DiscoverUninitialized } from '../../legacy/discover/application/components/uninitialized/uninitialized';
+import { DiscoverNoResults } from '../../legacy/discover/application/components/no_results/no_results';
+import { LoadingSpinner } from '../../legacy/discover/application/components/loading_spinner/loading_spinner';
+import { QueryErrorPanel } from '../../../components/tabs/error_guard/query_error_panel';
+import { SourceEmptyState } from '../../../components/source_empty_state/source_empty_state';
 
 import '../visualization_editor.scss';
 import { useTransformationService, TransformPanel } from '../../../components/data_transformations';
@@ -52,8 +64,10 @@ const transformTabLabel = i18n.translate('explore.bottomPanel.transformTab', {
 });
 
 export const ResizableQueryPanelAndVisualization = () => {
-  const { queryBuilder, queryEditorState } = useQueryBuilderState();
+  const { services } = useOpenSearchDashboards<ExploreServices>();
+  const { queryBuilder, queryEditorState, queryState, datasetView } = useQueryBuilderState();
   const queryStatus = queryEditorState.queryStatus;
+  const runEditorQuery = useRunEditorQuery();
   const [activeTab, setActiveTab] = useState<ActiveTab>(
     queryEditorState.activeBottomPanelTab ?? 'QUERY_TAB'
   );
@@ -69,7 +83,85 @@ export const ResizableQueryPanelAndVisualization = () => {
     queryBuilder.updateQueryEditorState({ activeBottomPanelTab: activeTab });
   }, [activeTab, queryBuilder]);
 
+  // A registered source's dataset gets the query states of Explore's Logs and Metrics pages: the
+  // "Start searching" prompt (with Update for an explicit-run dataset), no results, searching and
+  // the error panel, any of which the source may replace with an empty state of its own. An
+  // OpenSearch dataset keeps the editor's own.
+  const sourceType = getSourceTypeRegistry().getForDataset(queryState.dataset);
+  const showsExploreStates = sourceType.id !== OPENSEARCH_SOURCE_TYPE_ID;
+
+  // As Explore's prompt: its Update runs what is typed in the editor, where an explicit-run
+  // dataset's query is only staged; any other dataset reruns its query.
+  const requiresExplicitRun = showsExploreStates && queryBuilder.requiresExplicitRun();
+  const onRefresh = () => {
+    queryBuilder.onQueryExecutionSubmit();
+  };
+  const onUninitializedRefresh = requiresExplicitRun
+    ? () => {
+        runEditorQuery();
+      }
+    : onRefresh;
+
+  const renderExploreState = (): ReactNode => {
+    if (queryStatus.status === QueryExecutionStatus.NO_RESULTS) {
+      return (
+        <DiscoverNoResults
+          queryString={services?.data?.query?.queryString}
+          query={queryState}
+          savedQuery={services?.data?.query?.savedQueries}
+          timeFieldName={datasetView?.dataView?.timeFieldName}
+        />
+      );
+    }
+
+    if (queryStatus.status === QueryExecutionStatus.UNINITIALIZED) {
+      return (
+        <DiscoverUninitialized
+          onRefresh={onUninitializedRefresh}
+          requiresExplicitRun={requiresExplicitRun}
+        />
+      );
+    }
+
+    if (queryStatus.status === QueryExecutionStatus.LOADING) {
+      return <LoadingSpinner />;
+    }
+
+    if (queryStatus.status === QueryExecutionStatus.ERROR && queryStatus.error) {
+      return <QueryErrorPanel error={queryStatus.error} />;
+    }
+    return null;
+  };
+
+  const renderSourceState = () => {
+    const state = renderExploreState();
+    if (!state) return null;
+    return (
+      <EuiErrorBoundary>
+        <EditorPanel>
+          <SourceEmptyState
+            location="visualizationEditor"
+            dataset={queryState.dataset}
+            data={services?.data}
+            flavor={getSourceTypeRegistry().getVisualizationFlavor(sourceType)}
+            // A source's replacement for the "Start searching" prompt gets the prompt's own Update.
+            onRefresh={
+              queryStatus.status === QueryExecutionStatus.UNINITIALIZED
+                ? onUninitializedRefresh
+                : onRefresh
+            }
+          >
+            {state}
+          </SourceEmptyState>
+        </EditorPanel>
+      </EuiErrorBoundary>
+    );
+  };
+
   const renderVis = () => {
+    const sourceState = showsExploreStates ? renderSourceState() : null;
+    if (sourceState) return sourceState;
+
     if (queryStatus.status === QueryExecutionStatus.NO_RESULTS) {
       return (
         <EditorPanel>
