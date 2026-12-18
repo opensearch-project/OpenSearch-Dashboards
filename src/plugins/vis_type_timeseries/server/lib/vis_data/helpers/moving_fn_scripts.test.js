@@ -58,27 +58,51 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/moving_fn_
     });
 
     test('should return an expected result of the WEIGHTED_EXPONENTIAL model type', () => {
-      const { alpha } = bucket;
-
-      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL](bucket)).toBe(
-        `MovingFunctions.ewma(values, ${alpha})`
-      );
+      // Previously: 'MovingFunctions.ewma(values, 0.1)'
+      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL](bucket)).toEqual({
+        source: 'MovingFunctions.ewma(values, params.alpha)',
+        lang: 'painless',
+        params: { alpha: 0.1 },
+      });
     });
 
     test('should return an expected result of the WEIGHTED_EXPONENTIAL_DOUBLE model type', () => {
-      const { alpha, beta } = bucket;
-
-      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL_DOUBLE](bucket)).toBe(
-        `MovingFunctions.holt(values, ${alpha}, ${beta})`
-      );
+      // Previously: 'MovingFunctions.holt(values, 0.1, 0.2)'
+      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL_DOUBLE](bucket)).toEqual({
+        source: 'MovingFunctions.holt(values, params.alpha, params.beta)',
+        lang: 'painless',
+        params: { alpha: 0.1, beta: 0.2 },
+      });
     });
 
     test('should return an expected result of the WEIGHTED_EXPONENTIAL_TRIPLE model type', () => {
-      const { alpha, beta, gamma, period, multiplicative } = bucket;
+      // Previously:
+      // 'if (values.length > 5*2) {MovingFunctions.holtWinters(values, 0.1, 0.2, 0.3, 5, true)}'
+      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL_TRIPLE](bucket)).toEqual({
+        source:
+          'if (values.length > params.period*2) {MovingFunctions.holtWinters(values, params.alpha, params.beta, params.gamma, params.period, params.multiplicative)}',
+        lang: 'painless',
+        params: { alpha: 0.1, beta: 0.2, gamma: 0.3, period: 5, multiplicative: true },
+      });
+    });
 
-      expect(MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL_TRIPLE](bucket)).toBe(
-        `if (values.length > ${period}*2) {MovingFunctions.holtWinters(values, ${alpha}, ${beta}, ${gamma}, ${period}, ${multiplicative})}`
-      );
+    test('should convert numeric strings and boolean strings in settings', () => {
+      expect(
+        MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL_TRIPLE]({
+          alpha: '0.1',
+          beta: '0.2',
+          gamma: '0.3',
+          period: '5',
+          multiplicative: 'false',
+        }).params
+      ).toEqual({ alpha: 0.1, beta: 0.2, gamma: 0.3, period: 5, multiplicative: false });
+    });
+
+    test('should never write settings into the script source', () => {
+      const { source } = MODEL_SCRIPTS[MODEL_TYPES.WEIGHTED_EXPONENTIAL]({
+        alpha: '0.1); Math.random(',
+      });
+      expect(source).toBe('MovingFunctions.ewma(values, params.alpha)');
     });
   });
 });
