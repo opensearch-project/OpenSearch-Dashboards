@@ -34,7 +34,8 @@ import { nextTick } from 'test_utils/enzyme_helpers';
 
 import { findTestSubject } from 'test_utils/helpers';
 import { I18nProvider } from '@osd/i18n/react';
-import { CONTEXT_MENU_TRIGGER } from '../triggers';
+import { CONTEXT_MENU_TRIGGER, PANEL_BADGE_TRIGGER } from '../triggers';
+import { reactToUiComponent } from '../../../../opensearch_dashboards_react/public';
 import { Action, UiActionsStart, ActionType } from '../../../../ui_actions/public';
 import { Trigger, ViewMode } from '../types';
 import { isErrorEmbeddable } from '../embeddables';
@@ -247,7 +248,7 @@ const renderInEditModeAndOpenContextMenu = async (
   });
   component.update();
 
-  return { component };
+  return { component, embeddable };
 };
 
 test('HelloWorldContainer in edit mode hides disabledActions', async () => {
@@ -317,6 +318,97 @@ test('HelloWorldContainer hides disabled badges', async () => {
 
   expect(component1.find(EuiBadge).length).toBe(1);
   expect(component2.find(EuiBadge).length).toBe(0);
+});
+
+test('a badge with its own MenuItem renders that instead of the text badge', async () => {
+  const action = {
+    id: 'ICON_BADGE',
+    type: 'ICON_BADGE' as ActionType,
+    getIconType: () => undefined,
+    getDisplayName: () => 'icon badge',
+    isCompatible: async () => true,
+    execute: async () => {},
+    MenuItem: reactToUiComponent(() => <span data-test-subj="customBadgeItem" />),
+  };
+  const getActions = async (triggerId: string) =>
+    triggerId === PANEL_BADGE_TRIGGER ? [action] : [];
+
+  const { component } = await renderInEditModeAndOpenContextMenu(
+    { firstName: 'Bob' },
+    getActions as any
+  );
+
+  // The MenuItem renders into its own root, so look in the DOM rather than the enzyme tree.
+  await act(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  expect(component.getDOMNode().querySelector('[data-test-subj="customBadgeItem"]')).not.toBeNull();
+  expect(component.find(EuiBadge).length).toBe(0);
+});
+
+test('badges refresh when the embeddable output changes', async () => {
+  const action = {
+    id: 'OUTPUT_BADGE',
+    type: 'OUTPUT_BADGE' as ActionType,
+    getIconType: () => undefined,
+    getDisplayName: () => 'output badge',
+    isCompatible: async () => true,
+    execute: async () => {},
+  };
+  const getActions = async (triggerId: string, { embeddable }: any) =>
+    triggerId === PANEL_BADGE_TRIGGER && embeddable.getOutput().flagged ? [action] : [];
+
+  const { component, embeddable } = await renderInEditModeAndOpenContextMenu(
+    { firstName: 'Bob' },
+    getActions as any
+  );
+  expect(component.find(EuiBadge).length).toBe(0);
+
+  await act(async () => {
+    // updateOutput is protected; the test stands in for the embeddable finishing a fetch.
+    (embeddable as unknown as { updateOutput: (output: object) => void }).updateOutput({
+      flagged: true,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  component.update();
+
+  expect(component.find(EuiBadge).length).toBe(1);
+});
+
+// Not testable with this fixture: ContactCard (test_samples/embeddables/contact_card) subscribes to
+// output$ without an error callback, so a fatal error throws from there whatever the panel does.
+// test('a fatal error in the embeddable output does not throw from the badge subscription', async () => {
+//   const { embeddable } = await renderInEditModeAndOpenContextMenu({ firstName: 'Bob' });
+//
+//   await act(async () => {
+//     // onFatalError is protected; it errors the embeddable's output$.
+//     (embeddable as unknown as { onFatalError: (e: Error) => void }).onFatalError(new Error('boom'));
+//     // RxJS reports an unhandled subscriber error asynchronously, so give it a tick.
+//     await new Promise((resolve) => setTimeout(resolve, 0));
+//   });
+// });
+
+test('badges stop refreshing on output changes once the panel unmounts', async () => {
+  const getActions = jest.fn(async () => []);
+  const { component, embeddable } = await renderInEditModeAndOpenContextMenu(
+    { firstName: 'Bob' },
+    getActions as any
+  );
+
+  act(() => {
+    component.unmount();
+  });
+  getActions.mockClear();
+
+  await act(async () => {
+    (embeddable as unknown as { updateOutput: (output: object) => void }).updateOutput({
+      flagged: true,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  expect(getActions).not.toHaveBeenCalled();
 });
 
 test('HelloWorldContainer in edit mode shows edit mode actions', async () => {

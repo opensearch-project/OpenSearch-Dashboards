@@ -379,6 +379,33 @@ describe('queryExecution', () => {
     expect(updateResultFn).toHaveBeenCalled();
   });
 
+  it('lifts the data frame warnings onto the result', async () => {
+    const services = buildServices();
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 2 of 11 shards did not return data.',
+    };
+    const mockSearchSource = {
+      fetch: jest.fn().mockResolvedValue({ hits: { hits: [{ _id: '1' }] } }),
+      getSearchRequestBody: jest.fn().mockResolvedValue({}),
+      getDataFrame: jest.fn().mockReturnValue({ schema: [], meta: { warnings: [warning] } }),
+    };
+    (createSearchSourceWithQuery as jest.Mock).mockResolvedValue(mockSearchSource);
+    services.data.query.queryString.getLanguageService = jest
+      .fn()
+      .mockReturnValue({ getLanguage: jest.fn().mockReturnValue({}) });
+
+    await queryExecution({
+      services,
+      queryString: 'source=logs',
+      updateEditorStateFn,
+      updateResultFn,
+      activeQueryAbortControllers,
+    });
+
+    expect(updateResultFn).toHaveBeenCalledWith(expect.objectContaining({ warnings: [warning] }));
+  });
+
   it('sets NO_RESULTS status when query returns empty hits', async () => {
     const services = buildServices();
     const mockSearchSource = {

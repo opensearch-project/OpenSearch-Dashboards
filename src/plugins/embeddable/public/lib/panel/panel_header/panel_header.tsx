@@ -39,11 +39,12 @@ import {
 } from '@elastic/eui';
 import classNames from 'classnames';
 import React from 'react';
-import { Action } from 'src/plugins/ui_actions/public';
+import { Action, ActionExecutionContext } from 'src/plugins/ui_actions/public';
 import { PanelOptionsMenu } from './panel_options_menu';
 import { IEmbeddable } from '../../embeddables';
 import { EmbeddableContext, panelBadgeTrigger, panelNotificationTrigger } from '../../triggers';
 import { uiToReactComponent } from '../../../../../opensearch_dashboards_react/public';
+import { UiComponent } from '../../../../../opensearch_dashboards_utils/public';
 
 export interface PanelHeaderProps {
   title?: string;
@@ -59,8 +60,37 @@ export interface PanelHeaderProps {
   showPlaceholderTitle?: boolean;
 }
 
+// One React component per badge MenuItem: adapting it on every render would give React a new
+// component type each time and remount the badge.
+
+interface BadgeItemProps {
+  context: ActionExecutionContext<EmbeddableContext>;
+}
+type BadgeMenuItem = UiComponent<BadgeItemProps>;
+const badgeItemComponents = new WeakMap<BadgeMenuItem, React.FC<BadgeItemProps>>();
+const getBadgeItemComponent = (menuItem: BadgeMenuItem) => {
+  let component = badgeItemComponents.get(menuItem);
+  if (!component) {
+    component = uiToReactComponent<BadgeItemProps>(menuItem, 'span');
+    badgeItemComponents.set(menuItem, component);
+  }
+  return component;
+};
+
 function renderBadges(badges: Array<Action<EmbeddableContext>>, embeddable: IEmbeddable) {
-  return badges.map((badge) => (
+  return badges.map((badge) => {
+    // A badge with its own MenuItem renders that (e.g. a bare icon) next to the title, the same
+    // way notifications already do; the others keep the default text badge.
+    if (badge.MenuItem) {
+      const BadgeItem = getBadgeItemComponent(badge.MenuItem);
+      return <BadgeItem key={badge.id} context={{ embeddable, trigger: panelBadgeTrigger }} />;
+    }
+    return renderTextBadge(badge, embeddable);
+  });
+}
+
+function renderTextBadge(badge: Action<EmbeddableContext>, embeddable: IEmbeddable) {
+  return (
     <EuiBadge
       key={badge.id}
       className="embPanel__headerBadge"
@@ -71,7 +101,7 @@ function renderBadges(badges: Array<Action<EmbeddableContext>>, embeddable: IEmb
     >
       {badge.getDisplayName({ embeddable, trigger: panelBadgeTrigger })}
     </EuiBadge>
-  ));
+  );
 }
 
 function renderNotifications(

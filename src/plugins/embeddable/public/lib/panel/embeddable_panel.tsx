@@ -114,6 +114,7 @@ export class EmbeddablePanel extends React.Component<Props, State> {
   private embeddableRoot: React.RefObject<HTMLDivElement>;
   private parentSubscription?: Subscription;
   private subscription: Subscription = new Subscription();
+  private badgesRequest = 0;
   private mounted: boolean = false;
   private generateId = htmlIdGenerator();
 
@@ -142,10 +143,12 @@ export class EmbeddablePanel extends React.Component<Props, State> {
   }
 
   private async refreshBadges() {
+    // Input and output both refresh badges; only the latest refresh may set them.
+    const request = ++this.badgesRequest;
     let badges = await this.props.getActions(PANEL_BADGE_TRIGGER, {
       embeddable: this.props.embeddable,
     });
-    if (!this.mounted) return;
+    if (!this.mounted || request !== this.badgesRequest) return;
 
     const { disabledActions } = this.props.embeddable.getInput();
     if (disabledActions) {
@@ -288,6 +291,18 @@ export class EmbeddablePanel extends React.Component<Props, State> {
   }
 
   public componentDidMount() {
+    // Badges may depend on embeddable output (e.g. a partial-result warning), which
+    // arrives in its output after a fetch.
+    this.subscription.add(
+      this.props.embeddable.getOutput$().subscribe({
+        next: () => {
+          if (this.mounted) this.refreshBadges();
+        },
+        // A fatal error is rendered by the output subscription below; nothing to do here.
+        error: () => {},
+      })
+    );
+
     if (this.embeddableRoot.current) {
       this.subscription.add(
         this.props.embeddable.getOutput$().subscribe(

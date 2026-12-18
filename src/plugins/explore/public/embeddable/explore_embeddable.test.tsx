@@ -383,6 +383,28 @@ describe('ExploreEmbeddable', () => {
     expect(embeddable.getOutput().error).toBeUndefined();
   });
 
+  test('puts the data frame warnings in the output for the panel badge', async () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 2 of 11 shards did not return data.',
+    };
+    mockSavedExplore.searchSource.getDataFrame.mockReturnValue({
+      schema: [],
+      meta: { warnings: [warning] },
+    });
+
+    // @ts-ignore
+    await embeddable.fetch();
+
+    expect(embeddable.getOutput().warnings).toEqual([warning]);
+
+    // The next run clears the previous run's warning.
+    mockSavedExplore.searchSource.getDataFrame.mockReturnValue({ schema: [] });
+    // @ts-ignore
+    await embeddable.fetch();
+    expect(embeddable.getOutput().warnings).toBeUndefined();
+  });
+
   describe('fetch error message', () => {
     // A failed request as the http service rejects it: `body.message` holds the server's message,
     // which a search strategy sets to a serialised `{ error: { type, reason, details }, status }`.

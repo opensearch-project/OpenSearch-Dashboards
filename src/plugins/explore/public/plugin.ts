@@ -101,7 +101,8 @@ import { createAskAiAction } from './actions/ask_ai_action';
 import { importDataActionConfig } from './actions/import_data_action';
 import { logsDrilldownActionConfig } from './actions/logs_drilldown_action';
 import { AskAIEmbeddableAction } from './actions/ask_ai_embeddable_action';
-import { CONTEXT_MENU_TRIGGER } from '../../embeddable/public';
+import { PartialResultBadgeAction } from './actions/partial_result_badge_action';
+import { CONTEXT_MENU_TRIGGER, PANEL_BADGE_TRIGGER } from '../../embeddable/public';
 import {
   registerDisabledPPLExecuteQueryAction,
   APPLY_PPL_QUERY_TOOL_DEFINITION,
@@ -964,6 +965,11 @@ export class ExplorePlugin implements Plugin<
       plugins.uiActions.registerAction(askAIEmbeddableAction);
       plugins.uiActions.addTriggerAction(CONTEXT_MENU_TRIGGER, askAIEmbeddableAction);
     }
+
+    // Partial-result icon next to the title of an Explore dashboard panel.
+    const partialResultBadgeAction = new PartialResultBadgeAction();
+    plugins.uiActions.registerAction(partialResultBadgeAction);
+    plugins.uiActions.addTriggerAction(PANEL_BADGE_TRIGGER, partialResultBadgeAction);
 
     // Create saved explore loader so tool can use it
     const savedExploreLoader = createSavedExploreLoader(
