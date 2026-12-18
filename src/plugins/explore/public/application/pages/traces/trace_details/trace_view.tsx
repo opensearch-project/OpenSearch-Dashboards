@@ -35,9 +35,6 @@ import {
   TraceDependenciesContext,
 } from './public/services/trace_dependencies';
 
-/** Most spans fetched for one trace. */
-const TRACE_SPAN_LIMIT = 100;
-
 export interface DependencyFilterValue {
   field: string;
   value: string;
@@ -81,6 +78,7 @@ import { buildTraceDetailsUrl } from '../../../../components/data_table/table_ce
 import { validateRequiredTraceFields } from '../../../../utils/trace_field_validation';
 import { SERVICE_NAME_FILTER_FIELD } from '../../../../utils/trace_field_constants';
 import { DEFAULT_TRACE_SPAN_INDEX_PATTERN } from '../../../../../../data/common';
+import { getTraceSpanLimit } from './trace_span_limit';
 
 /*
  * Trace:Details
@@ -141,6 +139,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   const {
     services: { chrome, data, osdUrlStateStorage, savedObjects, uiSettings },
   } = useOpenSearchDashboards<DataExplorerServices>();
+  const traceSpanLimit = getTraceSpanLimit(uiSettings);
 
   // Initialize URL state management
   const { stateContainer, stopStateSync } = useMemo(() => {
@@ -323,7 +322,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
         const response = await pplService.fetchTraceSpans({
           traceId,
           dataset,
-          limit: TRACE_SPAN_LIMIT,
+          limit: traceSpanLimit,
           filters: serverFilters,
         });
         setPplQueryData(response);
@@ -351,7 +350,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
     // (serverFilterKey). spanFilters itself is intentionally excluded to avoid
     // an extra refetch when only the client-side isError toggle changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceId, dataset, pplService, serverFilterKey]);
+  }, [traceId, dataset, pplService, serverFilterKey, traceSpanLimit]);
 
   useEffect(() => {
     if (!pplQueryData) return;
@@ -522,9 +521,9 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   const traceDependencies = useMemo(
     () =>
       buildTraceDependencies(unfilteredHits, {
-        complete: unfilteredHits.length < TRACE_SPAN_LIMIT,
+        complete: unfilteredHits.length < traceSpanLimit,
       }),
-    [unfilteredHits]
+    [unfilteredHits, traceSpanLimit]
   );
 
   // A dependency-card click filters the trace to that dependency. It replaces the filter of

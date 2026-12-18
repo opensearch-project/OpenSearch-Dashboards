@@ -22,6 +22,7 @@ import {
 import { generateColorMap } from '../../../application/pages/traces/trace_details/public/traces/generate_color_map';
 import { navigateToTraceDetailsWithSpan } from '../../data_table/table_cell/trace_utils/trace_utils';
 import { DEFAULT_TRACE_SPAN_INDEX_PATTERN } from '../../../../../data/common';
+import { getTraceSpanLimit } from '../../../application/pages/traces/trace_details/trace_span_limit';
 
 const extractTraceIdFromHit = (hit: any): string | null => {
   for (const path of TRACE_ID_FIELD_PATHS) {
@@ -64,8 +65,9 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const {
-    services: { data, chrome },
+    services: { data, chrome, uiSettings },
   } = useOpenSearchDashboards<DataExplorerServices>();
+  const traceSpanLimit = getTraceSpanLimit(uiSettings);
 
   const { dataset } = useDatasetContext();
 
@@ -147,7 +149,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
         const response = await pplService.fetchTraceSpans({
           traceId: traceInfo.traceId,
           dataset: traceInfo.dataset,
-          limit: 100,
+          limit: traceSpanLimit,
           filters: [],
         });
 
@@ -170,7 +172,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
     if (traceInfo) {
       fetchData();
     }
-  }, [pplService, traceInfo]);
+  }, [pplService, traceInfo, traceSpanLimit]);
 
   // Only show trace details view when on traces flavor
   if (!isOnTraces) {
