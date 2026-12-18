@@ -6,8 +6,10 @@
 import {
   extractPPLSourceIndex,
   getPPLSourceTimeFieldChecker,
+  isPPLMultisearchQuery,
   pplSourceDiffersFromDataset,
   PPLSourceTimeFieldChecker,
+  stripLeadingPipeBeforeFirstCommand,
 } from './ppl_source_utils';
 
 describe('extractPPLSourceIndex', () => {
@@ -40,6 +42,109 @@ describe('extractPPLSourceIndex', () => {
 
   it('reads only the first source=', () => {
     expect(extractPPLSourceIndex('source=first | join source=second')).toBe('first');
+  });
+
+  it('returns undefined for a multisearch query', () => {
+    expect(
+      extractPPLSourceIndex('multisearch [search source=logs-*] [search source=b]')
+    ).toBeUndefined();
+    expect(extractPPLSourceIndex('| multisearch [search source=logs-*]')).toBeUndefined();
+  });
+
+  it('stops at a closing bracket', () => {
+    expect(extractPPLSourceIndex('source=main | join [search source=lookup-*] on id')).toBe('main');
+    expect(extractPPLSourceIndex('search source=logs-*]')).toBe('logs-*');
+  });
+
+  it('reads index=, the synonym of source=', () => {
+    expect(extractPPLSourceIndex('index=my_index | head 1')).toBe('my_index');
+    expect(extractPPLSourceIndex("search level='x' index=`my_index`")).toBe('my_index');
+  });
+
+  it('does not read a field that merely ends in source', () => {
+    expect(extractPPLSourceIndex('log.source=1 source=my_index')).toBe('my_index');
+  });
+});
+
+describe('stripLeadingPipeBeforeFirstCommand', () => {
+  it('drops a leading pipe before commands that must open the query', () => {
+    expect(stripLeadingPipeBeforeFirstCommand('| source=logs | head 1')).toBe(
+      'source=logs | head 1'
+    );
+    expect(stripLeadingPipeBeforeFirstCommand('  |  search source=logs')).toBe(
+      'search source=logs'
+    );
+    expect(stripLeadingPipeBeforeFirstCommand('| describe logs')).toBe('describe logs');
+    expect(stripLeadingPipeBeforeFirstCommand('| show datasources')).toBe('show datasources');
+    expect(stripLeadingPipeBeforeFirstCommand('| multisearch [search source=a]')).toBe(
+      'multisearch [search source=a]'
+    );
+  });
+
+  it('matches describe and show followed by a tab or the end of the query', () => {
+    expect(stripLeadingPipeBeforeFirstCommand('|describe\tlogs')).toBe('describe\tlogs');
+    expect(stripLeadingPipeBeforeFirstCommand('| show')).toBe('show');
+  });
+
+  it('keeps the pipe when the query continues from the dataset', () => {
+    expect(stripLeadingPipeBeforeFirstCommand('| where source="prod"')).toBe(
+      '| where source="prod"'
+    );
+    expect(stripLeadingPipeBeforeFirstCommand('| multisearchable=true')).toBe(
+      '| multisearchable=true'
+    );
+    expect(stripLeadingPipeBeforeFirstCommand('| describe_field=1')).toBe('| describe_field=1');
+  });
+});
+
+describe('isPPLMultisearchQuery', () => {
+  it('detects multisearch with or without a leading pipe, case-insensitively', () => {
+    expect(isPPLMultisearchQuery('multisearch [search source=a]')).toBe(true);
+    expect(isPPLMultisearchQuery('  | MULTISEARCH [search source=a]')).toBe(true);
+  });
+
+  it('is false for other queries', () => {
+    expect(isPPLMultisearchQuery('source=logs | multisearch')).toBe(false);
+    expect(isPPLMultisearchQuery('| multisearchable=true')).toBe(false);
+    expect(isPPLMultisearchQuery('')).toBe(false);
+  });
+});
+
+describe('PPLSourceTimeFieldChecker checkCoveredSource', () => {
+  const dataset = { title: 'logs-*', timeFieldName: '@timestamp', dataSource: { id: 'ds' } };
+
+  it('skips the lookup for a covered source by default, as before', async () => {
+    const resolve = jest.fn(async () => [{ name: 'key' }]);
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    await expect(checker.sourceLacksTimeField('source=logs-lookup', dataset)).resolves.toBe(false);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('looks a covered source up when asked, and answers from its fields', async () => {
+    const resolve = jest.fn(async (pattern: string) =>
+      pattern === 'logs-lookup' ? [{ name: 'key' }] : [{ name: '@timestamp' }]
+    );
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    const opts = { checkCoveredSource: true };
+    await expect(
+      checker.sourceLacksTimeField('search source=logs-lookup', dataset, opts)
+    ).resolves.toBe(true);
+    await expect(checker.sourceLacksTimeField('search source=logs-a', dataset, opts)).resolves.toBe(
+      false
+    );
+    expect(resolve).toHaveBeenCalledWith('logs-lookup', 'ds');
+    expect(checker.peek('search source=logs-lookup', dataset, opts)).toBe(true);
+  });
+
+  it('still needs a source and a dataset time field', async () => {
+    const resolve = jest.fn(async () => []);
+    const checker = new PPLSourceTimeFieldChecker(resolve);
+    const opts = { checkCoveredSource: true };
+    await expect(checker.sourceLacksTimeField('where a = 1', dataset, opts)).resolves.toBe(false);
+    await expect(checker.sourceLacksTimeField('source=x', { title: 'x' }, opts)).resolves.toBe(
+      false
+    );
+    expect(resolve).not.toHaveBeenCalled();
   });
 });
 

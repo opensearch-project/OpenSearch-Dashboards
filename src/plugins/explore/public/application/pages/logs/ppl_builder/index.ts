@@ -13,6 +13,8 @@ export type { PPLParseResult } from './parse_ppl';
 export { PPLBuilder } from './ppl_builder';
 export { SearchBox, PPL_SEARCH_LANGUAGE_ID } from './search_box';
 export { useBuilderMode } from './use_builder_mode';
+export { useBuilderCollapse } from './use_builder_collapse';
+export { usePromptModeToggle } from './use_prompt_mode_toggle';
 export type { BuilderModeEditor, UseBuilderModeOptions } from './use_builder_mode';
 export { ModeButtonGroup } from './mode_button_group';
 export {

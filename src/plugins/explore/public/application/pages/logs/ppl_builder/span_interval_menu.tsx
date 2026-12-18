@@ -39,6 +39,7 @@ export const SpanIntervalMenu: React.FC<SpanIntervalMenuProps> = ({
     <SearchPopoverMenu
       options={options}
       checkable
+      multiSelect={false}
       allowCreate={{ onCreate: onChange, dataTestSubj: 'pplBuilderSpanIntervalCustom' }}
       searchPlaceholder={i18n.translate('explore.pplBuilder.spanIntervalPlaceholder', {
         defaultMessage: 'e.g. 1h, 30s…',

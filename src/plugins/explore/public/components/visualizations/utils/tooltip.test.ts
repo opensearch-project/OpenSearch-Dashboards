@@ -6,6 +6,7 @@
 import {
   createTooltipValueFormatter,
   formatTimeLabel,
+  hierarchyTooltipFormatter,
   getTooltipAxesMappingEncode,
   renderTooltipContent,
   resolveDisplayName,
@@ -170,5 +171,61 @@ describe('tooltip utils', () => {
 
     expect(html).toContain('2026-08-10 07:00:00');
     expect(html).not.toContain('GMT');
+  });
+
+  describe('hierarchyTooltipFormatter', () => {
+    const context = {
+      formatValue: (value: unknown) => String(value),
+      renderTooltipContent,
+    } as any;
+
+    it('uses sunburst treePathInfo as the title and shows the value', () => {
+      const html = hierarchyTooltipFormatter('requests')(context)({
+        name: 'api',
+        value: 10,
+        marker: '',
+        treePathInfo: [
+          { name: '', dataIndex: 0 },
+          { name: 'us', dataIndex: 1 },
+          { name: 'api', dataIndex: 2 },
+        ],
+      });
+
+      expect(html).toContain('us / api');
+      expect(html).not.toMatch(/>\s*\/ /);
+      expect(html).toContain('requests');
+      expect(html).toContain('10');
+      expect(html).not.toContain('series0');
+    });
+
+    it('drops the synthetic data root for tree treeAncestors', () => {
+      const html = hierarchyTooltipFormatter('requests', { skipDataRoot: true })(context)({
+        name: 'api',
+        value: 10,
+        treeAncestors: [
+          { name: '', dataIndex: 0 },
+          { name: 'root', dataIndex: 1 },
+          { name: 'us', dataIndex: 2 },
+          { name: 'api', dataIndex: 3 },
+        ],
+      });
+
+      expect(html).toContain('us / api');
+      expect(html).not.toContain('root');
+    });
+
+    it('falls back to the node name when hovering the tree root', () => {
+      const html = hierarchyTooltipFormatter('requests', { skipDataRoot: true })(context)({
+        name: 'root',
+        value: 15,
+        treeAncestors: [
+          { name: '', dataIndex: 0 },
+          { name: 'root', dataIndex: 1 },
+        ],
+      });
+
+      expect(html).toContain('root');
+      expect(html).toContain('15');
+    });
   });
 });

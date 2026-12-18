@@ -300,13 +300,28 @@ export const composeMarkLine = (thresholdOptions: ThresholdOptions, addTimeMarke
   };
 };
 
+/**
+ * Convert a cell value to a finite number, or undefined if it isn't one.
+ * Only numbers and non-empty numeric strings count; Number() would turn null, '' and booleans into 0/1.
+ */
+export const toFiniteNumber = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
 export const getValueColorByThreshold = (value: number, thresholdOptions: ThresholdOptions) => {
   const thresholds = thresholdOptions.thresholds ?? [];
   let color = thresholdOptions.baseColor;
   let curr = -Infinity;
 
   for (const threshold of thresholds) {
-    if (value > curr && value > threshold.value) {
+    if (value >= curr && value >= threshold.value) {
       color = threshold.color;
       curr = threshold.value;
     }

@@ -256,21 +256,35 @@ export class CodeEditor extends React.Component<Props, {}> {
     monaco.languages.setLanguageConfiguration(languageId, this.props.languageConfiguration);
   }
 
-  render() {
-    const { languageId, value, onChange, width, height, options } = this.props;
-
-    // Cancel any pending onLanguage listener from a previous render to prevent
-    // listener accumulation.
+  /**
+   * Listens for the language's first encounter so providers and the language
+   * configuration are set up when the language becomes available after the
+   * editor mounted. For SPA remounts (language already encountered),
+   * _editorDidMount handles registration directly since onLanguage won't fire
+   * again.
+   *
+   * Called only from the commit phase (componentDidMount / componentDidUpdate),
+   * never from render(): React 18 can render an instance that it then discards
+   * without mounting it (an interrupted or suspended render), and such an
+   * instance never reaches componentWillUnmount. A listener added in its
+   * render() was never disposed, and when the language was first encountered
+   * it registered that instance's providers a second time, so every
+   * suggestion showed up more than once.
+   */
+  _listenForLanguage(languageId: string) {
     this._onLanguageDisposable?.dispose();
-
-    // Listen for the language's first encounter so providers are registered
-    // when a model for this language is created for the very first time.
-    // For SPA remounts (language already encountered), _editorDidMount handles
-    // registration directly since onLanguage won't fire again.
     this._onLanguageDisposable = monaco.languages.onLanguage(languageId, () => {
       this._ensureProvidersRegistered(languageId);
       this._setLanguageConfiguration(languageId);
     });
+  }
+
+  componentDidMount() {
+    this._listenForLanguage(this.props.languageId);
+  }
+
+  render() {
+    const { languageId, value, onChange, width, height, options } = this.props;
 
     return (
       <React.Fragment>
@@ -299,6 +313,7 @@ export class CodeEditor extends React.Component<Props, {}> {
     // because callers pass fresh object literals on every render, which
     // would cause dispose/re-register churn on every keystroke.
     if (prevProps.languageId !== this.props.languageId) {
+      this._listenForLanguage(this.props.languageId);
       this._registerProviders(this.props.languageId);
       this._setLanguageConfiguration(this.props.languageId, true);
     }
