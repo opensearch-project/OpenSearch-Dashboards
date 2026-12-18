@@ -375,6 +375,7 @@ const executeQueryBase = async (
       ...rawResults,
       elapsedMs: inspectorRequest.getTime()!,
       fieldSchema: searchSource.getDataFrame()?.schema,
+      warnings: searchSource.getDataFrame()?.meta?.warnings,
     };
 
     dispatch(setResults({ cacheKey, results: rawResultsWithMeta }));

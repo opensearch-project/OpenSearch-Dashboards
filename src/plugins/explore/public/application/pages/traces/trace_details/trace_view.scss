@@ -65,3 +65,8 @@
   padding-left: $ouiSizeXXS;
   padding-right: $ouiSizeXXS;
 }
+
+// The partial-result icon after the Related logs tab label
+.exploreTraceView__tabWarning {
+  margin-left: $euiSizeXS;
+}

@@ -125,4 +125,26 @@ describe('AgentTracesEmbeddableComponent', () => {
     render(<AgentTracesEmbeddableComponent searchProps={minimalProps as any} />);
     expect(screen.getByTestId('osdAgentTracesContainer')).toBeInTheDocument();
   });
+
+  describe('partial-result warnings', () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+
+    test('marks a raw-table panel whose query came back partial', () => {
+      render(
+        <AgentTracesEmbeddableComponent
+          searchProps={{ ...mockSearchProps, agentWarnings: [warning] }}
+        />
+      );
+      expect(screen.getByTestId('agentTracesEmbeddablePartial')).toBeInTheDocument();
+    });
+
+    test('shows no mark for a complete result', () => {
+      render(<AgentTracesEmbeddableComponent searchProps={mockSearchProps} />);
+      expect(screen.queryByTestId('agentTracesEmbeddablePartial')).not.toBeInTheDocument();
+    });
+  });
 });
