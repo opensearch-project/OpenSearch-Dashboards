@@ -1624,6 +1624,131 @@ describe('PPLSearchInterceptor', () => {
     });
   });
 
+  // multisearch and union read datasets of their own: the time filter goes into each of them, so
+  // the query returns what the same query with that filter written in each subsearch returns.
+  describe('time filter for multisearch and union', () => {
+    const dataset = { type: 'DEFAULT', title: 'logs-a', timeFieldName: '@timestamp' };
+    const TIME = 'WHERE @timestamp >= "2023-01-01"';
+    let getFieldsForWildcard: jest.Mock;
+
+    const build = async (queryString: string, body: Record<string, unknown> = {}) => {
+      const query = { language: 'PPL', query: queryString, dataset };
+      const built = await (pplSearchInterceptor as any).buildQuery({
+        params: { body: { query: { queries: [query] }, ...body } },
+      });
+      return { built, sorted: (pplSearchInterceptor as any).appendDefaultSort(built) };
+    };
+
+    beforeEach(() => {
+      mockIsPPLSearchQuery.mockImplementation(
+        jest.requireActual('../../common/utils').isPPLSearchQuery
+      );
+      // A dashboard filter, to check it stays limited to search queries.
+      mockPPLFilterUtils.convertFiltersToWhereClause.mockReturnValue('WHERE status = 500');
+      mockPPLFilterUtils.getTimeFilter.mockImplementation(mockTimeFilter as any);
+      (mockDataService.query.filterManager.getFilters as jest.Mock).mockReturnValue([]);
+      (mockDataService.query.timefilter.timefilter.getTime as jest.Mock).mockReturnValue({
+        from: '2023-01-01T00:00:00Z',
+        to: '2023-01-02T00:00:00Z',
+      });
+      (mockDataService.query.queryString.getDatasetService as jest.Mock).mockReturnValue({
+        getType: jest
+          .fn()
+          .mockReturnValue({ languageOverrides: { PPL: { hideDatePicker: true } } }),
+      });
+      getFieldsForWildcard = jest.fn(async ({ pattern }: { pattern: string }) => {
+        if (pattern === 'logs-b') return [{ name: '@timestamp' }];
+        if (pattern === 'lookup') return [{ name: 'key' }];
+        throw new Error(`no such index [${pattern}]`);
+      });
+      (mockDataService.indexPatterns as any).getFieldsForWildcard = getFieldsForWildcard;
+    });
+
+    it('filters every multisearch subsearch before its own commands, without sort or hint', async () => {
+      const { built, sorted } = await build(
+        'multisearch [search source=logs-a | head 100] [search source=logs-b | stats count()] | head 10'
+      );
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME} | head 100] [search source=logs-b | ${TIME} | stats count()] | head 10`
+      );
+      // The engine narrows only the outermost source, which a multisearch does not have.
+      expect(built.time_field).toBeUndefined();
+      expect(built.start_time).toBeUndefined();
+      expect(sorted.query).toBe(built.query);
+    });
+
+    it('filters union subsearches and bare dataset names', async () => {
+      const { built } = await build('union maxout=50 logs-a, [search source=logs-b] | head 10');
+
+      expect(built.query).toBe(
+        `union maxout=50 [search source=logs-a | ${TIME}], [search source=logs-b | ${TIME}] | head 10`
+      );
+    });
+
+    it('leaves only the datasets that lack the time field unfiltered', async () => {
+      const { built } = await build('multisearch [search source=logs-a] [search source=lookup]');
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME}] [search source=lookup]`
+      );
+      expect(getFieldsForWildcard).toHaveBeenCalledWith({
+        pattern: 'lookup',
+        dataSourceId: undefined,
+      });
+    });
+
+    it('checks a dataset the pattern covers too, so a covered lookup index stays unfiltered', async () => {
+      (getFieldsForWildcard as jest.Mock).mockImplementation(
+        async ({ pattern }: { pattern: string }) =>
+          pattern === 'logs-a-lookup' ? [{ name: 'key' }] : [{ name: '@timestamp' }]
+      );
+      const coveredDataset = { ...dataset, title: 'logs-a*' };
+      const query = {
+        language: 'PPL',
+        query: 'multisearch [search source=logs-a] [search source=logs-a-lookup]',
+        dataset: coveredDataset,
+      };
+      const built = await (pplSearchInterceptor as any).buildQuery({
+        params: { body: { query: { queries: [query] } } },
+      });
+
+      expect(built.query).toBe(
+        `multisearch [search source=logs-a | ${TIME}] [search source=logs-a-lookup]`
+      );
+      expect(getFieldsForWildcard).toHaveBeenCalledWith({
+        pattern: 'logs-a-lookup',
+        dataSourceId: undefined,
+      });
+    });
+
+    it('does not filter when the request skips the time filter', async () => {
+      const { built } = await build('multisearch [search source=logs-a] [search source=logs-b]', {
+        skipTimeFilter: true,
+      });
+
+      expect(built.query).toBe('multisearch [search source=logs-a] [search source=logs-b]');
+    });
+
+    it('applies the time filter to the other forms of the search command', async () => {
+      expect((await build('index=logs-a | head 1')).built.query).toBe(
+        `index=logs-a | ${TIME} | WHERE status = 500 | head 1`
+      );
+      expect((await build("search level='ERROR' source=logs-a | head 1")).built.query).toBe(
+        `search level='ERROR' source=logs-a | ${TIME} | WHERE status = 500 | head 1`
+      );
+      expect((await build('/* note */ source=logs-a')).built.query).toBe(
+        `/* note */ source=logs-a | ${TIME} | WHERE status = 500`
+      );
+    });
+
+    it('does not split a search query on a pipe inside a string', async () => {
+      expect((await build("source=logs-a | where msg = 'a|b'")).built.query).toBe(
+        `source=logs-a | ${TIME} | WHERE status = 500 | where msg = 'a|b'`
+      );
+    });
+  });
+
   describe('getAggConfig', () => {
     const mockRequest: IOpenSearchDashboardsSearchRequest = {
       params: {

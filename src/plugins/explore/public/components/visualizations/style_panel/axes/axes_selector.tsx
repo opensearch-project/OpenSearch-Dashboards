@@ -34,6 +34,9 @@ const AXIS_SELECT_LABEL = {
   [AxisRole.Y]: i18n.translate('explore.visualize.axisSelectLabelY', {
     defaultMessage: 'Y-Axis',
   }),
+  [AxisRole.HIERARCHY]: i18n.translate('explore.visualize.axisSelectLabelHierarchy', {
+    defaultMessage: 'Hierarchy',
+  }),
   [AxisRole.SOURCE]: i18n.translate('explore.visualize.axisSelectLabelSource', {
     defaultMessage: 'Source',
   }),

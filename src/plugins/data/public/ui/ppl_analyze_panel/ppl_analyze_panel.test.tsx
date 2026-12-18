@@ -79,6 +79,34 @@ describe('PPLAnalyzePanel', () => {
       expect(screen.getByTestId('analyzeCloseButton')).toBeInTheDocument();
     });
 
+    it('sits on the "Query completed in" line, not on a line of its own above it', () => {
+      render(<PPLAnalyzePanel analyzeResult={mockAnalyzeResult} onClose={jest.fn()} />);
+      const heading = screen.getByText(/Query completed in/);
+      const button = screen.getByTestId('analyzeCloseButton');
+      // The same row holds both, with the heading first and the button after it.
+      const row = heading.closest('.euiFlexGroup') as HTMLElement;
+      expect(row).toContainElement(button);
+      // Heading first, button after it, in document order.
+      expect(Array.from(row.querySelectorAll('*')).indexOf(button)).toBeGreaterThan(
+        Array.from(row.querySelectorAll('*')).indexOf(heading)
+      );
+      expect(row).toHaveClass('euiFlexGroup--justifyContentSpaceBetween');
+    });
+
+    it('is still offered, at the right, when there is no timing line to sit beside', () => {
+      const onClose = jest.fn();
+      render(
+        <PPLAnalyzePanel
+          analyzeResult={{ ...mockAnalyzeResult, response: { schema: [], datarows: [] } as any }}
+          onClose={onClose}
+        />
+      );
+      const button = screen.getByTestId('analyzeCloseButton');
+      expect(button.closest('.euiFlexGroup')).toHaveClass('euiFlexGroup--justifyContentFlexEnd');
+      fireEvent.click(button);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
     it('calls onClose when close button is clicked', () => {
       const onClose = jest.fn();
       render(<PPLAnalyzePanel analyzeResult={mockAnalyzeResult} onClose={onClose} />);
