@@ -16,6 +16,7 @@ import { discoverPluginMock } from '../application/legacy/discover/mocks';
 import { visualizationRegistry } from '../components/visualizations/visualization_registry';
 import { VisFieldType } from '../components/visualizations/types';
 import { Container, ContainerInput, EmbeddableInput } from '../../../embeddable/public';
+import { APPLY_FILTER_TRIGGER } from '../../../ui_actions/public';
 import { IVariableInterpolationService } from '../../../dashboard/public';
 import { getServices } from '../application/legacy/discover/opensearch_dashboards_services';
 
@@ -682,6 +683,58 @@ describe('ExploreEmbeddable', () => {
     const searchProps = embeddable.searchProps;
     await searchProps?.onFilter?.({ name: 'field1' } as any, ['value1'], 'is');
     expect(mockExecuteTriggerActions).toHaveBeenCalled();
+  });
+
+  describe('disableTriggers', () => {
+    const createEmbeddable = (input: Partial<typeof mockInput> & { disableTriggers?: boolean }) => {
+      const mockServices = createMockServices();
+      return new ExploreEmbeddable(
+        {
+          savedExplore: mockSavedExplore,
+          editUrl: '/app/explore/logs/test',
+          editPath: 'test',
+          indexPatterns: [],
+          editable: true,
+          filterManager: mockServices.filterManager,
+          services: mockServices,
+          editApp: 'explore/logs',
+        },
+        { ...mockInput, id: 'disable-triggers-emb', ...input },
+        mockExecuteTriggerActions
+      );
+    };
+
+    const fireEveryTrigger = async (panel: ExploreEmbeddable) => {
+      // @ts-ignore
+      const searchProps = panel.searchProps;
+      await searchProps?.onFilter?.({ name: 'field1' } as any, ['value1'], 'is');
+      await searchProps?.onExpressionEvent?.({ name: 'applyFilter', data: { filters: [] } } as any);
+      await searchProps?.onSelectTimeRange?.({ from: 'now-1h', to: 'now' });
+    };
+
+    test('executes no trigger when the input disables them', async () => {
+      const panel = createEmbeddable({ disableTriggers: true });
+      mockExecuteTriggerActions.mockClear();
+
+      await fireEveryTrigger(panel);
+
+      expect(mockExecuteTriggerActions).not.toHaveBeenCalled();
+      panel.destroy();
+    });
+
+    test('executes the filter, expression and time range triggers otherwise', async () => {
+      const panel = createEmbeddable({});
+      mockExecuteTriggerActions.mockClear();
+
+      await fireEveryTrigger(panel);
+
+      expect(mockExecuteTriggerActions).toHaveBeenCalledTimes(3);
+      expect(mockExecuteTriggerActions).toHaveBeenCalledWith(
+        APPLY_FILTER_TRIGGER,
+        expect.objectContaining({ embeddable: panel })
+      );
+      panel.destroy();
+    });
   });
 
   test('onFilter returns early when indexPattern is not available', async () => {
