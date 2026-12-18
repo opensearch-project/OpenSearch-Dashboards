@@ -1,0 +1,2 @@
+fix:
+- [Explore] Give the Value mappings style section its own id ([#13359](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13359))
