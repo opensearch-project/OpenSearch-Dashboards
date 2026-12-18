@@ -26,7 +26,7 @@ export const getDQLLanguageConfig = (
       }),
       url: 'https://opensearch.org/docs/latest/query-dsl/full-text/query-string/',
     },
-    editorSupportedAppNames: ['discover'],
+    editorSupportedAppNames: ['discover', 'visualize', 'vis-builder'],
     supportedAppNames: ['discover', 'dashboards', 'visualize', 'data-explorer', 'vis-builder', '*'],
     sampleQueries: [
       {
