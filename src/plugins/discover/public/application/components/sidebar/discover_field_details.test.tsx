@@ -286,6 +286,59 @@ describe('discover sidebar field details', function () {
     expect(findTestSubject(comp, 'fieldVisualize-bytes').length).toBe(1);
   });
 
+  it('should visualize a text field through its keyword multi-field', async function () {
+    const textField = new IndexPatternField(
+      {
+        name: 'extension',
+        type: 'string',
+        esTypes: ['text'],
+        count: 0,
+        scripted: false,
+        searchable: true,
+        aggregatable: false,
+        readFromDocValues: false,
+      },
+      'extension'
+    );
+    const comp = mountComponent(textField);
+
+    await flushPromises();
+    await waitFor(() => {
+      comp.update();
+      expect(findTestSubject(comp, 'fieldVisualize-extension').length).toBe(1);
+    });
+
+    expect(mockGetTriggerCompatibleActions).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ fieldName: 'extension.keyword' })
+    );
+    expect(mockGetHref).toHaveBeenCalledWith(
+      expect.objectContaining({ fieldName: 'extension.keyword' })
+    );
+  });
+
+  it('should disable the visualize link for a text field without a multi-field', async function () {
+    const textField = new IndexPatternField(
+      {
+        name: 'message',
+        type: 'string',
+        esTypes: ['text'],
+        count: 0,
+        scripted: false,
+        searchable: true,
+        aggregatable: false,
+        readFromDocValues: false,
+      },
+      'message'
+    );
+    const comp = mountComponent(textField);
+
+    await flushPromises();
+    comp.update();
+
+    expect(findTestSubject(comp, 'fieldVisualize-message').length).toBe(0);
+  });
+
   it('should disable the visualize link for an _id field', async function () {
     expect.assertions(1);
     const conflictField = new IndexPatternField(
