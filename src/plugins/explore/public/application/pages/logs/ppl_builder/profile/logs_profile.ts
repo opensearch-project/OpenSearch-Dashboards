@@ -59,6 +59,12 @@ export const LOGS_PROFILE: BuilderProfile = {
   searchPlaceholder: i18n.translate('explore.logsBuilder.searchPlaceholder', {
     defaultMessage: 'Search logs: a message, service, trace ID or any text',
   }),
+  summary: {
+    everything: i18n.translate('explore.logsBuilder.summary.everything', {
+      defaultMessage: 'All logs',
+    }),
+    items: i18n.translate('explore.logsBuilder.summary.items', { defaultMessage: 'Logs' }),
+  },
   scopeLabel: i18n.translate('explore.logsBuilder.scopeLabel', { defaultMessage: 'Logs' }),
   scopes: [{ id: 'all', label: 'All', filters: [] }],
   filterPresets: [

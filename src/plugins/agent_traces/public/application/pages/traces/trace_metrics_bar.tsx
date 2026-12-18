@@ -16,6 +16,7 @@ import {
   EuiToolTip,
 } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
+import { PartialResultIcon, hasPartialResult } from '../../../../../explore/public';
 import { TraceMetrics } from './hooks/use_trace_metrics';
 import { formatDuration } from './hooks/span_transforms';
 import './trace_metrics_bar.scss';
@@ -62,6 +63,11 @@ export const TraceMetricsBar: React.FC<TraceMetricsBarProps> = ({ metrics, onErr
             />
           </EuiToolTip>
         </EuiFlexItem>
+        {hasPartialResult(metrics?.warnings) && (
+          <EuiFlexItem grow={false} className="agentTracesMetrics__partial">
+            <PartialResultIcon warnings={metrics?.warnings} />
+          </EuiFlexItem>
+        )}
         {showMetrics ? (
           <EuiFlexItem grow className="agentTracesMetrics__content">
             <EuiFlexGroup gutterSize="xl" alignItems="flexStart" responsive={false} wrap>

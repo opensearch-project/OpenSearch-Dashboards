@@ -27,6 +27,7 @@ jest.mock('./trace_details_flyout', () => ({
     navigation,
     isLoadingFullTree,
     fullTree,
+    fullTreeWarnings,
   }: any) => {
     jest.requireActual('react').useEffect(() => {
       mockTraceMounts(trace.name);
@@ -36,6 +37,7 @@ jest.mock('./trace_details_flyout', () => ({
         <span>{trace.name}</span>
         <span>{isLoadingFullTree ? 'tree loading' : 'tree loaded'}</span>
         <span data-test-subj="mock-tree">{fullTree?.[0]?.name ?? 'no tree'}</span>
+        <span data-test-subj="mock-warnings">{fullTreeWarnings?.length ?? 0}</span>
         <button onClick={onClose}>Close</button>
         <button onClick={() => onOpenSession('sess-from-trace')}>Session link</button>
         <button onClick={() => onOpenSession('sess-a')}>Session link A</button>
@@ -195,8 +197,20 @@ describe('TraceFlyoutContext', () => {
           >
             Trace from A all
           </button>
-          <button onClick={() => updateFlyoutFullTree(mockTrace.traceId, [mockTrace], false)}>
+          <button onClick={() => updateFlyoutFullTree(mockTrace.traceId, [mockTrace], false, [])}>
             Tree loaded
+          </button>
+          <button
+            onClick={() =>
+              updateFlyoutFullTree(mockTrace.traceId, [mockTrace], false, [
+                {
+                  type: 'PARTIAL_RESULT',
+                  message: 'Results are partial: 1 of 4 shards did not return data.',
+                },
+              ])
+            }
+          >
+            Tree loaded partial
           </button>
           <button
             onClick={() =>
@@ -205,7 +219,7 @@ describe('TraceFlyoutContext', () => {
           >
             Trace B from session
           </button>
-          <button onClick={() => updateFlyoutFullTree(mockTraceB.traceId, [mockTraceB], false)}>
+          <button onClick={() => updateFlyoutFullTree(mockTraceB.traceId, [mockTraceB], false, [])}>
             Tree B loaded
           </button>
           <button
@@ -282,6 +296,17 @@ describe('TraceFlyoutContext', () => {
       click('Back to session sess-from-trace');
       click('Back to trace Test Trace');
       expect(screen.getByTestId('mock-tree')).toHaveTextContent('Test Trace');
+    });
+
+    it('hands the flyout the warnings of the fetch that loaded its tree', () => {
+      renderProvider();
+      click('Open trace');
+      click('Tree loaded partial');
+      expect(screen.getByTestId('mock-warnings')).toHaveTextContent('1');
+
+      // A later complete fetch of the same trace clears them.
+      click('Tree loaded');
+      expect(screen.getByTestId('mock-warnings')).toHaveTextContent('0');
     });
 
     it('restores the session view the trace was opened from', () => {

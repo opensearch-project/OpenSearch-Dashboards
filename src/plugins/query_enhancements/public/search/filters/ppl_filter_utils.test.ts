@@ -50,6 +50,23 @@ describe('PPLFilterUtils', () => {
         'source=test_index | WHERE field = "test" | fields  *'
       );
     });
+
+    it('should not split a pipe inside a string literal', () => {
+      expect(
+        PPLFilterUtils.insertWhereCommand("source=test_index | where msg = 'a|b'", 'WHERE x = 1')
+      ).toBe("source=test_index | WHERE x = 1 | where msg = 'a|b'");
+    });
+
+    it('should insert into every subsearch of a multisearch', () => {
+      expect(
+        PPLFilterUtils.insertWhereCommand(
+          'multisearch [search source=a | head 1] [search source=b]',
+          'WHERE x = 1'
+        )
+      ).toBe(
+        'multisearch [search source=a | WHERE x = 1 | head 1] [search source=b | WHERE x = 1]'
+      );
+    });
   });
 
   describe('addFilterToQuery (private method)', () => {
