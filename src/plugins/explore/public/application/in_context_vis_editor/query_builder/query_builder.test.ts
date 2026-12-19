@@ -24,6 +24,7 @@ import {
   setSourceTypeRegistry,
 } from '../../../services/source_type_registry';
 import { ExploreFlavor } from '../../../../common';
+import { Dataset } from '../../../../../data/common';
 
 const mockQuery = {
   query: 'source=logs | head 10',
@@ -358,6 +359,96 @@ describe('QueryBuilder', () => {
       services = mockGetServices();
       builder.updateQueryState({ dataset: { id: 'fake::east', title: 'east', type: 'FAKE' } });
       expect(builder.requiresExplicitRun()).toBe(false);
+    });
+  });
+
+  describe('isSelectionStale', () => {
+    const EAST: Dataset = { id: 'fake::east', title: 'east', type: 'FAKE' };
+    const WEST: Dataset = { id: 'fake::west', title: 'west', type: 'FAKE' };
+
+    // FAKE requires an explicit Run; any other type doesn't.
+    const runOn = async (dataset: Dataset) => {
+      services.data.query.queryString.getDatasetService.mockReturnValue({
+        cacheDataset: jest.fn(),
+        getType: (type: string) =>
+          type === 'FAKE' ? { meta: { requiresExplicitRun: true } } : { meta: {} },
+      });
+      builder.setIsInitialized(true);
+      builder.datasetView$.next({
+        dataView: { id: dataset.id, title: dataset.title, fields: [] } as any,
+        isLoading: false,
+        error: null,
+      });
+      builder.updateQueryState({ query: 'stats count()', language: 'a_language', dataset });
+      await builder.executeQuery();
+    };
+
+    it('is false before any run, and for the dataset the query last ran on', async () => {
+      builder.updateQueryState({ dataset: EAST });
+      expect(builder.isSelectionStale()).toBe(false);
+
+      await runOn(EAST);
+      expect(builder.isSelectionStale()).toBe(false);
+    });
+
+    it('is true once another selection is picked, until the query runs on it', async () => {
+      await runOn(EAST);
+      builder.updateQueryState({ dataset: WEST });
+      expect(builder.isSelectionStale()).toBe(true);
+
+      await builder.executeQuery();
+      expect(builder.isSelectionStale()).toBe(false);
+
+      builder.updateQueryState({ dataset: EAST });
+      builder.reset();
+      expect(builder.isSelectionStale()).toBe(false);
+    });
+
+    it('is false for a dataset type that runs on its own, as before', async () => {
+      const indexA = { id: 'index-a', title: 'index-a', type: 'INDEX_PATTERN' };
+      await runOn(indexA);
+      builder.updateQueryState({ dataset: { ...indexA, id: 'index-b', title: 'index-b' } });
+      expect(builder.isSelectionStale()).toBe(false);
+    });
+  });
+
+  // The page resets the query builder when it unmounts. A running query's abort signal fires, so a
+  // source whose queries run on until they are stopped can stop them.
+  it('stops a running query when the editor closes', async () => {
+    const controller = new AbortController();
+    (queryExecution as jest.Mock).mockImplementationOnce(
+      async ({ activeQueryAbortControllers }: any) => {
+        activeQueryAbortControllers.set('the query', controller);
+      }
+    );
+    builder.setIsInitialized(true);
+    builder.datasetView$.next({
+      dataView: { id: 'logs', title: 'logs', fields: [] } as any,
+      isLoading: false,
+      error: null,
+    });
+    await builder.executeQuery();
+    expect(controller.signal.aborted).toBe(false);
+
+    builder.reset();
+    expect(controller.signal.aborted).toBe(true);
+  });
+
+  describe('stageQueryForRun', () => {
+    it('clears the results and leaves the query for Run', () => {
+      builder.updateQueryResultForEditor({ hits: { hits: [{}] } } as any);
+      builder.updateQueryEditorState({
+        queryStatus: { status: QueryExecutionStatus.READY } as any,
+        isQueryEditorDirty: false,
+      });
+
+      builder.stageQueryForRun();
+
+      expect(builder.resultState$.value).toBeUndefined();
+      expect(builder.queryEditorState$.value.queryStatus.status).toBe(
+        QueryExecutionStatus.UNINITIALIZED
+      );
+      expect(builder.queryEditorState$.value.isQueryEditorDirty).toBe(true);
     });
   });
 

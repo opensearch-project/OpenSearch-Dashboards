@@ -155,6 +155,8 @@ A dataset type with `meta.requiresExplicitRun` runs nothing on its own in the ed
 
 While one of a registered source's datasets is active, the chart area shows the query states of Explore's Logs and Metrics pages: the "Start searching" prompt (for an explicit-run dataset its Update runs the text typed in the editor, as the top nav's Update does), Explore's no results (for PromQL, with the source's `metricsEmptyHint`), "Searching", and Explore's error panel. The source's `emptyState` can replace any of them at the `visualizationEditor` location, as it does Explore's results area at `logsResults`. An OpenSearch dataset keeps the editor's own states.
 
+Picking another selection of an explicit-run dataset (another dataset of the same source that runs the current query) keeps the query for the user to run there, as Explore's pages do. A query still running stops. The chart stays, under "Results are from the previous selection. Run the query to update them." (`StaleSelectionCallout`), until the query runs on the new selection; text edited since the last run is staged instead, with the "Start searching" prompt and no chart.
+
 ## Future Plans
 
 The long-term goal is for Explore to completely replace the Discover plugin. This transition will happen gradually while maintaining backward compatibility to ensure a smooth transition for users and developers who have built workflows around Discover.

@@ -40,6 +40,7 @@ import { DiscoverNoResults } from '../../legacy/discover/application/components/
 import { LoadingSpinner } from '../../legacy/discover/application/components/loading_spinner/loading_spinner';
 import { QueryErrorPanel } from '../../../components/tabs/error_guard/query_error_panel';
 import { SourceEmptyState } from '../../../components/source_empty_state/source_empty_state';
+import { StaleSelectionCallout } from '../../../components/tabs/stale_selection_callout/stale_selection_callout';
 
 import '../visualization_editor.scss';
 import { useTransformationService, TransformPanel } from '../../../components/data_transformations';
@@ -93,6 +94,9 @@ export const ResizableQueryPanelAndVisualization = () => {
   // As Explore's prompt: its Update runs what is typed in the editor, where an explicit-run
   // dataset's query is only staged; any other dataset reruns its query.
   const requiresExplicitRun = showsExploreStates && queryBuilder.requiresExplicitRun();
+  // As Explore's tabs: results kept for the previous selection of an explicit-run dataset, until
+  // the query runs on the new one, say so above the chart or the error.
+  const showsStaleNotice = showsExploreStates && queryBuilder.isSelectionStale();
   const onRefresh = () => {
     queryBuilder.onQueryExecutionSubmit();
   };
@@ -138,7 +142,13 @@ export const ResizableQueryPanelAndVisualization = () => {
     if (!state) return null;
     return (
       <EuiErrorBoundary>
-        <EditorPanel>
+        <EditorPanel
+          notice={
+            showsStaleNotice && queryStatus.status === QueryExecutionStatus.ERROR ? (
+              <StaleSelectionCallout />
+            ) : undefined
+          }
+        >
           <SourceEmptyState
             location="visualizationEditor"
             dataset={queryState.dataset}
@@ -209,7 +219,7 @@ export const ResizableQueryPanelAndVisualization = () => {
         </EuiErrorBoundary>
       );
     }
-    return <VisualizationContainer />;
+    return <VisualizationContainer isStale={showsStaleNotice} />;
   };
   return (
     <EuiResizableContainer direction="vertical">
@@ -265,7 +275,7 @@ export const ResizableQueryPanelAndVisualization = () => {
   );
 };
 
-export const VisualizationContainer = React.memo(() => {
+export const VisualizationContainer = React.memo(({ isStale }: { isStale?: boolean }) => {
   const searchContext = useSearchContext();
 
   const { visualizationBuilderForEditor: visualizationBuilder } = useVisualizationBuilder();
@@ -308,7 +318,7 @@ export const VisualizationContainer = React.memo(() => {
   );
 
   return (
-    <EditorPanel>
+    <EditorPanel notice={isStale ? <StaleSelectionCallout /> : undefined}>
       {visualizationBuilder.renderVisualization({
         timeRange: searchContext?.timeRange,
         onSelectTimeRange,

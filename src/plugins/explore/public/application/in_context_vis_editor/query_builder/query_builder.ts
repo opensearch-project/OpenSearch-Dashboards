@@ -651,6 +651,26 @@ export class QueryBuilder {
     );
   }
 
+  /**
+   * Whether the results are for another selection than the active one, for a dataset type that
+   * requires an explicit Run: a dataset picked since the last run kept the query and its results
+   * for the user to run on the new selection. Explore's tabs say so too (`isSelectionStale`).
+   */
+  isSelectionStale(): boolean {
+    const lastRun = this.lastRunQueryState?.dataset;
+    const current = this.queryState$.getValue().dataset;
+    return !!lastRun && !!current && !isEqual(lastRun, current) && this.requiresExplicitRun();
+  }
+
+  /**
+   * Leaves the query staged for Run, as Explore's `stageQueryForExplicitRun`: no results, the
+   * "Start searching" prompt, and Update.
+   */
+  stageQueryForRun(): void {
+    this.clearResultState();
+    this.updateQueryEditorState({ queryStatus: initialQueryStatus, isQueryEditorDirty: true });
+  }
+
   dispose(): void {
     this.subscriptions.forEach((sub) => sub.unsubscribe());
     this.subscriptions = [];

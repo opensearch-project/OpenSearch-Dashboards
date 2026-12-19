@@ -12,8 +12,10 @@ interface ICanvasPanelProps {
   children: ReactNode;
   className?: string;
   testId?: string;
+  /** Shown between the action bar and the content, e.g. that the results are stale. */
+  notice?: ReactNode;
 }
-export const EditorPanel: React.FC<ICanvasPanelProps> = ({ children, testId }) => {
+export const EditorPanel: React.FC<ICanvasPanelProps> = ({ children, testId, notice }) => {
   return (
     <EuiFlexGroup
       direction="column"
@@ -24,6 +26,7 @@ export const EditorPanel: React.FC<ICanvasPanelProps> = ({ children, testId }) =
       <EuiFlexItem grow={false}>
         <VisActionBar />
       </EuiFlexItem>
+      {notice ? <EuiFlexItem grow={false}>{notice}</EuiFlexItem> : null}
       <EuiFlexItem grow={true} style={{ minHeight: 0, overflow: 'hidden' }}>
         <EuiPanel
           hasBorder={true}

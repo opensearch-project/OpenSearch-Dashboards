@@ -56,7 +56,12 @@ jest.mock('../../../components/query_panel/utils/use_search_context', () => ({
   useSearchContext: jest.fn().mockReturnValue({}),
 }));
 jest.mock('./editor_panel', () => ({
-  EditorPanel: ({ children }: any) => <div data-test-subj="editor-panel">{children}</div>,
+  EditorPanel: ({ children, notice }: any) => (
+    <div data-test-subj="editor-panel">
+      {notice}
+      {children}
+    </div>
+  ),
 }));
 jest.mock('./vis_editor_uninitialized', () => ({
   VisEditorUninitialized: () => <div data-test-subj="vis-uninitialized" />,
@@ -91,6 +96,7 @@ const mockQueryBuilder = {
   updateQueryEditorState: jest.fn(),
   setOnDatasetChanged: jest.fn(),
   requiresExplicitRun: jest.fn().mockReturnValue(false),
+  isSelectionStale: jest.fn().mockReturnValue(false),
   onQueryExecutionSubmit: jest.fn(),
 };
 
@@ -118,6 +124,7 @@ const registerSource = () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockQueryBuilder.isSelectionStale.mockReturnValue(false);
   // Only the built-in OpenSearch source, as with every source type flag off.
   setSourceTypeRegistry(new SourceTypeRegistryService());
   (useVisualizationBuilder as jest.Mock).mockReturnValue({
@@ -210,6 +217,18 @@ describe("ResizableQueryPanelAndVisualization: a registered source's dataset", (
       expect(screen.queryByTestId('loadingSpinner')).not.toBeInTheDocument();
       expect(mockDiscoverNoResults).not.toHaveBeenCalled();
     });
+
+    it.each([QueryExecutionStatus.READY, QueryExecutionStatus.ERROR])(
+      'shows no stale-selection notice for %s',
+      (status) => {
+        mockQueryBuilder.isSelectionStale.mockReturnValue(true);
+        renderWith(
+          { status, error: { message: { reason: 'Query failed', details: '' } } },
+          OPENSEARCH_DATASET
+        );
+        expect(screen.queryByTestId('exploreStaleSelectionCallout')).not.toBeInTheDocument();
+      }
+    );
 
     it("keeps the editor's error panel, titled with the reason", () => {
       renderWith(
@@ -326,6 +345,39 @@ describe("ResizableQueryPanelAndVisualization: a registered source's dataset", (
     it('shows the chart once the query has results', () => {
       renderWith({ status: QueryExecutionStatus.READY });
       expect(screen.getByTestId('visualization')).toBeInTheDocument();
+      expect(screen.queryByTestId('exploreStaleSelectionCallout')).not.toBeInTheDocument();
+    });
+
+    describe('after another selection is picked, until the query runs on it', () => {
+      beforeEach(() => mockQueryBuilder.isSelectionStale.mockReturnValue(true));
+
+      it("says the chart is from the previous selection, as Explore's tabs do", () => {
+        renderWith({ status: QueryExecutionStatus.READY });
+        expect(screen.getByTestId('exploreStaleSelectionCallout')).toHaveTextContent(
+          'Results are from the previous selection. Run the query to update them.'
+        );
+        expect(screen.getByTestId('visualization')).toBeInTheDocument();
+      });
+
+      it('says so above the error panel too', () => {
+        renderWith({
+          status: QueryExecutionStatus.ERROR,
+          error: { message: { reason: 'Query failed', details: '' } },
+        });
+        expect(screen.getByTestId('exploreStaleSelectionCallout')).toBeInTheDocument();
+        expect(
+          screen.getByRole('heading', { name: 'An error occurred while executing the query' })
+        ).toBeInTheDocument();
+      });
+
+      it.each([
+        QueryExecutionStatus.UNINITIALIZED,
+        QueryExecutionStatus.LOADING,
+        QueryExecutionStatus.NO_RESULTS,
+      ])('says nothing over the %s state, as Explore does', (status) => {
+        renderWith({ status });
+        expect(screen.queryByTestId('exploreStaleSelectionCallout')).not.toBeInTheDocument();
+      });
     });
   });
 });
