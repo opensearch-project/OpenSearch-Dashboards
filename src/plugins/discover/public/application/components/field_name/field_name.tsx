@@ -59,12 +59,12 @@ export function FieldName({
       <EuiFlexItem grow={false}>
         <FieldIcon type={fieldType} label={typeName} scripted={scripted} {...fieldIconProps} />
       </EuiFlexItem>
-      <EuiFlexItem className="eui-textTruncate">
+      <EuiFlexItem className="dscFieldName__text eui-textTruncate">
         <EuiToolTip
           position="top"
           content={displayName}
           delay="long"
-          anchorClassName="eui-textTruncate"
+          anchorClassName="dscFieldName__text eui-textTruncate"
         >
           <span>{displayName}</span>
         </EuiToolTip>
