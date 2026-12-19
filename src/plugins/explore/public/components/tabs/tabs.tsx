@@ -203,6 +203,7 @@ export const ExploreTabs = () => {
         <DiscoverUninitialized
           onRefresh={explicitRunEmptyState.onRefresh}
           requiresExplicitRun={explicitRunEmptyState.requiresExplicitRun}
+          explicitRunText={explicitRunEmptyState.explicitRunText}
         />
       );
     }
