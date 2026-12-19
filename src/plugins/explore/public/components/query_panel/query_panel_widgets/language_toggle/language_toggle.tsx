@@ -18,6 +18,7 @@ import {
 } from '../../../../application/utils/state_management/selectors';
 import { EditorMode } from '../../../../application/utils/state_management/types';
 import { setQueryWithHistory } from '../../../../application/utils/state_management/slices';
+import { supersedeAllActiveQueries } from '../../../../application/utils/state_management/actions/query_actions';
 import { useEditorFocus, useSwitchSourceType } from '../../../../application/hooks';
 import {
   datasetRequiresExplicitRun,
@@ -142,6 +143,8 @@ export const LanguageToggle = ({ hideAI = false, builderOnly = false }: Language
       // Auto-execute query after language switch, unless the dataset waits for an explicit Run.
       // The same dataset keeps its previous results otherwise: clear them and stage the query.
       if (datasetRequiresExplicitRun(queryString, dataset)) {
+        // A query still running is stopped, as Run does: its results and status are cleared.
+        supersedeAllActiveQueries();
         stageQueryForExplicitRun(dispatch);
         return;
       }

@@ -194,6 +194,8 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
   }, [setSavedQueries, query, savedQuery]);
 
   useEffect(() => {
+    // Set when the query changes, so a slower load for an earlier query can't replace this one's.
+    let cancelled = false;
     // Samples for the language
     const newSampleQueries: any = [];
     if (query?.language) {
@@ -205,10 +207,11 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
       }
     }
     // For an explicit-Run dataset type, shown on their own unless the type adds its samples below
-    // (a language can define samples while its dataset type defines none).
-    if (datasetRequiresExplicitRun(queryString, query?.dataset)) {
-      setSampleQueries(newSampleQueries);
-    }
+    // (a language can define samples while its dataset type defines none); for any other type,
+    // none until the type's own. Always set, so the previous query's samples never carry over.
+    setSampleQueries(
+      datasetRequiresExplicitRun(queryString, query?.dataset) ? newSampleQueries : []
+    );
 
     // Samples for the dataset type
     if (query?.dataset?.type) {
@@ -220,7 +223,7 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
         } else if (sampleQueriesResponse instanceof Promise) {
           sampleQueriesResponse
             .then((datasetSampleQueries: any) => {
-              if (Array.isArray(datasetSampleQueries)) {
+              if (!cancelled && Array.isArray(datasetSampleQueries)) {
                 setSampleQueries([...datasetSampleQueries, ...newSampleQueries]);
               }
             })
@@ -230,6 +233,9 @@ export const DiscoverNoResults = ({ queryString, query, savedQuery, timeFieldNam
         }
       }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [queryString, query]);
 
   const tabs = useMemo(() => {

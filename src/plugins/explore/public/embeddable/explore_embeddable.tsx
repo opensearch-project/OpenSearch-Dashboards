@@ -273,7 +273,8 @@ export class ExploreEmbeddable
       .subscribe(() => {
         // A tick while the panel's query runs would restart it, and with an interval shorter than
         // the query the panel would never show a result. The next tick after it settles refreshes;
-        // the dashboard's Refresh (reload) still replaces a running query.
+        // the dashboard's Refresh (reload) still replaces a running query. This relies on the
+        // fetch settling: a source whose search never settles would stop the panel's auto-refresh.
         if (this.searchProps && !this.runningFetch) {
           this.updateHandler(this.searchProps, true);
         }
@@ -644,9 +645,11 @@ export class ExploreEmbeddable
     searchSource.getSearchRequestBody().then((body: Record<string, unknown>) => {
       inspectorRequest.json(body);
     });
-    this.updateOutput({ loading: true, error: undefined });
+    // Set before updateOutput: its output$ emission renders the panel, which must already show
+    // the run as loading (a first run has no rows to show meanwhile).
     this.searchProps.isLoading = true;
     this.searchProps.error = undefined;
+    this.updateOutput({ loading: true, error: undefined });
     const query = searchSource.getField('query');
     const languageConfig = this.services.data.query.queryString
       .getLanguageService()

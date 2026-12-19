@@ -88,8 +88,10 @@ jest.doMock('../../../../application/utils/state_management/selectors', () => ({
   selectQuery: mockSelectQuery,
 }));
 
+const mockSupersedeAllActiveQueries = jest.fn();
 jest.doMock('../../../../application/utils/state_management/actions/query_actions', () => ({
   executeQueries: jest.fn(() => ({ type: 'query/executeQueries/pending' })),
+  supersedeAllActiveQueries: mockSupersedeAllActiveQueries,
 }));
 
 jest.doMock('../../../../application/utils/state_management/slices', () => ({
@@ -732,6 +734,8 @@ describe('SaveQueryButton', () => {
       expect(mockSetEditorTextWithQuery).toHaveBeenCalledWith('stats count(*) by level');
       // The dataset change does the rest; nothing runs.
       expect(mockLoadQueryActionCreator).not.toHaveBeenCalled();
+      // A query still running is stopped before the results are cleared.
+      expect(mockSupersedeAllActiveQueries).toHaveBeenCalled();
       expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'query/executeQueries/pending' });
       expect(mockDispatch).toHaveBeenCalledWith({
         type: 'queryEditor/setIsQueryEditorDirty',
@@ -739,6 +743,27 @@ describe('SaveQueryButton', () => {
       });
       // The time picker shows the saved range, which the staged query runs on.
       expect(mockTimeFilter.setTime).toHaveBeenCalledWith({ from: 'now-30m', to: 'now' });
+    });
+
+    it('is switched to on load when no dataset is on screen', async () => {
+      // A Logs page with no default or compatible dataset starts with none.
+      registerTypes();
+      mockSavedQueryService.getSavedQuery.mockResolvedValue({
+        id: 'flyout-query-id',
+        attributes: {
+          query: { query: 'stats count(*) by level', language: 'FakeQL', dataset: SOURCE_DATASET },
+        },
+      });
+      renderWithStore({ query: { query: '', language: 'PPL', dataset: undefined } });
+      fireEvent.click(screen.getByTestId('queryPanelFooterSaveQueryButton'));
+      fireEvent.click(screen.getByTestId('mock-load-from-flyout-button'));
+
+      await waitFor(() =>
+        expect(slices.setQueryState).toHaveBeenCalledWith(
+          expect.objectContaining({ language: 'FakeQL', dataset: SOURCE_DATASET })
+        )
+      );
+      expect(mockSavedQueryService.getSavedQuery).toHaveBeenCalledWith('flyout-query-id');
     });
 
     it('applies the saved time range under an explicit Run on the same dataset', async () => {
