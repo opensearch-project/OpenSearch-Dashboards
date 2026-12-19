@@ -16,6 +16,34 @@ export const AI_ROOT_FIELD = 'attributes.derived.gen_ai.is_root';
 const OPERATION_FIELD = '`attributes.gen_ai.operation.name`';
 export const AI_ROOT_FIELD_PPL = `\`${AI_ROOT_FIELD}\``;
 
+/** `DataSourceEngineType.OpenSearchServerless`; `data_source` is optional, so not imported. */
+const SERVERLESS_ENGINE_TYPE = 'OpenSearch Serverless';
+
+/**
+ * Whether the dataset's data source is OpenSearch Serverless. The engine type comes from the
+ * data-source saved object, which the data view already loaded (`dataSourceRef.type`), so this
+ * makes no request.
+ */
+export const isServerlessDataset = (dataset: Dataset | undefined | null): boolean =>
+  (dataset?.dataSource?.engineType ?? dataset?.dataSource?.type) === SERVERLESS_ENGINE_TYPE;
+
+/** Datasets seen with an OpenSearch Serverless data source. A dataset keeps its data source. */
+const serverlessDatasets = new Set<string>();
+
+/**
+ * PPL condition for spans marked as an AI root.
+ *
+ * On OpenSearch Serverless the PPL engine does not push a boolean comparison down: `= true` runs
+ * as an inline script that holds the whole `where`, and with a long `traceId in (...)` list it
+ * passes the 64 KB script limit and the query fails. A `query_string` on the field is a native
+ * query there. The Optimized engine rejects relevance functions on boolean fields, and other
+ * engines push `= true` down, so they keep it.
+ */
+export const aiRootMarkedCondition = (datasetId: string | undefined): string =>
+  datasetId && serverlessDatasets.has(datasetId)
+    ? `query_string(['${AI_ROOT_FIELD}'], 'true')`
+    : `${AI_ROOT_FIELD_PPL} = true`;
+
 /** A trace root that is a GenAI span. */
 export const GENAI_ROOT_CONDITION = `parentSpanId = "" AND isnotnull(${OPERATION_FIELD})`;
 
@@ -25,7 +53,7 @@ export const GENAI_ROOT_CONDITION = `parentSpanId = "" AND isnotnull(${OPERATION
  */
 export const aiRootCondition = (datasetId: string | undefined): string =>
   hasAiRootField(datasetId)
-    ? `(${GENAI_ROOT_CONDITION}) OR ${AI_ROOT_FIELD_PPL} = true`
+    ? `(${GENAI_ROOT_CONDITION}) OR ${aiRootMarkedCondition(datasetId)}`
     : GENAI_ROOT_CONDITION;
 
 /** Whether a span document is marked as an AI root. */
@@ -195,7 +223,9 @@ export const ensureAiRootFieldChecked = async (
   dataset: Dataset | undefined | null,
   sourceCommand: string
 ): Promise<void> => {
-  if (!ppl || !dataset?.id || !sourceCommand) return;
+  if (!dataset?.id) return;
+  if (isServerlessDataset(dataset)) serverlessDatasets.add(dataset.id);
+  if (!ppl || !sourceCommand) return;
   const cached = checks.get(dataset.id);
   if (cached && Date.now() - cached.at < CHECK_TTL_MS) return;
   const inFlight = pending.get(dataset.id);
@@ -220,6 +250,7 @@ export const ensureAiRootFieldChecked = async (
 export const resetAiRootFieldChecks = () => {
   checks.clear();
   pending.clear();
+  serverlessDatasets.clear();
 };
 
 /** For tests and callers that already know the mapping. */

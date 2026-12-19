@@ -36,7 +36,12 @@ import {
   pplResponseToRecords,
   PplRecord,
 } from './session_utils';
-import { ensureAiRootFieldChecked, hasAiRootField, isAiRootRow } from '../../utils/ai_root';
+import {
+  aiRootMarkedCondition,
+  ensureAiRootFieldChecked,
+  hasAiRootField,
+  isAiRootRow,
+} from '../../utils/ai_root';
 import { nestedAiRunsAmong, runKey } from '../traces/hooks/shadowed_ai_roots';
 
 /** Anything that can run a PPL query against a dataset (PPLService in the app and embeddable). */
@@ -222,7 +227,12 @@ export const fetchSessions = async (
       const [rootsResponse, errorsResponse] = await Promise.all([
         ppl.executeQuery(
           wholeSession,
-          buildRootSpansQuery(source, traceIds, hasAiRootField(dataset.id))
+          buildRootSpansQuery(
+            source,
+            traceIds,
+            hasAiRootField(dataset.id),
+            aiRootMarkedCondition(dataset.id)
+          )
         ),
         uncheckedTraceIds.length > 0
           ? ppl
