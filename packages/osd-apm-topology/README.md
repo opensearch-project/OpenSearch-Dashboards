@@ -55,7 +55,7 @@ The library ships five node types. All are wrapped in `NodeShell`, which provide
 
 #### CelestialNode (Default APM Card)
 
-The default node type (`type: 'celestialNode'`). Displays a health donut chart showing the proportion of server errors (5xx), client errors (4xx), and OK requests. Shows SLI status (breached/recovered), request count, and a "View insights" action button. Supports group expand/collapse and node stacking.
+The default node type (`type: 'celestialNode'`). Displays a health donut chart showing the proportion of server errors (5xx), client errors (4xx), and successful requests (no 4xx or 5xx). Shows SLI status (breached/recovered), request count, and a "View insights" action button. Supports group expand/collapse and node stacking.
 
 **Key data props:** `title`, `subtitle`, `icon`, `metrics` (`{ requests, faults5xx, errors4xx }`), `health` (`{ status, breached, recovered, total }`), `color`, `isGroup`, `stackedNodeIds`
 
@@ -69,7 +69,7 @@ A modernized card layout (`type: 'serviceCard'`). Features a `TypeBadge` pill at
 
 #### ServiceCircleNode
 
-A compact circular representation (`type: 'serviceCircle'`). Renders a `HealthArc` with colored segments proportional to faults/errors/ok. The center displays the service icon overlaid with the formatted request count. Title and subtitle appear as labels below the circle.
+A compact circular representation (`type: 'serviceCircle'`). Renders a `HealthArc` with colored segments proportional to server errors (5xx) / client errors (4xx) / successful requests. The center displays the service icon overlaid with the formatted request count. Title and subtitle appear as labels below the circle.
 
 **Key data props:** Same as CelestialNode, plus `circleDiameter` (default: `80`)
 
@@ -189,7 +189,7 @@ const edges = [
 
 The `Legend` component renders a toggle button (top-right of the map canvas) that opens a portal-rendered panel.
 
-- **Default legend:** Shows health status swatches (faults, errors, ok) and optionally SLI/SLO entries when `showSliSlo` is `true`.
+- **Default legend:** Shows health status swatches (server errors, client errors, successful requests) and optionally SLI/SLO entries when `showSliSlo` is `true`.
 - **Custom legend:** Pass any `ReactNode` via the `legend` prop on `CelestialMap`. Pass `false` to hide the legend entirely.
 
 ### Minimap
@@ -401,8 +401,8 @@ flowchart LR
 | `--osd-color-status-critical` | Critical status |
 | `--osd-color-status-breached` | SLI breached |
 | `--osd-color-ok` | OK health segment |
-| `--osd-color-errors` | Errors (4xx) health segment |
-| `--osd-color-faults` | Faults (5xx) health segment |
+| `--osd-color-errors` | Client errors (4xx) health segment |
+| `--osd-color-faults` | Server errors (5xx) health segment |
 
 ### Glow
 
@@ -569,7 +569,7 @@ Health donuts, SLI status badges, request metrics, and "View insights" buttons.
 ![APM Cards](docs/screenshots/apm_cards.png)
 
 ### APM Circles (Compact View)
-Health arcs proportional to faults/errors/ok with center icon and metric value.
+Health arcs proportional to server errors (5xx) / client errors (4xx) / successful requests with center icon and metric value.
 
 ![APM Circles](docs/screenshots/apm_circles.png)
 

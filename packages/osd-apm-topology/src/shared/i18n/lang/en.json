@@ -23,7 +23,7 @@
       "errors": "{value}% client errors (4xx)",
       "faults": "{value}% server errors (5xx)",
       "noIssue": "No issues",
-      "ok": "{value}% successful requests",
+      "ok": "{value}% successful requests (no 4xx or 5xx)",
       "sliBreach": "{value} SLI breaches",
       "sliRecovered": "{value} SLI recovered"
     }
@@ -32,7 +32,7 @@
     "activeSLIBreach": "Active SLI breach",
     "errors": "Client error rate (4xx)",
     "faults": "Server error rate (5xx)",
-    "ok": "Successful request rate",
+    "ok": "Successful request rate (no 4xx or 5xx)",
     "recoveredSLI": "Recovered SLI",
     "title": "Legend",
     "toggle": "Toggle legend",
