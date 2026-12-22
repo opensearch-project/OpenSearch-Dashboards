@@ -75,6 +75,8 @@ interface Props {
   onLoad: (savedQuery: SavedQuery) => void;
   onClearSavedQuery: () => void;
   onFiltersUpdated?: (filters: Filter[]) => void;
+  /** Disables "Add filters", with this reason as its tooltip. */
+  addFilterDisabledReason?: string;
   loadedSavedQuery?: SavedQuery;
   useSaveQueryMenu: boolean;
   isQueryEditorControl: boolean;
@@ -162,7 +164,8 @@ const FilterOptionsUI = (props: Props) => {
       setRenderedComponent('addFilter');
     },
     'data-test-subj': 'addFilters',
-    disabled: false,
+    disabled: !!props.addFilterDisabledReason,
+    ...(props.addFilterDisabledReason ? { toolTipContent: props.addFilterDisabledReason } : {}),
   };
 
   const savedQueriesPanelItem: EuiContextMenuPanelItemDescriptor = {

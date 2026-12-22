@@ -79,8 +79,13 @@ export class SQLSearchInterceptor extends SearchInterceptor {
     let nextQuery = query;
 
     // Apply filterManager filters (e.g. from the dashboard top filter bar) on
-    // supported apps so chip filters affect SQL results.
-    if (appId && SQLSearchInterceptor.filterManagerSupportedAppNames.includes(appId)) {
+    // supported apps so chip filters affect SQL results, unless the request skips them
+    // (as PPL does).
+    if (
+      !request.params?.body?.skipFilters &&
+      appId &&
+      SQLSearchInterceptor.filterManagerSupportedAppNames.includes(appId)
+    ) {
       const filters = this.queryService.filterManager.getFilters();
       if (filters?.length) {
         nextQuery = {

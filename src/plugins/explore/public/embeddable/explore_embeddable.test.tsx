@@ -297,6 +297,108 @@ describe('ExploreEmbeddable', () => {
     expect(embeddable.type).toBe(EXPLORE_EMBEDDABLE_TYPE);
   });
 
+  test("reports that it doesn't apply the dashboard query, which it never does", () => {
+    expect(embeddable.getOutput().unsupportedFeatures).toEqual(
+      expect.objectContaining({
+        'dashboard.queryBar': {
+          reason: "This panel runs its own query, so the dashboard query doesn't apply to it.",
+        },
+      })
+    );
+  });
+
+  describe('dashboard filters', () => {
+    const enabledFilter = {
+      meta: { alias: null, negate: false, disabled: false },
+      query: { match_phrase: { severityText: 'ERROR' } },
+    };
+
+    const createPanel = (filtersSupported: boolean) => {
+      const services = createMockServices();
+      services.data.query.queryString.getDatasetService = jest.fn().mockReturnValue({
+        getFeatureSupport: (_dataset: unknown, featureId: string) =>
+          featureId === 'dashboard.filters' && !filtersSupported
+            ? { supported: false, reason: "acme-logs panels don't apply dashboard filters." }
+            : { supported: true },
+      });
+      const panelContainer = createTestContainer('filters-embeddable');
+      const panel = new ExploreEmbeddable(
+        {
+          savedExplore: { ...mockSavedExplore, searchSource: createMockSearchSource() },
+          editUrl: '/app/explore/logs/test',
+          editPath: 'test',
+          indexPatterns: [],
+          editable: true,
+          filterManager: services.filterManager,
+          services,
+          editApp: 'explore/logs',
+        },
+        { ...mockInput, id: 'filters-embeddable' },
+        mockExecuteTriggerActions,
+        panelContainer
+      );
+      // @ts-ignore - set input directly, as the dashboard would pass it down
+      panel.input.filters = [enabledFilter];
+      // @ts-ignore
+      const fetchSpy = jest.spyOn(panel as any, 'fetch').mockResolvedValue(undefined);
+      // @ts-ignore
+      panel.node = mockNode;
+      return { panel, panelContainer, fetchSpy };
+    };
+
+    test('applies the dashboard filters when it supports them', async () => {
+      const { panel, panelContainer } = createPanel(true);
+      // @ts-ignore
+      await panel.updateHandler(panel.searchProps);
+
+      expect(panel.getOutput().unsupportedFeatures?.['dashboard.filters']).toBeUndefined();
+      // @ts-ignore
+      expect(panel.filtersSearchSource.setField).toHaveBeenCalledWith('filter', [enabledFilter]);
+      // @ts-ignore
+      expect(panel.filtersSearchSource.setField).toHaveBeenCalledWith('skipFilters', undefined);
+
+      panel.destroy();
+      panelContainer.destroy();
+    });
+
+    test("leaves out the dashboard filters it reports it doesn't apply, and doesn't re-run for them", async () => {
+      const { panel, panelContainer, fetchSpy } = createPanel(false);
+      // @ts-ignore
+      await panel.updateHandler(panel.searchProps);
+
+      expect(panel.getOutput().unsupportedFeatures?.['dashboard.filters']).toEqual({
+        reason: "acme-logs panels don't apply dashboard filters.",
+      });
+      // @ts-ignore
+      expect(panel.filtersSearchSource.setField).toHaveBeenCalledWith('filter', []);
+      // @ts-ignore
+      expect(panel.filtersSearchSource.setField).not.toHaveBeenCalledWith('filter', [
+        enabledFilter,
+      ]);
+      // PPL and SQL read the dashboard filters from the filter manager, so the panel tells them
+      // to skip the filters too.
+      // @ts-ignore
+      expect(panel.filtersSearchSource.setField).toHaveBeenCalledWith('skipFilters', true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // A filter change returns the same rows, so the panel doesn't re-run.
+      // @ts-ignore
+      panel.input.filters = [];
+      // @ts-ignore
+      await panel.updateHandler(panel.searchProps);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      // A time range change still re-runs it.
+      // @ts-ignore
+      panel.input.timeRange = { from: 'now-1h', to: 'now' };
+      // @ts-ignore
+      await panel.updateHandler(panel.searchProps);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      panel.destroy();
+      panelContainer.destroy();
+    });
+  });
+
   test('uses visualization metadata for the default panel title and description', () => {
     const services = createMockServices();
     const metadataContainer = createTestContainer('metadata-embeddable');
