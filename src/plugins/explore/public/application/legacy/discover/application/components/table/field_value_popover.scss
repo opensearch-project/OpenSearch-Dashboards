@@ -1,0 +1,57 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Field value popover - theme-aware (light/dark).
+ */
+
+.dscFieldValuePopover {
+  &__trigger {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: $euiSizeXS;
+
+    &:hover .dscFieldValuePopover__expandIcon {
+      opacity: 1;
+    }
+  }
+
+  &__inline {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: $euiSizeXS;
+  }
+
+  &__valueDisplay {
+    word-break: break-all;
+    word-wrap: break-word;
+  }
+
+  &__expandIcon,
+  &__copyIcon {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  &__panel {
+    @include euiBottomShadowMedium;
+
+    max-width: min(90vw, 520px);
+    background-color: $euiColorEmptyShade;
+    border: $euiBorderThin;
+  }
+
+  &__content {
+    max-height: 70vh;
+    overflow: auto;
+  }
+
+  &__fieldName {
+    font-weight: 600;
+  }
+
+  &__codeBlock {
+    background-color: $euiColorLightestShade !important;
+  }
+}

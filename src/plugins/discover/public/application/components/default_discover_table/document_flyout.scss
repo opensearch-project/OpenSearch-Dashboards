@@ -1,0 +1,181 @@
+/*
+ * Copyright OpenSearch Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Field value popover & inline value styling
+ * Fixes:
+ *  - Vertical character stacking
+ *  - Icon misalignment
+ *  - Flex column collapse
+ *  - Long value overflow
+ */
+
+.dscFieldValuePopover {
+  max-width: 100%;
+
+  &__panel {
+    max-width: 640px;
+  }
+
+  &__content {
+    max-width: 100%;
+  }
+
+  &__fieldName {
+    white-space: normal;
+
+    /* Allow wrapping as requested */
+    overflow: visible;
+    text-overflow: clip;
+    word-break: break-word;
+
+    /* Ensure long keys break */
+  }
+
+  &__codeBlock {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+}
+
+/* -----------------------------
+   Inline value + copy icon
+------------------------------ */
+
+.dscFieldValuePopover__inline,
+.dscFieldValuePopover__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* Prevent flex children from forcing narrow width */
+.osdDocViewer__valueWithCopy {
+  min-width: 0;
+}
+
+/* -----------------------------
+   Value text
+------------------------------ */
+
+.dscFieldValuePopover__valueDisplay {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+
+  /* Allow text wrap as requested */
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* If value contains formatted HTML */
+.dscFieldValuePopover__valueDisplay span {
+  white-space: inherit;
+}
+
+/* -----------------------------
+   Icons
+------------------------------ */
+
+.dscFieldValuePopover__copyIcon,
+.dscFieldValuePopover__expandIcon {
+  flex-shrink: 0;
+}
+
+/* -----------------------------
+   DocViewer table fixes
+------------------------------ */
+
+.osdDocViewer__row {
+  display: flex;
+  align-items: flex-start;
+}
+
+.osdDocViewer__value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dscDocumentFlyout__navText {
+  min-width: 4ch;
+  text-align: center;
+  font-weight: normal;
+}
+
+/* -----------------------------
+   Flyout-specific table fixes
+------------------------------ */
+
+.dscDocumentFlyout {
+  /* Row needs column layout for buttons below */
+  tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    position: relative;
+    padding-bottom: 4px;
+  }
+
+  /* Show buttons below row content on hover */
+  .osdDocViewer__buttons {
+    display: none;
+    order: 10;
+
+    /* Place at end */
+    width: 100%;
+    padding: 4px 0 0;
+    margin-left: 200px;
+
+    /* Align with value column */
+  }
+
+  tr:hover .osdDocViewer__buttons {
+    display: flex;
+    gap: 4px;
+  }
+
+  /* Make the field column fixed width with text wrapping - override EUI truncation */
+  .osdDocViewer__field {
+    width: 200px;
+    min-width: 200px;
+    max-width: 200px;
+    padding-right: 16px;
+    vertical-align: top;
+
+    /* Override EUI text truncation to allow wrapping */
+    .dscFieldName__text {
+      white-space: normal !important;
+      overflow: visible !important;
+      text-overflow: clip !important;
+      word-break: break-word;
+    }
+  }
+
+  /* Hide copy icons by default, show on row hover */
+  .dscFieldValuePopover__copyIcon,
+  .dscFieldValuePopover__expandIcon {
+    opacity: 0;
+    transition: opacity 0.15s ease-in-out;
+  }
+
+  tr:hover,
+  .dscFieldValuePopover__inline:hover,
+  .dscFieldValuePopover__trigger:hover {
+    .dscFieldValuePopover__copyIcon,
+    .dscFieldValuePopover__expandIcon {
+      opacity: 1;
+    }
+  }
+
+  /* Ensure value column takes available space */
+  .osdDocViewer__value {
+    width: auto;
+    flex: 1;
+  }
+}

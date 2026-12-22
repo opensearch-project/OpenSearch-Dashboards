@@ -28,46 +28,43 @@
  * under the License.
  */
 
-import { shallow } from 'enzyme';
-import DOMPurify from 'dompurify';
+import { render, screen } from '@testing-library/react';
 import { DocViewTableRow } from './table_row';
+import { FieldValuePopover } from './field_value_popover';
 
-jest.mock('dompurify', () => ({
-  sanitize: jest.fn((input) => input.replace(/<script[^>]*>.*?<\/script>/gi, '')),
-}));
+describe('document field values', () => {
+  const formattedValue = '<strong>Formatted value</strong><iframe title="Ignored frame"></iframe>';
 
-describe('DocViewTableRow', () => {
-  const defaultProps = {
-    field: 'test_field',
-    fieldType: 'string',
-    displayNoMappingWarning: false,
-    displayUnderscoreWarning: false,
-    isCollapsible: false,
-    isColumnActive: false,
-    isCollapsed: false,
-    onToggleCollapse: jest.fn(),
-    value: 'test value',
-    valueRaw: 'test value',
-  };
+  it('sanitizes formatter HTML when the popover receives it directly', () => {
+    render(<FieldValuePopover field="message" value={formattedValue} valueRaw="Formatted value" />);
 
-  beforeEach(() => {
-    jest.clearAllMocks();
+    const value = screen.getByTestId('tableDocViewRow-value');
+    expect(value.querySelector('strong')).toHaveTextContent('Formatted value');
+    expect(value.querySelector('iframe')).toBeNull();
   });
 
-  it('sanitizes HTML content using DOMPurify', () => {
-    const maliciousValue = '<script>alert("xss")</script><p>Safe content</p>';
+  it('preserves safe formatting when the document table renders a field', () => {
+    render(
+      <table>
+        <tbody>
+          <DocViewTableRow
+            field="message"
+            fieldType="string"
+            displayNoMappingWarning={false}
+            displayUnderscoreWarning={false}
+            isCollapsible={false}
+            isColumnActive={false}
+            isCollapsed={false}
+            onToggleCollapse={jest.fn()}
+            value={formattedValue}
+            valueRaw="Formatted value"
+          />
+        </tbody>
+      </table>
+    );
 
-    shallow(<DocViewTableRow {...defaultProps} value={maliciousValue} />);
-
-    expect(DOMPurify.sanitize).toHaveBeenCalledWith(maliciousValue);
-  });
-
-  it('renders component without dangerous script tags in HTML output', () => {
-    const maliciousValue = '<script>alert("xss")</script><p>Safe content</p>';
-    const wrapper = shallow(<DocViewTableRow {...defaultProps} value={maliciousValue} />);
-    const html = wrapper.html();
-    expect(html).not.toContain('<script>');
-    expect(html).not.toContain('alert("xss")');
-    expect(html).toContain('Safe content');
+    const value = screen.getByTestId('tableDocViewRow-message-value');
+    expect(value.querySelector('strong')).toHaveTextContent('Formatted value');
+    expect(value.querySelector('iframe')).toBeNull();
   });
 });
