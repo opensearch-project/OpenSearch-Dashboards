@@ -37,7 +37,14 @@ import {
 } from '../../../../opensearch_dashboards_utils/public';
 import { QuerySetup, QueryStart } from '../query_service';
 import { QueryState, QueryStateChange } from './types';
-import { FilterStateStore, COMPARE_ALL_OPTIONS, compareFilters, Query } from '../../../common';
+import {
+  FilterStateStore,
+  COMPARE_ALL_OPTIONS,
+  compareFilters,
+  Filter,
+  isFilterPinned,
+  Query,
+} from '../../../common';
 import { validateTimeRange } from '../timefilter';
 
 export interface ISyncConfig {
@@ -55,6 +62,17 @@ export interface ISyncConfig {
    */
   skipAppFiltersFromMemory?: boolean;
 }
+
+const getUnpinnedFilters = (filters?: Filter[]) =>
+  (filters ?? []).filter((f) => !isFilterPinned(f));
+
+// the URL drops undefined properties, so compare queries the way they are stored
+const isSameQuery = (a?: Query, b?: Query) =>
+  _.isEqual(JSON.parse(JSON.stringify(a ?? null)), JSON.parse(JSON.stringify(b ?? null)));
+
+const isSameQueryState = (a: QueryState, b: QueryState) =>
+  isSameQuery(a.query, b.query) &&
+  compareFilters(getUnpinnedFilters(a.filters), getUnpinnedFilters(b.filters), COMPARE_ALL_OPTIONS);
 
 /**
  * Helper function to sync up filter and query services in data plugin
@@ -147,10 +165,36 @@ export const connectStorageToQueryState = (
             })
           )
           .subscribe((newState) => {
+            const urlState = osdUrlStateStorage.get<QueryState>('_q');
+            if (urlState && isSameQueryState(urlState, newState)) return;
+
+            // each new query or filter set is a history entry, so Back restores the previous one
             osdUrlStateStorage.set('_q', newState, {
-              replace: true,
+              replace: !urlState,
             });
           }),
+        // browser Back/Forward changes `_q` without going through the services
+        osdUrlStateStorage.change$<QueryState>('_q').subscribe((urlState) => {
+          if (!urlState) return;
+
+          if (
+            syncConfig.query &&
+            urlState.query &&
+            !isSameQuery(urlState.query, queryString.getQuery())
+          ) {
+            queryString.setQuery(_.cloneDeep(urlState.query), false, false);
+          }
+
+          const urlAppFilters = getUnpinnedFilters(urlState.filters);
+          if (
+            !compareFilters(urlAppFilters, filterManager.getAppFilters(), {
+              ...COMPARE_ALL_OPTIONS,
+              state: false,
+            })
+          ) {
+            filterManager.setAppFilters(_.cloneDeep(urlAppFilters));
+          }
+        }),
       ];
 
       return () => {

@@ -343,6 +343,88 @@ describe('connect_storage_to_query_state', () => {
     // App filters should NOT be cleared because we're syncing GLOBAL_STATE
     expect(filterManager.getAppFilters().length).toBe(2);
   });
+
+  describe('browser history', () => {
+    const q2: Query = { query: 'count is more than 100', language: 'kuery' };
+    // url updates are flushed in a microtask
+    const flushUrl = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // the mocked window.location does not follow history.back(), so traverse like the browser does
+    const traverseTo = (url: string) => {
+      window.history.replaceState(null, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    };
+    let stopSync: (() => void) | undefined;
+
+    beforeEach(() => {
+      // the URL is kept between tests, and history reads it once on creation
+      window.history.replaceState(null, '', '/');
+      history = createBrowserHistory();
+      osdUrlStateStorage = createOsdUrlStateStorage({ useHash: false, history });
+      stopSync = connectStorageToQueryState(queryServiceStart, osdUrlStateStorage, {
+        filters: FilterStateStore.APP_STATE,
+        query: true,
+      });
+    });
+
+    afterEach(() => {
+      stopSync?.();
+    });
+
+    test('initializing the URL state does not add a history entry', async () => {
+      const length = window.history.length;
+      await flushUrl();
+
+      expect(osdUrlStateStorage.get('_q')).not.toBeNull();
+      expect(window.history.length).toBe(length);
+    });
+
+    test('a query change adds one history entry and is not applied twice', async () => {
+      await flushUrl();
+      const length = window.history.length;
+      queryChangeTriggered.mockClear();
+
+      queryString.setQuery(q1);
+      await flushUrl();
+
+      expect(window.history.length).toBe(length + 1);
+      expect(queryChangeTriggered).toHaveBeenCalledTimes(1);
+    });
+
+    test('Back restores the previous query without adding a history entry', async () => {
+      queryString.setQuery(q1);
+      await flushUrl();
+      const q1Url = window.location.href;
+      queryString.setQuery(q2);
+      await flushUrl();
+      const q2Url = window.location.href;
+      const length = window.history.length;
+
+      traverseTo(q1Url);
+      await flushUrl();
+      expect(queryString.getQuery()).toEqual(q1);
+      expect(window.location.href).toBe(q1Url);
+      expect(window.history.length).toBe(length);
+
+      traverseTo(q2Url);
+      await flushUrl();
+      expect(queryString.getQuery()).toEqual(q2);
+      expect(window.history.length).toBe(length);
+    });
+
+    test('Back restores the previous app filters', async () => {
+      filterManager.setFilters([aF1]);
+      await flushUrl();
+      const oneFilterUrl = window.location.href;
+      filterManager.setFilters([aF1, aF2]);
+      await flushUrl();
+
+      traverseTo(oneFilterUrl);
+      await flushUrl();
+      expect(filterManager.getAppFilters()).toHaveLength(1);
+      expect(filterManager.getAppFilters()[0].query).toEqual(aF1.query);
+      expect(window.location.href).toBe(oneFilterUrl);
+    });
+  });
 });
 
 describe('connect_to_global_state', () => {
