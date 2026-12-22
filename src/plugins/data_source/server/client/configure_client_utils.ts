@@ -7,6 +7,7 @@ import { Client } from '@opensearch-project/opensearch';
 import { Client as LegacyClient } from 'elasticsearch';
 import {
   ISavedObjectsRepository,
+  OpenSearchDashboardsRequest,
   SavedObjectsClientContract,
 } from '../../../../../src/core/server';
 import { DATA_SOURCE_SAVED_OBJECT_TYPE } from '../../common';
@@ -151,6 +152,31 @@ export const getAWSCredential = async (
   };
 
   return credential;
+};
+
+export const getJwtAuthorizationHeader = (request?: OpenSearchDashboardsRequest): string => {
+  const authorization = request?.headers?.authorization;
+  // Headers may be string[] when a header is repeated; a bearer token must be a single value.
+  if (typeof authorization !== 'string' || authorization.trim().length === 0) {
+    throw new Error(
+      `Data source auth type '${AuthType.JWT}' requires an 'authorization' header on the incoming ` +
+        `request, but none was present. The request is unauthenticated or the user's session has expired.`
+    );
+  }
+
+  // Enforce the Bearer syntax (RFC 6750) to avoid forwarding Basic credentials or malformed headers.
+  // Token validation belongs to the data source cluster; never include rejected credentials in errors.
+  if (
+    authorization !== authorization.trim() ||
+    !/^Bearer +[a-z0-9._~+\/-]+=*$/i.test(authorization)
+  ) {
+    throw new Error(
+      `Data source auth type '${AuthType.JWT}' requires a valid Bearer 'authorization' header on the ` +
+        `incoming request. Configure OpenSearch Dashboards to authenticate users with a bearer token.`
+    );
+  }
+
+  return authorization;
 };
 
 export const generateCacheKey = (endpoint: string, cacheKeySuffix?: string) => {
