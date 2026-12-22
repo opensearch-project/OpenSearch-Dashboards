@@ -76,32 +76,70 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/bucket_tra
     });
 
     describe('static', () => {
-      test('should return a script with a double value when using decimals', () => {
-        expect(bucketTransform.static({ value: '421.12' })).toHaveProperty(
-          'bucket_script.script.source',
-          '421.12'
+      // Previously the value was written into a Painless script (`421.12` or
+      // `1234567890123L`). It is now passed as a param to an expression script.
+      const staticScript = (value) => ({
+        bucket_script: {
+          buckets_path: { count: '_count' },
+          script: {
+            source: 'value + 0 * count',
+            lang: 'expression',
+            params: { value },
+          },
+          gap_policy: 'skip',
+        },
+      });
+
+      test('should pass decimal values as a param', () => {
+        expect(bucketTransform.static({ value: '421.12' })).toEqual(staticScript(421.12));
+      });
+
+      test('should pass integer values as a param', () => {
+        expect(bucketTransform.static({ value: '1234567890123' })).toEqual(
+          staticScript(1234567890123)
         );
       });
 
-      test('should return a long script for integer values', () => {
-        expect(bucketTransform.static({ value: '1234567890123' })).toHaveProperty(
-          'bucket_script.script.source',
-          '1234567890123L'
+      test('should pass exponential values as a param', () => {
+        expect(bucketTransform.static({ value: '123123123e12' })).toEqual(
+          staticScript(123123123e12)
         );
       });
 
-      test('should not return a long script for exponential values', () => {
-        expect(bucketTransform.static({ value: '123123123e12' })).toHaveProperty(
-          'bucket_script.script.source',
-          '123123123e12'
+      test('should pass very large decimals as a param', () => {
+        expect(bucketTransform.static({ value: '1234178312312381273123123.11123' })).toEqual(
+          staticScript(1234178312312381273123123.11123)
         );
       });
 
-      test('should return decimal scripts for very large decimals', () => {
-        expect(bucketTransform.static({ value: '1234178312312381273123123.11123' })).toHaveProperty(
-          'bucket_script.script.source',
-          '1234178312312381273123123.11123'
-        );
+      test('should pass negative values as a param', () => {
+        expect(bucketTransform.static({ value: '-5' })).toEqual(staticScript(-5));
+      });
+
+      test('plain numbers are passed as a parameter, never written into the script source', () => {
+        const script = bucketTransform.static({ value: '42' }).bucket_script.script;
+        expect(script.lang).toBe('expression');
+        expect(script.source).not.toContain('42');
+        expect(script.params).toEqual({ value: 42 });
+      });
+
+      test('keeps the previous Painless script for values that are not plain numbers', () => {
+        // e.g. hand-edited or imported visualizations; same output as before this change
+        const painless = (source) => ({
+          bucket_script: {
+            buckets_path: { count: '_count' },
+            script: { source, lang: 'painless' },
+            gap_policy: 'skip',
+          },
+        });
+        expect(bucketTransform.static({ value: '60*60' })).toEqual(painless('60*60L'));
+        expect(bucketTransform.static({ value: '5.5f' })).toEqual(painless('5.5f'));
+        expect(bucketTransform.static({ value: '1e999' })).toEqual(painless('1e999'));
+        expect(bucketTransform.static({ value: ' ' })).toEqual(painless(' L'));
+      });
+
+      test('throws error if value is missing', () => {
+        expect(() => bucketTransform.static({})).toThrow(new Error('Metric missing value'));
       });
     });
   });
@@ -464,8 +502,8 @@ describe('src/legacy/core_plugins/metrics/server/lib/vis_data/helpers/bucket_tra
             },
             gap_policy: 'skip',
             script: {
-              source: 'params.value > 0.0 ? params.value : 0.0',
-              lang: 'painless',
+              source: 'value > 0 ? value : 0',
+              lang: 'expression',
             },
           },
         });
