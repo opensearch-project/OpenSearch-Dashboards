@@ -196,14 +196,17 @@ export const buildTraceSessionMapQuery = (
 /**
  * Root spans of the given traces (they carry per-trace input, output and token totals). With
  * `withAiRoots`, also the AI-root spans marked under non-GenAI roots; see `preferAiRoots`.
+ * `markedCondition` selects the marked spans (`aiRootMarkedCondition`, which depends on the
+ * engine).
  */
 export const buildRootSpansQuery = (
   source: string,
   traceIds: string[],
-  withAiRoots = false
+  withAiRoots = false,
+  markedCondition = `\`${AI_ROOT_FIELD}\` = true`
 ): string =>
   `${source} | where ${
-    withAiRoots ? `(parentSpanId = "" or \`${AI_ROOT_FIELD}\` = true)` : 'parentSpanId = ""'
+    withAiRoots ? `(parentSpanId = "" or ${markedCondition})` : 'parentSpanId = ""'
   } and traceId in (${inList(traceIds)}) | sort startTime | head ${Math.max(
     1,
     traceIds.length * (withAiRoots ? 4 : 1)
