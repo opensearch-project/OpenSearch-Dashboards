@@ -9,6 +9,7 @@ import moment from 'moment';
 import semver from 'semver';
 import { IUiSettingsClient } from 'opensearch-dashboards/public';
 import { SearchResponse } from 'elasticsearch';
+import { isEqual } from 'lodash';
 import {
   IBucketDateHistogramAggConfig,
   Query,
@@ -499,27 +500,42 @@ export const executeQueries = createAsyncThunk<
   { services: ExploreServices },
   { state: RootState }
 >('query/executeQueries', async ({ services }, { getState, dispatch }) => {
+  if (!services) {
+    return;
+  }
+
+  // The cache keys below come from the stripped query, and whether a `patterns` without `mode=` is
+  // stripped depends on the cluster's default mode, so resolve it first. Awaited only when it must
+  // fetch (a `patterns` without `mode=`, once per data source; Run and page load already have, in
+  // tab detection). The wait is registered like a query, so Stop and a newer run's supersede reach
+  // it; a run stopped or replaced meanwhile (the query changed) ends here and sends nothing.
+  const queryBeforeWait = getState().query;
+  if (patternsDefaultModeNeedsFetch(queryBeforeWait)) {
+    const waitKey = `executeQueries:${++executeQueriesRunCount}:patternsMode`;
+    const waitController = new AbortController();
+    activeQueryAbortControllers.set(waitKey, waitController);
+    try {
+      await ensurePatternsDefaultMode(services.http, queryBeforeWait);
+    } finally {
+      if (activeQueryAbortControllers.get(waitKey) === waitController) {
+        activeQueryAbortControllers.delete(waitKey);
+      }
+    }
+    if (waitController.signal.aborted || !isEqual(getState().query, queryBeforeWait)) {
+      return;
+    }
+  }
+
+  // Read after the wait: the setup from here up to the run's abort registration below stays
+  // synchronous, so Stop takes effect from the moment the run starts.
   const state = getState();
   const query = state.query;
   const activeTabId = state.ui.activeTabId;
   const results = state.results;
 
-  if (!services) {
-    return;
-  }
-
   // The results about to load are for the current selection (see the dataset change middleware).
   if (state.queryEditor.isSelectionStale) {
     dispatch(setIsSelectionStale(false));
-  }
-
-  // The cache keys below come from the stripped query, and whether a `patterns` without `mode=` is
-  // stripped depends on the cluster's default mode, so resolve it first. Awaited only when it must
-  // fetch (a `patterns` without `mode=`, once per data source; tab detection usually already has):
-  // the setup up to the run's abort registration below stays synchronous, so Stop takes effect
-  // from the moment the run starts.
-  if (patternsDefaultModeNeedsFetch(query)) {
-    await ensurePatternsDefaultMode(services.http, query);
   }
   const patternsDefaultMode = getPatternsDefaultMode(query);
 
