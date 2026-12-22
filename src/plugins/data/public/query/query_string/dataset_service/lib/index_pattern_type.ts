@@ -27,6 +27,7 @@ export const indexPatternTypeConfig: DatasetTypeConfig = {
     icon: { type: 'indexPatternApp' },
     tooltip: 'OpenSearch Index Patterns',
     searchOnLoad: true,
+    features: { supported: 'all' },
   },
 
   toDataset: (path) => {
