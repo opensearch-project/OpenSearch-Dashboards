@@ -255,6 +255,14 @@ export interface SourceTypeDefinition {
    */
   metricsEmptyHint?: string;
   /**
+   * The "Start searching" prompt's text for this source's datasets whose type requires an
+   * explicit Run (DatasetTypeConfig `meta.requiresExplicitRun`), for example what to choose before
+   * the query can run. The prompt's button reads "Update" either way. Defaults to "Write a query,
+   * then select Update. This data source runs queries only when you start them." Pass a
+   * translated string.
+   */
+  explicitRunEmptyStateText?: string;
+  /**
    * Offers this source on the Explore logs page (the logs drilldown), next to OpenSearch's indexes.
    * Omit it to keep the source off that page. Applies to sources offered on the Logs flavor.
    */
