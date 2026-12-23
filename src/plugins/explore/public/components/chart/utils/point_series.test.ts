@@ -7,6 +7,8 @@ import {
   buildPointSeriesData,
   buildChartFromBreakdownSeries,
   fillTimeBucketGaps,
+  splitHitsByResultSet,
+  Chart,
   Dimensions,
   Table,
 } from './point_series';
@@ -285,5 +287,92 @@ describe('buildChartFromBreakdownSeries', () => {
     expect(result.series).toEqual([]);
     expect(result.values).toEqual([]);
     expect(result.xAxisOrderedValues).toEqual([]);
+  });
+});
+
+describe('splitHitsByResultSet', () => {
+  const labels = {
+    resultSet: { id: 'resultSet', name: 'In results', color: '#111111' },
+    otherHits: { id: 'otherHits', name: 'Other hits', color: '#222222' },
+  };
+  const chart = (counts: Array<[number, number]>): Chart => ({
+    values: counts.map(([x, y]) => ({ x, y })),
+    xAxisOrderedValues: counts.map(([x]) => x),
+    xAxisFormat: { id: 'date', params: { pattern: 'YYYY-MM-DD HH:mm' } },
+    xAxisLabel: '@timestamp',
+    yAxisLabel: 'Count',
+    ordered: {
+      date: true,
+      interval: moment.duration(1, 'hour'),
+      intervalOpenSearchUnit: 'h',
+      intervalOpenSearchValue: 1,
+      min: BOUNDS_MIN,
+      max: BOUNDS_MAX,
+    },
+  });
+  const seriesData = (result: Chart | undefined) =>
+    result?.series?.map((s) => [s.id, s.data.map((p) => p.y)]);
+
+  it('stacks the rows in the result set under the rest of the hits', () => {
+    const rows = chart([
+      [T0, 0],
+      [T1, 0],
+      [T2, 3],
+      [T3, 5],
+    ]);
+    const hits = chart([
+      [T0, 4],
+      [T1, 6],
+      [T2, 8],
+      [T3, 5],
+    ]);
+
+    const result = splitHitsByResultSet(rows, hits, labels);
+
+    expect(seriesData(result)).toEqual([
+      ['resultSet', [0, 0, 3, 5]],
+      ['otherHits', [4, 6, 5, 0]],
+    ]);
+    expect(result?.values.map((p) => p.y)).toEqual([4, 6, 8, 5]);
+    expect(result?.series?.map((s) => s.color)).toEqual(['#111111', '#222222']);
+  });
+
+  it('charts only the result set before the hits arrive', () => {
+    const result = splitHitsByResultSet(chart([[T0, 2]]), undefined, labels);
+
+    expect(seriesData(result)).toEqual([['resultSet', [2]]]);
+  });
+
+  it('charts every hit outside the result set before any rows arrive', () => {
+    const result = splitHitsByResultSet(undefined, chart([[T0, 7]]), labels);
+
+    expect(seriesData(result)).toEqual([
+      ['resultSet', [0]],
+      ['otherHits', [7]],
+    ]);
+  });
+
+  it('shows the rows where a bucket has more of them than hits', () => {
+    const result = splitHitsByResultSet(chart([[T0, 9]]), chart([[T0, 4]]), labels);
+
+    expect(seriesData(result)).toEqual([
+      ['resultSet', [9]],
+      ['otherHits', [0]],
+    ]);
+    expect(result?.values).toEqual([{ x: T0, y: 9 }]);
+  });
+
+  it('keeps buckets only one side has, in time order', () => {
+    const result = splitHitsByResultSet(chart([[T2, 1]]), chart([[T0, 3]]), labels);
+
+    expect(result?.xAxisOrderedValues).toEqual([T0, T2]);
+    expect(seriesData(result)).toEqual([
+      ['resultSet', [0, 1]],
+      ['otherHits', [3, 0]],
+    ]);
+  });
+
+  it('returns undefined with neither', () => {
+    expect(splitHitsByResultSet(undefined, undefined, labels)).toBeUndefined();
   });
 });
