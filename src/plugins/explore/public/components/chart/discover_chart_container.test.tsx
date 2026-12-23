@@ -15,6 +15,7 @@ import {
   queryEditorReducer,
   resultsCache,
   clearResultsCache,
+  setResults,
 } from '../../application/utils/state_management/slices';
 import { ExploreFlavor } from '../../../common';
 import { useFlavorId } from '../../helpers/use_flavor_id';
@@ -95,6 +96,7 @@ jest.mock('../../application/utils/state_management/actions/query_actions', () =
   })),
   defaultPrepareQueryString: jest.fn(() => 'test-cache-key'),
   prepareHistogramCacheKey: jest.fn(() => 'histogram:test-cache-key'),
+  prepareRowHistogramCacheKey: jest.fn(() => 'rowHistogram:test-cache-key'),
   defaultResultsProcessor: jest.fn(() => ({
     hits: { hits: [], total: 10, max_score: 1.0 },
     fieldCounts: {},
@@ -252,10 +254,16 @@ describe('DiscoverChartContainer', () => {
     hasResults = true,
     flavorId = ExploreFlavor.Logs,
     breakdownField?: string,
-    queryStatusMap = {}
+    queryStatusMap = {},
+    extraResults: Record<string, unknown> = {}
   ) => {
     mockUseFlavorId.mockReturnValue(flavorId);
     const store = createMockStore(hasResults, breakdownField, queryStatusMap);
+    // The store here has no results-cache middleware, so the full result is cached by hand.
+    Object.entries(extraResults).forEach(([cacheKey, results]) => {
+      resultsCache.set(cacheKey, results as any);
+      store.dispatch(setResults({ cacheKey, results: results as any }));
+    });
     return render(
       <Provider store={store}>
         <DiscoverChartContainer />
@@ -451,6 +459,74 @@ describe('DiscoverChartContainer', () => {
         }),
         false
       );
+    });
+
+    describe('with a histogram counted from the streamed rows', () => {
+      const rowResult = { ...fullTestResult, elapsedMs: 7 };
+      const chartedFrom = () => {
+        const { histogramResultsProcessor } = jest.requireMock(
+          '../../application/utils/state_management/actions/query_actions'
+        );
+        return histogramResultsProcessor.mock.calls.map(([raw]: any[]) => raw);
+      };
+      const rowStatus = {
+        'rowHistogram:test-cache-key': { status: QueryExecutionStatus.LOADING },
+      };
+
+      const rows = { 'rowHistogram:test-cache-key': rowResult };
+
+      it('charts the counted rows while the table streams', () => {
+        renderComponent(true, ExploreFlavor.Logs, undefined, rowStatus, rows);
+
+        expect(chartedFrom()).toContain(rowResult);
+        expect(chartedFrom()).not.toContain(fullTestResult);
+      });
+
+      const tableEnded = (streaming: Record<string, unknown>) => ({
+        'test-cache-key': {
+          status: QueryExecutionStatus.READY,
+          streaming: { isPolling: false, aborted: false, ...streaming },
+        },
+      });
+
+      it('replaces the counted rows with the histogram query once the stream finishes', () => {
+        renderComponent(true, ExploreFlavor.Logs, undefined, tableEnded({}), rows);
+
+        expect(chartedFrom()[chartedFrom().length - 1]).toBe(fullTestResult);
+      });
+
+      it('keeps the counted rows after Stop', () => {
+        renderComponent(true, ExploreFlavor.Logs, undefined, tableEnded({ aborted: true }), rows);
+
+        expect(chartedFrom()).toContain(rowResult);
+        expect(chartedFrom()).not.toContain(fullTestResult);
+      });
+
+      it('keeps the counted rows until the histogram query returns', () => {
+        renderComponent(false, ExploreFlavor.Logs, undefined, tableEnded({}), rows);
+
+        expect(chartedFrom()).toContain(rowResult);
+      });
+
+      it('charts the histogram query when nothing was counted', () => {
+        renderComponent(true, ExploreFlavor.Logs);
+
+        expect(chartedFrom()).toContain(fullTestResult);
+        expect(chartedFrom()).not.toContain(rowResult);
+      });
+
+      it('charts the breakdown query when a breakdown field is set', () => {
+        const { prepareHistogramCacheKey } = jest.requireMock(
+          '../../application/utils/state_management/actions/query_actions'
+        );
+        prepareHistogramCacheKey.mockImplementation((_q: any, isBreakdown: boolean) =>
+          isBreakdown ? 'histogram:breakdown-cache-key' : 'histogram:test-cache-key'
+        );
+
+        renderComponent(true, ExploreFlavor.Logs, 'service', rowStatus, rows);
+
+        expect(chartedFrom()).not.toContain(rowResult);
+      });
     });
 
     it('uses standard cache key when no breakdownField is set', () => {
