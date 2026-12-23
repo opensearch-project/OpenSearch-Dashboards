@@ -9,16 +9,129 @@
  * GitHub history for details.
  */
 
-import { EuiFlexGroup, EuiFlexItem, EuiIcon, EuiSmallButtonIcon } from '@elastic/eui';
+import {
+  EuiSmallButtonIcon,
+  EuiButtonIcon,
+  EuiToolTip,
+  EuiCopy,
+  EuiPopover,
+  EuiCodeBlock,
+  EuiFlexGroup,
+  EuiFlexItem,
+  EuiButton,
+  EuiSpacer,
+  EuiText,
+} from '@elastic/eui';
 import { i18n } from '@osd/i18n';
 import dompurify from 'dompurify';
 import React, { useCallback, useState } from 'react';
 import { IndexPattern } from '../../../opensearch_dashboards_services';
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { fetchSourceTypeDataCell } from '../data_grid/data_grid_table_cell_value';
-import { DocViewer } from '../doc_viewer/doc_viewer';
-import { DocViewerLinks } from '../doc_viewer_links/doc_viewer_links';
 import { TableCell } from './table_cell';
+
+// Component for _source cell with popover
+interface SourceCellWithPopoverProps {
+  row: OpenSearchSearchHit;
+  colName: string;
+  indexPattern: IndexPattern;
+  isShortDots: boolean;
+  rawSource: string;
+  copyLabel: string;
+}
+
+const SourceCellWithPopover = ({
+  row,
+  colName,
+  indexPattern,
+  isShortDots,
+  rawSource,
+  copyLabel,
+}: SourceCellWithPopoverProps) => {
+  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const closePopover = useCallback(() => setIsPopoverOpen(false), []);
+  const togglePopover = useCallback(() => setIsPopoverOpen((o: boolean) => !o), []);
+
+  const expandButton = (
+    <EuiButtonIcon
+      size="xs"
+      onClick={togglePopover}
+      iconType="expand"
+      aria-label={i18n.translate('discover.expandDocument', {
+        defaultMessage: 'Expand document',
+      })}
+      data-test-subj="expandDocument"
+      className="osdDocTableCell__expandButton"
+    />
+  );
+
+  return (
+    <td
+      key={colName}
+      className="osdDocTableCell eui-textBreakAll eui-textBreakWord osdDocTableCell__source"
+      data-test-subj="docTableField"
+    >
+      <div className="osdDocTableCell__sourceContent">
+        <div className="truncate-by-height osdDocTableCell__sourceText">
+          {fetchSourceTypeDataCell(indexPattern, row, colName, false, isShortDots)}
+        </div>
+        <span className="osdDocTableCell__sourceIcons">
+          <EuiCopy textToCopy={rawSource}>
+            {(copy) => (
+              <EuiToolTip content={copyLabel}>
+                <EuiButtonIcon
+                  size="xs"
+                  onClick={copy}
+                  iconType="copy"
+                  aria-label={copyLabel}
+                  data-test-subj="copyDocument"
+                  className="osdDocTableCell__iconButton"
+                />
+              </EuiToolTip>
+            )}
+          </EuiCopy>
+          <EuiPopover
+            button={expandButton}
+            isOpen={isPopoverOpen}
+            closePopover={closePopover}
+            anchorPosition="downLeft"
+            panelPaddingSize="m"
+            panelClassName="osdDocTableCell__popoverPanel"
+          >
+            <div style={{ maxWidth: '600px', maxHeight: '500px' }}>
+              <EuiFlexGroup alignItems="center" justifyContent="spaceBetween" gutterSize="s">
+                <EuiFlexItem grow={false}>
+                  <EuiText size="xs" color="subdued">
+                    <strong>_source</strong>
+                  </EuiText>
+                </EuiFlexItem>
+                <EuiFlexItem grow={false}>
+                  <EuiCopy textToCopy={rawSource}>
+                    {(copy) => (
+                      <EuiButton size="s" fill iconType="copyClipboard" onClick={copy}>
+                        {copyLabel}
+                      </EuiButton>
+                    )}
+                  </EuiCopy>
+                </EuiFlexItem>
+              </EuiFlexGroup>
+              <EuiSpacer size="s" />
+              <EuiCodeBlock
+                language="json"
+                paddingSize="s"
+                fontSize="s"
+                isCopyable={false}
+                overflowHeight={400}
+              >
+                {rawSource}
+              </EuiCodeBlock>
+            </div>
+          </EuiPopover>
+        </span>
+      </div>
+    </td>
+  );
+};
 
 export interface TableRowProps {
   row: OpenSearchSearchHit;
@@ -29,24 +142,23 @@ export interface TableRowProps {
   onFilter?: DocViewFilterFn;
   onClose?: () => void;
   isShortDots: boolean;
+  isExpanded?: boolean;
+  onToggleExpand?: (row: OpenSearchSearchHit) => void;
 }
 
 const TableRowUI = ({
   row,
   columns,
   indexPattern,
-  onRemoveColumn,
-  onAddColumn,
   onFilter,
-  onClose,
   isShortDots,
+  isExpanded = false,
+  onToggleExpand,
 }: TableRowProps) => {
   const flattened = indexPattern.flattenHit(row);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const handleExpanding = useCallback(
-    () => setIsExpanded((prevState) => !prevState),
-    [setIsExpanded]
-  );
+  const handleExpanding = useCallback(() => {
+    onToggleExpand?.(row);
+  }, [onToggleExpand, row]);
 
   const tableRow = (
     <tr key={row._id} className={row.isAnchor ? 'osdDocTable__row--highlight' : ''}>
@@ -54,7 +166,7 @@ const TableRowUI = ({
         <EuiSmallButtonIcon
           color="text"
           onClick={handleExpanding}
-          iconType={isExpanded ? 'arrowDown' : 'arrowRight'}
+          iconType={isExpanded ? 'minimize' : 'expand'}
           aria-label={i18n.translate('discover.defaultTable.docTableExpandToggleColumnLabel', {
             defaultMessage: `Toggle row details`,
           })}
@@ -78,16 +190,21 @@ const TableRowUI = ({
         }
 
         if (fieldInfo?.type === '_source') {
+          const rawSource = JSON.stringify(row._source, null, 2);
+          const copyLabel = i18n.translate('discover.copyValue', {
+            defaultMessage: 'Copy value',
+          });
+
           return (
-            <td
+            <SourceCellWithPopover
               key={colName}
-              className="osdDocTableCell eui-textBreakAll eui-textBreakWord osdDocTableCell__source"
-              data-test-subj="docTableField"
-            >
-              <div className="truncate-by-height">
-                {fetchSourceTypeDataCell(indexPattern, row, colName, false, isShortDots)}
-              </div>
-            </td>
+              row={row}
+              colName={colName}
+              indexPattern={indexPattern}
+              isShortDots={isShortDots}
+              rawSource={rawSource}
+              copyLabel={copyLabel}
+            />
           );
         }
 
@@ -146,67 +263,7 @@ const TableRowUI = ({
     </tr>
   );
 
-  const expandedTableRow = (
-    <tr key={'x' + row._id}>
-      <td
-        className="osdDocTable__detailsParent"
-        colSpan={columns.length + 1}
-        data-test-subj="osdDocTableDetailsParent"
-      >
-        <EuiFlexGroup gutterSize="m" alignItems="center">
-          <EuiFlexItem
-            grow={false}
-            className="osdDocTable__detailsIconContainer"
-            data-test-subj="osdDocTableDetailsIconContainer"
-          >
-            <EuiIcon type="folderOpen" />
-          </EuiFlexItem>
-          <EuiFlexItem>
-            <h4
-              className="euiTitle euiTitle--xxsmall"
-              // eslint-disable-next-line react/no-unknown-property
-              i18n-id="discover.docTable.tableRow.detailHeading"
-              // eslint-disable-next-line react/no-unknown-property
-              i18n-default-message="Expanded document"
-            >
-              Expanded document
-            </h4>
-          </EuiFlexItem>
-          <EuiFlexItem>
-            <DocViewerLinks hit={row} indexPattern={indexPattern} columns={columns} />
-          </EuiFlexItem>
-        </EuiFlexGroup>
-        <EuiFlexGroup gutterSize="m">
-          <EuiFlexItem>
-            <DocViewer
-              hit={row}
-              columns={columns}
-              indexPattern={indexPattern}
-              onRemoveColumn={(columnName: string) => {
-                onRemoveColumn?.(columnName);
-                onClose?.();
-              }}
-              onAddColumn={(columnName: string) => {
-                onAddColumn?.(columnName);
-                onClose?.();
-              }}
-              filter={(mapping, value, mode) => {
-                onFilter?.(mapping, value, mode);
-                onClose?.();
-              }}
-            />
-          </EuiFlexItem>
-        </EuiFlexGroup>
-      </td>
-    </tr>
-  );
-
-  return (
-    <>
-      {tableRow}
-      {isExpanded && expandedTableRow}
-    </>
-  );
+  return tableRow;
 };
 
 export const TableRow = React.memo(TableRowUI);

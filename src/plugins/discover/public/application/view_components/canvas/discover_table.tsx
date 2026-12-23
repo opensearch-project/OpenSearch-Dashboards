@@ -30,9 +30,10 @@ interface Props {
   rows?: OpenSearchSearchHit[];
   scrollToTop?: () => void;
   fetchState?: SearchData;
+  hits?: number;
 }
 
-export const DiscoverTable = ({ rows, scrollToTop, fetchState }: Props) => {
+export const DiscoverTable = ({ rows, scrollToTop, fetchState, hits }: Props) => {
   const { services } = useOpenSearchDashboards<DiscoverViewServices>();
   const {
     uiSettings,
@@ -132,9 +133,11 @@ export const DiscoverTable = ({ rows, scrollToTop, fetchState }: Props) => {
       onSort={onSetSort}
       sort={sort}
       rows={rows}
+      hits={hits}
       title={savedSearch?.id ? savedSearch.title : ''}
       description={savedSearch?.id ? savedSearch.description : ''}
       scrollToTop={scrollToTop}
+      showPagination={true}
     />
   );
 };
