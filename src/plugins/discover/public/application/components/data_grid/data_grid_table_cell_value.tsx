@@ -5,7 +5,7 @@
 import './data_grid_table_cell_value.scss';
 
 import { Fragment } from 'react';
-import dompurify from 'dompurify';
+import { sanitizeHtml } from 'src/plugins/opensearch_dashboards_utils/public';
 
 import {
   EuiDescriptionList,
@@ -41,7 +41,7 @@ export function fetchSourceTypeDataCell(
             {key + ':'}
           </EuiDescriptionListTitle>
           <EuiDescriptionListDescription
-            dangerouslySetInnerHTML={{ __html: dompurify.sanitize(formattedRow[key]) }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(formattedRow[key]) }}
           />
           {index !== keys.length - 1 && ' '}
         </Fragment>
