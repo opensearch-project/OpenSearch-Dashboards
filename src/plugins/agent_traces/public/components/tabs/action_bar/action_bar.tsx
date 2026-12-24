@@ -47,6 +47,11 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
   const rows = results?.hits?.hits || [];
   const totalHits = histogramResults?.hits.total;
   const elapsedMs = results?.elapsedMs;
+  // The total next to the count comes from the histogram query, so its warnings count too.
+  const warnings = useMemo(
+    () => [...(results?.warnings ?? []), ...(histogramResults?.warnings ?? [])],
+    [results?.warnings, histogramResults?.warnings]
+  );
 
   return (
     <DiscoverResultsActionBar
@@ -59,6 +64,7 @@ const ActionBarComponent = ({ filteredRowsCount }: ActionBarProps = {}) => {
       }}
       rows={rows}
       elapsedMs={elapsedMs}
+      warnings={warnings}
       dataset={dataset}
       inspectionHanlder={openInspector}
       extraActions={slotItems}

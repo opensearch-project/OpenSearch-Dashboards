@@ -28,6 +28,6 @@ describe('T translation function', () => {
   it('t function should replace parameters', () => {
     const faults = '90';
     const result = t('healthDonut.legend.faults', { value: faults });
-    expect(result).toBe(`${faults}% faults (5xx)`);
+    expect(result).toBe(`${faults}% server errors (5xx)`);
   });
 });

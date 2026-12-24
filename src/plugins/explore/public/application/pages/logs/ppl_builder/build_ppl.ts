@@ -163,7 +163,11 @@ function reduceBuilder(
     case 'INIT':
       return action.state;
     case 'RESET':
-      return emptyState();
+      // The `source =` clause is not shown or edited by the builder, so clearing it is not asked for.
+      return {
+        ...emptyState(),
+        ...(state.sourceClause ? { sourceClause: state.sourceClause } : {}),
+      };
     default:
       return state;
   }

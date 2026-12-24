@@ -15,6 +15,8 @@ import {
   ScatterSeriesOption,
   HeatmapSeriesOption,
   SankeySeriesOption,
+  TreeSeriesOption,
+  SunburstSeriesOption,
 } from 'echarts';
 import {
   AggregationType,
@@ -112,6 +114,8 @@ export interface EChartsSpecState<
     | ScatterSeriesOption
     | HeatmapSeriesOption
     | SankeySeriesOption
+    | TreeSeriesOption
+    | SunburstSeriesOption
   >;
   visualMap?: EChartsOption['visualMap'];
   legendItems?: LegendItem[];

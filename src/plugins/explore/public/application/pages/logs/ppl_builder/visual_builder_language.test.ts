@@ -10,7 +10,7 @@ import {
 } from '../../../../services/source_type_registry';
 import type { SourceTypeVisualBuilder } from '../../../../services/source_type_registry';
 import { AGG_FUNCTIONS } from './operations';
-import { OPERATOR_DEFS } from './where_operators';
+import { OPERATOR_DEFS, operatorsForFieldType } from './where_operators';
 import { emptyState } from './types';
 import {
   aggregationsFor,
@@ -66,7 +66,22 @@ describe('visual builder languages', () => {
 
   it('lists all aggregations and operators unless the language narrows them', () => {
     expect(aggregationsFor(translation)).toEqual(AGG_FUNCTIONS);
-    expect(filterOperatorsFor(translation)).toEqual(OPERATOR_DEFS);
+    expect(filterOperatorsFor(translation)).toEqual(OPERATOR_DEFS.filter((def) => !def.optIn));
+  });
+
+  it('leaves opt-in operators out of the default field-type list', () => {
+    expect(operatorsForFieldType('string').map((def) => def.value)).not.toContain('matches');
+    expect(operatorsForFieldType(undefined).map((def) => def.value)).not.toContain('matches');
+  });
+
+  it('offers an opt-in operator (matches) only to a language that lists it', () => {
+    expect(filterOperatorsFor(translation).map((def) => def.value)).not.toContain('matches');
+    expect(filterOperatorsFor(pplVisualBuilder).map((def) => def.value)).not.toContain('matches');
+    const listing = {
+      ...translation,
+      filterOperators: ['is', 'matches'],
+    } as SourceTypeVisualBuilder;
+    expect(filterOperatorsFor(listing).map((def) => def.value)).toEqual(['is', 'matches']);
   });
 
   it("keeps Explore's menu order for a narrowed list", () => {
@@ -77,6 +92,20 @@ describe('visual builder languages', () => {
     } as SourceTypeVisualBuilder;
     expect(aggregationsFor(narrowed).map((def) => def.id)).toEqual(['count', 'max']);
     expect(filterOperatorsFor(narrowed).map((def) => def.value)).toEqual(['is', 'exists']);
+  });
+
+  it('writes several PPL filters as one condition joined with AND, and none as null', () => {
+    const filtersText = (
+      filters: Parameters<NonNullable<typeof pplVisualBuilder.filtersText>>[0]
+    ) => pplVisualBuilder.filtersText?.(filters);
+    expect(
+      filtersText([
+        { id: 'a', field: 'service', operator: 'is', values: ['web'] },
+        { id: 'b', field: 'status', operator: 'exists', values: [] },
+        { id: 'c', field: 'unfinished', operator: 'is', values: [] },
+      ])
+    ).toBe("`service` = 'web' AND ISNOTNULL(`status`)");
+    expect(filtersText([{ id: 'c', field: 'x', operator: 'is', values: [] }])).toBeNull();
   });
 
   it('describes a PPL filter as its where command, and an unfinished one as null', () => {
