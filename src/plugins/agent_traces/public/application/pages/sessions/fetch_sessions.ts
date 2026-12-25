@@ -5,6 +5,8 @@
 
 import { AGENT_TRACES_SESSION_ID_FIELD } from '../../../../common';
 import { Dataset } from '../../../../../data/common';
+import type { QueryWarning } from '../../../../../explore/public';
+import { collectingRunner } from '../../utils/collect_warnings';
 import { extractSpanFilterQuery, splitPplCommands } from '../traces/table_shared';
 import {
   PPLResponse,
@@ -34,7 +36,8 @@ import {
   pplResponseToRecords,
   PplRecord,
 } from './session_utils';
-import { ensureAiRootFieldChecked, hasAiRootField } from '../../utils/ai_root';
+import { ensureAiRootFieldChecked, hasAiRootField, isAiRootRow } from '../../utils/ai_root';
+import { nestedAiRunsAmong, runKey } from '../traces/hooks/shadowed_ai_roots';
 
 /** Anything that can run a PPL query against a dataset (PPLService in the app and embeddable). */
 export interface PPLQueryRunner {
@@ -56,6 +59,8 @@ export interface FetchSessionsResult {
   partial: boolean;
   /** With `onlyWithErrors`: only the most recent `maxTraces` session traces were checked. */
   errorsPartial: boolean;
+  /** Partial-result warnings of the queries behind the list (any of them can be incomplete). */
+  warnings: QueryWarning[];
 }
 
 export interface FetchSessionsOptions {
@@ -106,7 +111,7 @@ export const fetchSessionFacets = async (
  * 4. Root spans of those traces: first/last message, tokens, user id.
  */
 export const fetchSessions = async (
-  ppl: PPLQueryRunner,
+  basePpl: PPLQueryRunner,
   dataset: Dataset,
   baseQueryString: string,
   formatTs: (ts: string) => string,
@@ -114,6 +119,10 @@ export const fetchSessions = async (
 ): Promise<FetchSessionsResult> => {
   const { whereQuery, ignoredCommands, hasFilter } = sessionFilterFor(baseQueryString);
   const source = getSourceCommand(whereQuery);
+
+  // Every query behind the list can come back partial, so keep each one's warnings.
+  const warnings: QueryWarning[] = [];
+  const ppl = collectingRunner(basePpl, warnings);
 
   const wholeSession = withoutTimeRange(dataset);
   await ensureAiRootFieldChecked(ppl, dataset, source);
@@ -223,9 +232,20 @@ export const fetchSessions = async (
       ]);
       // The root-span query returns span rows in the PPL response shape.
       const rootHits = transformPPLDataToTraceHits(rootsResponse as PPLResponse);
-      rootRows = preferAiRoots(
-        hitsToAgentSpans(rootHits).map((span, i) => spanToRow(span, i, formatTs))
-      );
+      const spanRows = hitsToAgentSpans(rootHits).map((span, i) => spanToRow(span, i, formatTs));
+      // A marked span under another of the trace's AI roots is part of that run, not its own.
+      const aiRootRows = spanRows.filter((r) => isAiRootRow(r));
+      const nested = await nestedAiRunsAmong(
+        ppl,
+        dataset,
+        source,
+        aiRootRows.map((r) => ({
+          traceId: r.traceId,
+          spanId: r.spanId,
+          parentSpanId: r.parentSpanId ?? '',
+        }))
+      ).catch(() => new Set<string>());
+      rootRows = preferAiRoots(spanRows.filter((r) => !nested.has(runKey(r.traceId, r.spanId))));
       for (const r of pplResponseToRecords(errorsResponse)) {
         if (typeof r.traceId === 'string') errorTraceIds.add(r.traceId);
       }
@@ -240,5 +260,6 @@ export const fetchSessions = async (
     hasFilter,
     partial,
     errorsPartial,
+    warnings,
   };
 };

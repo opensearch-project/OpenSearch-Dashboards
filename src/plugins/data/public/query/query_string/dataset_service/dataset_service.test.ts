@@ -176,6 +176,75 @@ describe('DatasetService', () => {
     expect(indexPatterns.saveToCache).toHaveBeenCalledTimes(1);
   });
 
+  test("cacheDataset gives the type's data view the meta fields the type names", async () => {
+    const view = { setMetaFields: jest.fn() };
+    (indexPatterns.create as jest.Mock).mockResolvedValue(view);
+    // A type whose data isn't OpenSearch documents names none.
+    service.registerType({
+      ...mockType,
+      id: 'external-type',
+      meta: { ...mockType.meta, metaFields: [] },
+    });
+    await service.cacheDataset(
+      { id: 'external::1', title: 'External', type: 'external-type' } as Dataset,
+      mockDataPluginServices
+    );
+    expect(view.setMetaFields).toHaveBeenCalledWith([]);
+    expect(indexPatterns.saveToCache).toHaveBeenCalledWith('external::1', view);
+  });
+
+  test('cacheDataset leaves the meta fields of a type that names none as they are', async () => {
+    const view = { setMetaFields: jest.fn() };
+    (indexPatterns.create as jest.Mock).mockResolvedValue(view);
+    service.registerType(mockType);
+    await service.cacheDataset(
+      { id: 'test-dataset', title: 'Test Dataset', type: mockType.id } as Dataset,
+      mockDataPluginServices
+    );
+    expect(view.setMetaFields).not.toHaveBeenCalled();
+  });
+
+  describe('cacheDataset without the default cache (data views)', () => {
+    const buildDataViewServices = (view: { setMetaFields: jest.Mock }) => {
+      const dataViews = { create: jest.fn().mockResolvedValue(view), saveToCache: jest.fn() };
+      const services = {
+        ...mockDataPluginServices,
+        data: { ...dataPluginMock.createStartContract(), dataViews },
+      } as unknown as IDataPluginServices;
+      return { dataViews, services };
+    };
+
+    test("gives the type's data view the meta fields the type names", async () => {
+      const view = { setMetaFields: jest.fn() };
+      const { dataViews, services } = buildDataViewServices(view);
+      service.registerType({
+        ...mockType,
+        id: 'external-type',
+        meta: { ...mockType.meta, metaFields: [] },
+      });
+      await service.cacheDataset(
+        { id: 'external::1', title: 'External', type: 'external-type' } as Dataset,
+        services,
+        false
+      );
+      expect(view.setMetaFields).toHaveBeenCalledWith([]);
+      expect(dataViews.saveToCache).toHaveBeenCalledWith('external::1', view);
+    });
+
+    test('leaves the meta fields of a type that names none as they are', async () => {
+      const view = { setMetaFields: jest.fn() };
+      const { dataViews, services } = buildDataViewServices(view);
+      service.registerType(mockType);
+      await service.cacheDataset(
+        { id: 'test::dataset', title: 'Test Dataset', type: mockType.id } as Dataset,
+        services,
+        false
+      );
+      expect(view.setMetaFields).not.toHaveBeenCalled();
+      expect(dataViews.saveToCache).toHaveBeenCalledWith('test::dataset', view);
+    });
+  });
+
   test('calling cacheDataset on index pattern does not cache it', async () => {
     service.registerType(indexPatternTypeConfig);
     const mockDataset = {
@@ -321,6 +390,32 @@ describe('DatasetService', () => {
       await service.cacheDataset(savedDataset, buildServices(dataViews), true, 'logs');
 
       expect(savedView).toHaveProperty('signalType', 'traces');
+    });
+
+    test("gives the saved view the meta fields the dataset's type names", async () => {
+      const savedView = buildSavedView(undefined, { setMetaFields: jest.fn() });
+      const dataViews = {
+        get: jest.fn().mockResolvedValue(savedView),
+        clearCache: jest.fn(),
+      };
+      service.registerType({ ...mockType, meta: { ...mockType.meta, metaFields: [] } });
+
+      await service.cacheDataset(savedDataset, buildServices(dataViews));
+
+      expect(savedView.setMetaFields).toHaveBeenCalledWith([]);
+      expect(indexPatterns.create).not.toHaveBeenCalled();
+    });
+
+    test('leaves the saved view meta fields alone when the type names none', async () => {
+      const savedView = buildSavedView(undefined, { setMetaFields: jest.fn() });
+      const dataViews = {
+        get: jest.fn().mockResolvedValue(savedView),
+        clearCache: jest.fn(),
+      };
+
+      await service.cacheDataset(savedDataset, buildServices(dataViews));
+
+      expect(savedView.setMetaFields).not.toHaveBeenCalled();
     });
 
     test('remembers datasets without a saved object and skips the lookup next time', async () => {
@@ -565,6 +660,56 @@ describe('DatasetService', () => {
     await service.saveDataset(mockDataset, servicesWithDataViews);
 
     expect(mockDataViews.createAndSave).not.toHaveBeenCalled();
+  });
+
+  describe('saveDataset fields', () => {
+    const fields = [{ name: 'Time', type: 'date', searchable: true, aggregatable: true }];
+    let mockDataViews: { createAndSave: jest.Mock };
+    let servicesWithDataViews: Partial<IDataPluginServices>;
+
+    beforeEach(() => {
+      mockDataViews = { createAndSave: jest.fn().mockResolvedValue({ id: 'saved-id' }) };
+      servicesWithDataViews = {
+        ...mockDataPluginServices,
+        data: { ...dataPluginMock.createStartContract(), dataViews: mockDataViews as any },
+      };
+    });
+
+    test('leaves the fields of OpenSearch index datasets to the server', async () => {
+      const indexType = { ...mockType, id: DEFAULT_DATA.SET_TYPES.INDEX, fetchFields: jest.fn() };
+      service.registerType(indexType);
+
+      await service.saveDataset(
+        { id: 'logs', title: 'logs-*', type: DEFAULT_DATA.SET_TYPES.INDEX } as Dataset,
+        servicesWithDataViews
+      );
+
+      expect(indexType.fetchFields).not.toHaveBeenCalled();
+      expect(mockDataViews.createAndSave).toHaveBeenCalledWith(
+        expect.objectContaining({ fields: {} }),
+        undefined,
+        false,
+        false
+      );
+    });
+
+    test('saves the fields that other dataset types provide', async () => {
+      const otherType = { ...mockType, fetchFields: jest.fn().mockResolvedValue(fields) };
+      service.registerType(otherType);
+
+      await service.saveDataset(
+        { id: 'metrics', title: 'metrics', type: otherType.id } as Dataset,
+        servicesWithDataViews
+      );
+
+      expect(otherType.fetchFields).toHaveBeenCalled();
+      expect(mockDataViews.createAndSave).toHaveBeenCalledWith(
+        expect.objectContaining({ fields }),
+        undefined,
+        false,
+        false
+      );
+    });
   });
 
   test('addRecentDataset adds a dataset', () => {

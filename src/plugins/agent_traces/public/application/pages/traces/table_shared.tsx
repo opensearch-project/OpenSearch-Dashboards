@@ -15,7 +15,6 @@ import { FormattedMessage } from '@osd/i18n/react';
 import { i18n } from '@osd/i18n';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import moment from 'moment-timezone';
 import { useTabResults } from '../../utils/hooks/use_tab_results';
 import { useDatasetContext } from '../../context/dataset_context/dataset_context';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
@@ -38,12 +37,15 @@ import { getDocViewsRegistry } from '../../legacy/discover/opensearch_dashboards
 import { DocViewFilterFn, OpenSearchSearchHit } from '../../../types/doc_views_types';
 import { useChangeQueryEditor } from '../../hooks';
 import { traceHitToAgentSpan, unflattenSource } from './hooks/span_transforms';
-import { BaseRow, spanToRow, formatTimestamp } from './hooks/tree_utils';
+import { BaseRow, spanToRow } from './hooks/tree_utils';
+import { getTimestampFormatters } from './hooks/timestamp_formatters';
 import { TraceHit } from './trace_details/traces/ppl_to_trace_hits';
 import { selectIsLoading } from '../../utils/state_management/selectors/query_editor/query_editor';
 import { RootState } from '../../utils/state_management/store';
 import { useTraceMetricsContext } from './hooks/use_trace_metrics';
 import { isMarkedAiRoot } from '../../utils/ai_root';
+import { PartialResultIcon, hasPartialResult } from '../../../../../explore/public';
+import type { QueryWarning } from '../../../../../explore/public';
 
 /** Maps UI column field names to PPL index field names */
 export const PPL_SORT_FIELDS: Record<string, string> = {
@@ -266,13 +268,12 @@ export const useDataTableCore = ({ defaultColumns }: DataTableCoreOptions) => {
   const docViewsRegistry = useMemo(() => getDocViewsRegistry(), []);
   const sampleSize = uiSettings.get(SAMPLE_SIZE_SETTING);
 
-  const timezone = useMemo(() => {
-    const tz = uiSettings?.get('dateFormat:tz');
-    if (tz && tz !== 'Browser') return tz;
-    return moment.tz.guess() || moment().format('Z');
-  }, [uiSettings]);
-
-  const formatTs = useCallback((ts: string) => formatTimestamp(ts, timezone), [timezone]);
+  // Rows keep full precision (the flyout reads them); only the Time column
+  // uses the list format, through the expansion context.
+  const { formatTs, formatListTs } = useMemo(
+    () => getTimestampFormatters(uiSettings),
+    [uiSettings]
+  );
 
   // Initialize columns to defaults on mount if they don't contain any
   // agent traces virtual columns (e.g., first visit or migrating from old EuiTable columns).
@@ -341,6 +342,7 @@ export const useDataTableCore = ({ defaultColumns }: DataTableCoreOptions) => {
     isInitialized,
     traceMetrics,
     formatTs,
+    formatListTs,
     sortOrder,
     handleSortChange,
     displayedColumns,
@@ -361,9 +363,11 @@ interface DataTableInfoBarProps {
   hitsCount: number;
   totalCount: number;
   elapsedMs: number | undefined;
-  entityName: 'span' | 'trace' | 'session';
+  entityName: 'span' | 'trace' | 'agentRun' | 'session';
   wrapCellText: boolean;
   onWrapCellTextChange: (v: boolean) => void;
+  /** Partial-result warnings of the query behind the rows. */
+  warnings?: QueryWarning[];
 }
 
 interface InfoBarCountProps {
@@ -431,6 +435,36 @@ const TraceCountMessage: React.FC<InfoBarCountProps> = ({
     />
   );
 
+/** Traces table rows when parallel agents make them outnumber the traces. */
+const AgentRunCountMessage: React.FC<InfoBarCountProps> = ({
+  hasHead,
+  hitsCount,
+  totalCount,
+  elapsedMs,
+}) =>
+  hasHead ? (
+    <FormattedMessage
+      id="agentTraces.tracesDataTable.showingAgentRunsHeadOnly"
+      defaultMessage="{count} {hitsCount, plural, one {agent run} other {agent runs}} in {elapsed} ms"
+      values={{
+        count: <strong>{hitsCount.toLocaleString()}</strong>,
+        hitsCount,
+        elapsed: <strong>{elapsedMs != null ? elapsedMs.toLocaleString() : '—'}</strong>,
+      }}
+    />
+  ) : (
+    <FormattedMessage
+      id="agentTraces.tracesDataTable.showingAgentRuns"
+      defaultMessage="{count} of {total} {totalCount, plural, one {agent run} other {agent runs}} in {elapsed} ms"
+      values={{
+        count: <strong>{hitsCount.toLocaleString()}</strong>,
+        total: <strong>{totalCount.toLocaleString()}</strong>,
+        totalCount,
+        elapsed: <strong>{elapsedMs != null ? elapsedMs.toLocaleString() : '—'}</strong>,
+      }}
+    />
+  );
+
 const SessionCountMessage: React.FC<InfoBarCountProps> = ({ hitsCount, totalCount, elapsedMs }) =>
   totalCount > hitsCount ? (
     <FormattedMessage
@@ -462,13 +496,16 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
   entityName,
   wrapCellText,
   onWrapCellTextChange,
+  warnings,
 }) => {
   const CountMessage =
     entityName === 'span'
       ? SpanCountMessage
       : entityName === 'session'
         ? SessionCountMessage
-        : TraceCountMessage;
+        : entityName === 'agentRun'
+          ? AgentRunCountMessage
+          : TraceCountMessage;
 
   return (
     <EuiFlexGroup
@@ -478,14 +515,23 @@ export const DataTableInfoBar: React.FC<DataTableInfoBarProps> = ({
       gutterSize="m"
     >
       <EuiFlexItem grow={false}>
-        <EuiText size="s">
-          <CountMessage
-            hasHead={hasHead}
-            hitsCount={hitsCount}
-            totalCount={totalCount}
-            elapsedMs={elapsedMs}
-          />
-        </EuiText>
+        <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+          <EuiFlexItem grow={false}>
+            <EuiText size="s">
+              <CountMessage
+                hasHead={hasHead}
+                hitsCount={hitsCount}
+                totalCount={totalCount}
+                elapsedMs={elapsedMs}
+              />
+            </EuiText>
+          </EuiFlexItem>
+          {hasPartialResult(warnings) && (
+            <EuiFlexItem grow={false}>
+              <PartialResultIcon warnings={warnings} />
+            </EuiFlexItem>
+          )}
+        </EuiFlexGroup>
       </EuiFlexItem>
       <EuiFlexItem grow={false}>
         <EuiSwitch

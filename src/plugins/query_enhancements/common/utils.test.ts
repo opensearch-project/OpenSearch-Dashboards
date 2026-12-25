@@ -328,6 +328,25 @@ describe('isPPLSearchQuery', () => {
     query.query = 'search source = test | stats count';
     expect(isPPLSearchQuery(query)).toBe(true);
   });
+
+  it.each([
+    'index=test | head 1',
+    "search level='ERROR' source=test | head 1",
+    '/* note */ source=test',
+    '\n  source = test',
+  ])('should return true for other forms of the search command: %s', (text) => {
+    expect(isPPLSearchQuery({ language: 'PPL', query: text })).toBe(true);
+  });
+
+  it.each([
+    'multisearch [search source=a] [search source=b]',
+    'union a, b',
+    'describe test',
+    '| where a = 1',
+    "search level='source=x'",
+  ])('should return false for queries that do not open with a search command: %s', (text) => {
+    expect(isPPLSearchQuery({ language: 'PPL', query: text })).toBe(false);
+  });
 });
 
 describe('fetch', () => {
@@ -355,5 +374,21 @@ describe('fetch', () => {
     fetch(context, query).subscribe();
 
     expect(JSON.parse(context.http.fetch.mock.calls[0][0].body)).not.toHaveProperty('options');
+  });
+
+  it('forwards fetchSize when the context has one', () => {
+    const context = createContext({ fetchSize: 1000 });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body).fetchSize).toBe(1000);
+  });
+
+  it('omits fetchSize when the context has none', () => {
+    const context = createContext({ timeRange: { from: 'now-1h', to: 'now' } });
+
+    fetch(context, query).subscribe();
+
+    expect(JSON.parse(context.http.fetch.mock.calls[0][0].body)).not.toHaveProperty('fetchSize');
   });
 });

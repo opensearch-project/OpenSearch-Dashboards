@@ -78,6 +78,11 @@ describe('canAppendDefaultSort', () => {
     'rename a as b',
     'chart count() over a',
     'timechart span=1h count()',
+    // pivots that drop the dataset time field, matching the interceptor
+    'transpose',
+    'xyseries a b in ("x") c',
+    'timechart span=1h count() | timewrap 1d',
+    'patterns message mode=aggregation',
   ])('declines when the query contains | %s', (cmd) => {
     expect(canAppendDefaultSort(`source=logs | ${cmd}`)).toBe(false);
   });
@@ -93,6 +98,31 @@ describe('canAppendDefaultSort', () => {
   it('is not fooled by a command name inside a bracketed subquery', () => {
     expect(canAppendDefaultSort('source=logs | where a in [ source=o | stats count() ]')).toBe(
       true
+    );
+  });
+
+  it('masks a multi-line bracketed subquery', () => {
+    expect(canAppendDefaultSort('source=logs | where a in [\n source=o | stats count()\n]')).toBe(
+      true
+    );
+  });
+
+  // A patterns without mode= follows the cluster default; unknown skips the sort, since the
+  // command may aggregate away the time field.
+  it.each([
+    ['label', true],
+    ['aggregation', false],
+    [undefined, false],
+  ] as const)('for a patterns without mode= with cluster default %s, allows: %s', (mode, ok) => {
+    expect(canAppendDefaultSort('source=logs | patterns message', mode)).toBe(ok);
+  });
+
+  it('lets an explicit patterns mode win over the cluster default', () => {
+    expect(canAppendDefaultSort('source=logs | patterns message mode=label', 'aggregation')).toBe(
+      true
+    );
+    expect(canAppendDefaultSort('source=logs | patterns message mode=aggregation', 'label')).toBe(
+      false
     );
   });
 });
@@ -147,5 +177,49 @@ describe('enrichStreamingQuery', () => {
       timeRange: RANGE,
     });
     expect(out.indexOf('WHERE')).toBeLessThan(out.indexOf('rex'));
+  });
+
+  it('filters each multisearch subsearch and adds no sort, as the interceptor does', () => {
+    const out = enrichStreamingQuery({
+      queryString: 'multisearch [search source=a | head 5] [search source=b]',
+      timeFieldName: '@timestamp',
+      timeRange: RANGE,
+    });
+    const where = buildTimeFilterWhereClause('@timestamp', RANGE);
+    expect(out).toBe(
+      `multisearch [search source=a | ${where} | head 5] [search source=b | ${where}]`
+    );
+  });
+
+  it('leaves describe and show untouched, as the interceptor does', () => {
+    for (const queryString of ['describe logs', 'show datasources']) {
+      expect(
+        enrichStreamingQuery({ queryString, timeFieldName: '@timestamp', timeRange: RANGE })
+      ).toBe(queryString);
+    }
+  });
+
+  it('does not split on a pipe inside a string literal', () => {
+    const out = enrichStreamingQuery({
+      queryString: "source=logs | where msg = 'a|b'",
+      timeFieldName: '@timestamp',
+      timeRange: RANGE,
+      skipDefaultSort: true,
+    });
+    expect(out).toBe(
+      `source=logs | ${buildTimeFilterWhereClause('@timestamp', RANGE)} | where msg = 'a|b'`
+    );
+  });
+});
+
+describe('enrichStreamingQuery with a patterns command', () => {
+  it('passes the cluster default patterns mode to the sort decision', () => {
+    const base = { queryString: 'source=logs | patterns message', timeFieldName: '@timestamp' };
+    expect(enrichStreamingQuery({ ...base, patternsDefaultMode: 'label' })).toBe(
+      'source=logs | patterns message | sort - `@timestamp`'
+    );
+    expect(enrichStreamingQuery({ ...base, patternsDefaultMode: 'aggregation' })).toBe(
+      'source=logs | patterns message'
+    );
   });
 });

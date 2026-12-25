@@ -90,6 +90,52 @@ describe('hits counter', () => {
     expect(hits.text()).toBe(props.hits?.toString());
   });
 
+  it('renders the non-time-series badge when isNonTimeSeries is true', () => {
+    component = mountWithIntl(<HitsCounter {...props} isNonTimeSeries={true} />);
+    const badge = findTestSubject(component, 'exploreNonTimeSeriesBadge').hostNodes();
+    expect(badge.length).toBeGreaterThan(0);
+    expect(badge.first().hasClass('dscResultCount__nonTimeSeries')).toBe(true);
+    expect(badge.text()).toBe('Querying non-time-series data');
+  });
+
+  it('does not render the non-time-series badge by default', () => {
+    component = mountWithIntl(<HitsCounter {...props} />);
+    expect(findTestSubject(component, 'exploreNonTimeSeriesBadge').length).toBe(0);
+  });
+
+  it('renders a Partial badge when the result is partial', () => {
+    component = mountWithIntl(
+      <HitsCounter
+        {...props}
+        warnings={[
+          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4 shards failed.' },
+        ]}
+      />
+    );
+    const badge = findTestSubject(component, 'explorePartialResultBadge').hostNodes();
+    expect(badge.length).toBeGreaterThan(0);
+    expect(badge.text()).toBe('Partial');
+  });
+
+  it('renders only the warning icon, with no badge, when asked to (Traces)', () => {
+    component = mountWithIntl(
+      <HitsCounter
+        {...props}
+        partialAsIcon
+        warnings={[
+          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4 shards failed.' },
+        ]}
+      />
+    );
+    expect(findTestSubject(component, 'explorePartialResultIcon').hostNodes().length).toBe(1);
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+  });
+
+  it('does not render the Partial badge by default', () => {
+    component = mountWithIntl(<HitsCounter {...props} />);
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+  });
+
   it('renders a sub-second duration in milliseconds', () => {
     component = mountWithIntl(<HitsCounter {...props} />);
     const elapsedMs = findTestSubject(component, 'discoverQueryElapsedMs');

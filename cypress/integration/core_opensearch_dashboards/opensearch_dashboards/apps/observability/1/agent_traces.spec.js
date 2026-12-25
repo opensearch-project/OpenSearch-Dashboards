@@ -204,6 +204,158 @@ const agentTracesTestSuite = () => {
       );
     });
 
+    describe('query builder', () => {
+      // The scope and root controls are dropdowns: open one, then pick its option.
+      const pickScope = (id, suffix = '') => {
+        cy.getElementByTestId(`pplBuilderScopeButton${suffix}`).click();
+        cy.getElementByTestId(`pplBuilderScope${suffix}-${id}`).should('be.visible').click();
+      };
+      const pickRoots = (only) => {
+        cy.getElementByTestId('pplBuilderStructuralButton').click();
+        cy.getElementByTestId(
+          only ? 'pplBuilderStructuralToggle' : 'pplBuilderStructuralToggleOff'
+        ).click();
+      };
+
+      const switchToBuilder = () => {
+        cy.getElementByTestId('pplBuilderModeToggle-builder').should('not.be.disabled').click();
+        cy.getElementByTestId('pplBuilder').should('be.visible');
+      };
+
+      it('toggles between Code and Builder', () => {
+        selectDatasetAndWaitForData();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+
+        switchToBuilder();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        cy.getElementByTestId('agentTracesQueryPanelEditor').should('be.visible');
+        cy.getElementByTestId('pplBuilder').should('not.exist');
+      });
+
+      // Monaco draws spaces as dots, so match the text with them folded out.
+      const expectEditorToContain = (expected) =>
+        cy
+          .getElementByTestId('agentTracesQueryPanelEditor')
+          .find('.view-line')
+          .should(($lines) => {
+            const text = Cypress.$.makeArray($lines)
+              .map((line) => Cypress.$(line).text())
+              .join(' ')
+              .replace(/[·•∙⋅・\s]+/g, ' ');
+            expect(text).to.include(expected);
+          });
+
+      it('has an AI operation dropdown and a Span kind dropdown that combine', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderScope').should('contain.text', 'AI operation');
+        cy.getElementByTestId('pplBuilderScopeSecond').should('contain.text', 'Span kind');
+        pickScope('client', 'Second');
+        pickRoots(true);
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        expectEditorToContain("`kind` = 'SPAN_KIND_CLIENT'");
+        expectEditorToContain("`parentSpanId` = ''");
+      });
+
+      it('has Failed tool calls set the Tool operation and add an error status', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-failedToolCalls').click();
+        cy.get('body').type('{esc}');
+        // The operation is the Tool button of the row, and the status is the one filter left.
+        cy.getElementByTestId('pplBuilderScopeButton').should('contain.text', 'Tool');
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        expectEditorToContain('execute_tool');
+        expectEditorToContain('`status.code` = 2');
+      });
+
+      it('shows Rate limited off, naming the field it needs, when the data has no HTTP status', () => {
+        // This data has no HTTP status field, so the filter cannot be written: it is offered off,
+        // with the reason, and picking it adds nothing and leaves the Span kind row alone.
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderQuickFilters').click();
+        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').should(
+          'have.attr',
+          'aria-disabled',
+          'true'
+        );
+        cy.getElementByTestId('pplBuilderQuickFilterOption-rateLimited').click({ force: true });
+        cy.get('body').type('{esc}');
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+        cy.getElementByTestId('pplBuilderScopeButtonSecond').should('contain.text', 'All');
+      });
+
+      it('scopes to agent spans and offers token metrics', () => {
+        selectDatasetAndWaitForData();
+        switchToBuilder();
+        pickScope('agent');
+        cy.getElementByTestId('pplBuilderFilterChip-0').should('not.exist');
+
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-inputTokens')
+          .should('be.visible')
+          .click();
+        cy.getElementByTestId('pplBuilderAddGroupBy').click();
+        cy.getElementByTestId('pplBuilderFieldOption-attributes.gen_ai.request.model')
+          .should('be.visible')
+          .click();
+        cy.get('body').type('{esc}');
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+
+        cy.getElementByTestId('agentTracesTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Visualization');
+        // The builder wrote the query it shows, and a chart came back for it.
+        cy.getElementByTestId('pplBuilderModeToggle-code').click();
+        // Monaco draws spaces as dots, so match the text with them folded out.
+        cy.getElementByTestId('agentTracesQueryPanelEditor')
+          .find('.view-line')
+          .should(($lines) => {
+            const text = Cypress.$.makeArray($lines)
+              .map((line) => Cypress.$(line).text())
+              .join(' ')
+              .replace(/[·•∙⋅・\s]+/g, ' ');
+            expect(text).to.include(
+              '| stats sum(attributes.gen_ai.usage.input_tokens) by attributes.gen_ai.request.model'
+            );
+          });
+        cy.get('.agentTracesVisContainer canvas', { timeout: 15000 }).should('exist');
+      });
+
+      it('keeps the metrics bar and shows the Visualization tab for an aggregation', () => {
+        selectDatasetAndWaitForData();
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
+
+        switchToBuilder();
+        cy.getElementByTestId('pplBuilderAddAggregation').click();
+        cy.getElementByTestId('pplBuilderAddAggregationOption-count').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderAgg-0').should('be.visible');
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+
+        cy.getElementByTestId('agentTracesTabs')
+          .find('.euiTab-isSelected .euiTab__content')
+          .should('contain.text', 'Visualization');
+        // The metrics bar still describes the spans the aggregation is over.
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
+
+        // The run folded the builder to its summary: open it, then drop the aggregation, which
+        // brings the traces list back.
+        cy.getElementByTestId('pplBuilderCollapsed').should('be.visible').click();
+        cy.getElementByTestId('pplBuilderRemoveAgg-0').click();
+        cy.updateTopNav({ log: false });
+        cy.osd.waitForLoader(true);
+        cy.getElementByTestId('agentTracesMetricsTotalTraces').should('be.visible');
+      });
+    });
+
     it('should switch to Visualization tab and render chart with stats query', () => {
       selectDatasetAndWaitForData();
       enterStatsQueryAndRunIt();

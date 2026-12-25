@@ -8,6 +8,7 @@ import {
   EuiButtonIcon,
   EuiFlexGroup,
   EuiFlexItem,
+  EuiIconTip,
   EuiLink,
   EuiStat,
   EuiText,
@@ -15,6 +16,7 @@ import {
   EuiToolTip,
 } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
+import { PartialResultIcon, hasPartialResult } from '../../../../../explore/public';
 import { TraceMetrics } from './hooks/use_trace_metrics';
 import { formatDuration } from './hooks/span_transforms';
 import './trace_metrics_bar.scss';
@@ -61,6 +63,11 @@ export const TraceMetricsBar: React.FC<TraceMetricsBarProps> = ({ metrics, onErr
             />
           </EuiToolTip>
         </EuiFlexItem>
+        {hasPartialResult(metrics?.warnings) && (
+          <EuiFlexItem grow={false} className="agentTracesMetrics__partial">
+            <PartialResultIcon warnings={metrics?.warnings} />
+          </EuiFlexItem>
+        )}
         {showMetrics ? (
           <EuiFlexItem grow className="agentTracesMetrics__content">
             <EuiFlexGroup gutterSize="xl" alignItems="flexStart" responsive={false} wrap>
@@ -163,6 +170,25 @@ export const TraceMetricsBar: React.FC<TraceMetricsBarProps> = ({ metrics, onErr
                       {i18n.translate('agentTraces.metricsBar.totalTokens', {
                         defaultMessage: 'Total Tokens',
                       })}
+                      {metrics?.countsMayIncludeDuplicates && (
+                        <>
+                          {' '}
+                          <EuiIconTip
+                            type="alert"
+                            color="warning"
+                            size="s"
+                            aria-label={i18n.translate(
+                              'agentTraces.metricsBar.mayIncludeDuplicatesLabel',
+                              { defaultMessage: 'Tokens may count a few agent runs twice' }
+                            )}
+                            content={i18n.translate('agentTraces.metricsBar.mayIncludeDuplicates', {
+                              defaultMessage:
+                                'Too many agent runs to check them all for duplicates, so agent runs, tokens and latency may count a few runs twice. Trace counts are exact.',
+                            })}
+                            iconProps={{ 'data-test-subj': 'agentTracesMetricsDuplicatesNotice' }}
+                          />
+                        </>
+                      )}
                     </EuiTextColor>
                   }
                   titleSize="s"

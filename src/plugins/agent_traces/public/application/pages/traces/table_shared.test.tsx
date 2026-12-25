@@ -270,6 +270,38 @@ describe('table_shared', () => {
       onWrapCellTextChange: jest.fn(),
     };
 
+    it('shows only the warning icon, no banner or chip, for a partial result', () => {
+      render(
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTableInfoBar
+            {...defaultProps}
+            warnings={[
+              {
+                type: 'PARTIAL_RESULT',
+                message: 'Results are partial: 1 of 4 shards did not return data.',
+                detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+              },
+            ]}
+          />
+        </IntlProvider>
+      );
+      expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
+      expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('explorePartialResultBadge')).not.toBeInTheDocument();
+    });
+
+    it('shows no warning or badge without warnings', () => {
+      render(
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTableInfoBar {...defaultProps} />
+        </IntlProvider>
+      );
+      expect(screen.queryByTestId('queryWarningsCallout')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('explorePartialResultBadge')).not.toBeInTheDocument();
+    });
+
     it('renders count with total for spans', () => {
       render(
         // @ts-expect-error TS2769 TODO(ts-error): fixme
@@ -302,6 +334,16 @@ describe('table_shared', () => {
         </IntlProvider>
       );
       expect(screen.getByText('50')).toBeInTheDocument();
+    });
+
+    it('counts agent runs when they outnumber traces', () => {
+      render(
+        // @ts-expect-error TS2769 TODO(ts-error): fixme
+        <IntlProvider locale="en">
+          <DataTableInfoBar {...defaultProps} entityName="agentRun" />
+        </IntlProvider>
+      );
+      expect(screen.getByText(/agent runs in/)).toBeInTheDocument();
     });
 
     it('renders em dash when elapsedMs is undefined', () => {

@@ -7,10 +7,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { i18n } from '@osd/i18n';
 import { EuiButtonIcon, EuiIcon, EuiToolTip } from '@elastic/eui';
-import { BuilderAction, compileWhereFilter } from './build_ppl';
+import { BuilderAction } from './build_ppl';
 import { WhereFilter, WhereOperator } from './types';
 import { OPERATOR_DEF_MAP, operatorArity, operatorsForFieldType } from './where_operators';
 import { SearchPopoverMenu, SearchMenuOption } from './search_popover_menu';
+import { QuickFilterChip, QuickFilterChipProps } from './quick_filter_chip';
+import {
+  defaultFilterOperatorFor,
+  filterOperatorsFor,
+  useVisualBuilder,
+} from './visual_builder_language';
+import { useDurationFields, useFieldLabel } from './field_labels';
+import { formatNanosAsDuration, parseDurationToNanos } from './duration_units';
 import {
   ControlGroup,
   GhostAddButton,
@@ -22,9 +30,29 @@ interface WhereRowProps {
   filters: WhereFilter[];
   fieldNames: string[];
   getFieldType: (field: string) => string | undefined;
+  /** True for a field only the source's `getFields` lists, with no type: any operator applies. */
+  isUntypedSourceField?: (field: string) => boolean;
   getValues: (field: string, searchTerm?: string) => Promise<string[]>;
   dispatch: React.Dispatch<BuilderAction>;
+  /** Filters another control already shows (a profile's scope); they get no chip. */
+  isHidden?: (filter: WhereFilter) => boolean;
+  /** The page offers quick filters, which the empty hint then points to. */
+  hasQuickFilters?: boolean;
+  /** The quick filters that are on, as one chip each, ahead of the filters that were added. */
+  quickChips?: QuickFilterChipProps[];
 }
+
+const NOT_FROM_SOURCE = () => false;
+
+/**
+ * The type operators are offered for: the field's own, any for an untyped source field, and
+ * string's otherwise (as for a field not picked yet).
+ */
+const operatorFieldType = (
+  field: string,
+  fieldType: string | undefined,
+  isUntypedSourceField: (field: string) => boolean
+): string | undefined => fieldType || (field && isUntypedSourceField(field) ? undefined : 'string');
 
 const fieldSuggestsValues = (fieldType?: string): boolean => !fieldType || fieldType === 'string';
 
@@ -69,21 +97,26 @@ const AddFilterMenu: React.FC<{
 }> = ({ fieldNames, onPick, anchor }) => {
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const fieldLabel = useFieldLabel();
   const options: SearchMenuOption[] = useMemo(
     () =>
       fieldNames.map((field) => ({
         key: field,
-        label: field,
+        label: fieldLabel(field),
+        // A plain name keeps the field's path next to it, and search matches either.
+        description: fieldLabel(field) !== field ? field : undefined,
+        filterText: fieldLabel(field) !== field ? `${fieldLabel(field)} ${field}` : undefined,
         onSelect: () => onPickRef.current(field),
         dataTestSubj: `pplBuilderFilterFieldOption-${field}`,
       })),
-    [fieldNames]
+    [fieldNames, fieldLabel]
   );
   return (
     <SearchPopoverMenu
       options={options}
       rankByQuery
       allowCreate={{ onCreate: onPick, dataTestSubj: 'pplBuilderFilterFieldOptionCreate' }}
+      title={i18n.translate('explore.pplBuilder.filterFieldTitle', { defaultMessage: 'Field' })}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterFieldSearch', {
         defaultMessage: 'Filter on field…',
       })}
@@ -99,11 +132,16 @@ const AddFilterMenu: React.FC<{
 const OperatorPopover: React.FC<{
   filter: WhereFilter;
   index: number;
-  fieldType?: string;
+  /** The type to offer operators for (see operatorFieldType); undefined offers them all. */
+  operatorType?: string;
   onChange: (operator: WhereOperator) => void;
-}> = ({ filter, index, fieldType, onChange }) => {
+}> = ({ filter, index, operatorType, onChange }) => {
+  const language = useVisualBuilder();
   const current = OPERATOR_DEF_MAP[filter.operator];
-  const options: SearchMenuOption[] = operatorsForFieldType(fieldType).map((def) => ({
+  const options: SearchMenuOption[] = operatorsForFieldType(
+    operatorType,
+    filterOperatorsFor(language)
+  ).map((def) => ({
     key: def.value,
     label: def.label,
     filterText: `${def.label} ${def.shortLabel}`,
@@ -115,6 +153,7 @@ const OperatorPopover: React.FC<{
     <SearchPopoverMenu
       options={options}
       checkable
+      multiSelect={false}
       searchPlaceholder={i18n.translate('explore.pplBuilder.filterOperatorSearch', {
         defaultMessage: 'Operator…',
       })}
@@ -151,6 +190,8 @@ const ChipValuePopover: React.FC<{
 }> = ({ field, values, multi, index, suggest, getValues, onChange }) => {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const lastTerm = useRef<string | undefined>();
 
   const liveRef = useRef(true);
   // Monotonic request id so a slow earlier fetch can't overwrite a later one.
@@ -174,9 +215,19 @@ const ChipValuePopover: React.FC<{
       apply();
       setLoading(false);
     };
+    lastTerm.current = searchTerm;
     getValues(field, searchTerm).then(
-      (vals) => settle(() => setSuggestions(vals)),
-      () => settle(() => setSuggestions([]))
+      (vals) =>
+        settle(() => {
+          setSuggestions(vals);
+          setFailed(false);
+        }),
+      // A failure is said as one, not shown as a field with no values; a typed value still works.
+      () =>
+        settle(() => {
+          setSuggestions([]);
+          setFailed(true);
+        })
     );
   };
 
@@ -222,6 +273,19 @@ const ChipValuePopover: React.FC<{
       checkable={multi}
       keepOpenOnSelect={multi}
       loading={loading}
+      error={
+        failed
+          ? {
+              message: i18n.translate('explore.pplBuilder.valuesLoadFailed', {
+                defaultMessage: "Couldn't load values.",
+              }),
+              retryLabel: i18n.translate('explore.pplBuilder.valuesRetry', {
+                defaultMessage: 'Retry',
+              }),
+              onRetry: () => loadSuggestions(lastTerm.current),
+            }
+          : undefined
+      }
       rankByQuery
       onOpen={() => loadSuggestions()}
       onSearchChange={(searchTerm) => loadSuggestions(searchTerm)}
@@ -280,6 +344,113 @@ const ChipTextInput: React.FC<{
   />
 );
 
+// `a, b` as values, and back. A value can't contain a comma here.
+const parseValueList = (text: string): string[] =>
+  text
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => value !== '');
+
+/**
+ * Several typed values, comma-separated, for a source that can't suggest values. Keeps the text as
+ * typed (a trailing comma or space would be lost going through the values), and takes the values
+ * again when they change from outside, e.g. a reset on a field change.
+ */
+const ChipListInput: React.FC<{
+  values: string[];
+  ariaLabel: string;
+  onChange: (values: string[]) => void;
+  dataTestSubj: string;
+}> = ({ values, ariaLabel, onChange, dataTestSubj }) => {
+  const [text, setText] = useState(() => values.join(', '));
+  const joined = values.join('\u0000');
+  useEffect(() => {
+    if (parseValueList(text).join('\u0000') !== joined) setText(values.join(', '));
+    // Only an outside change to the values should reset the text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined]);
+  return (
+    <ChipTextInput
+      value={text}
+      placeholder={i18n.translate('explore.pplBuilder.filterValuesListPlaceholder', {
+        defaultMessage: 'value, value',
+      })}
+      ariaLabel={ariaLabel}
+      onChange={(next) => {
+        setText(next);
+        onChange(parseValueList(next));
+      }}
+      dataTestSubj={dataTestSubj}
+    />
+  );
+};
+
+/**
+ * A duration bound: shown as people say it (`1s`, `250ms`), kept as nanoseconds. Takes the text
+ * when it is committed (blur or Enter), so a half-typed `2` isn't read as two milliseconds.
+ */
+const DurationBoundInput: React.FC<{
+  nanos: string;
+  placeholder: string;
+  ariaLabel: string;
+  onChange: (nanos: string) => void;
+  dataTestSubj: string;
+}> = ({ nanos, placeholder, ariaLabel, onChange, dataTestSubj }) => {
+  const [text, setText] = useState(() => formatNanosAsDuration(nanos));
+  const [invalid, setInvalid] = useState(false);
+  // Takes the value again when it changes from outside, e.g. a reset on a field change.
+  useEffect(() => {
+    setText(formatNanosAsDuration(nanos));
+    setInvalid(false);
+  }, [nanos]);
+
+  const commit = () => {
+    // Text the person did not change is not read back: it shows a rounded value (1234567 as
+    // 1.235ms), so tabbing through a filter that came from Code would rewrite it.
+    if (text === formatNanosAsDuration(nanos)) {
+      setInvalid(false);
+      return;
+    }
+    if (text.trim() === '') {
+      setInvalid(false);
+      if (nanos !== '') onChange('');
+      return;
+    }
+    const parsed = parseDurationToNanos(text);
+    if (parsed === null) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setText(formatNanosAsDuration(parsed));
+    if (parsed !== nanos) onChange(parsed);
+  };
+
+  return (
+    <input
+      className="plqWhereChip__range"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+      }}
+      style={{ width: inputWidth(text || placeholder, 12, 32, 400, CHIP_MONO_FONT) }}
+      aria-label={ariaLabel}
+      aria-invalid={invalid}
+      title={
+        invalid
+          ? i18n.translate('explore.pplBuilder.durationInvalid', {
+              defaultMessage: 'Enter a duration such as 250ms, 2s or 1.5m',
+            })
+          : undefined
+      }
+      data-test-subj={dataTestSubj}
+    />
+  );
+};
+
 const ChipValues: React.FC<{
   filter: WhereFilter;
   index: number;
@@ -288,12 +459,47 @@ const ChipValues: React.FC<{
   onChange: (values: string[]) => void;
 }> = ({ filter, index, fieldType, getValues, onChange }) => {
   const arity = operatorArity(filter.operator);
+  const durationFields = useDurationFields();
+  // A source that can't suggest values gets text boxes, not a dropdown that only says "Type a value".
+  const typedOnly = useVisualBuilder().valueSuggestions === false;
 
   if (arity === 'none') return null;
 
   const numeric = fieldType === 'number';
 
   const inputMode = numeric ? 'numeric' : 'text';
+
+  if (arity === 'range' && durationFields.has(filter.field)) {
+    return (
+      <>
+        <DurationBoundInput
+          nanos={filter.values[0] ?? ''}
+          placeholder={i18n.translate('explore.pplBuilder.durationFrom', {
+            defaultMessage: 'no minimum',
+          })}
+          ariaLabel={i18n.translate('explore.pplBuilder.durationFromValue', {
+            defaultMessage: 'From value, such as 250ms',
+          })}
+          onChange={(v) => onChange([v, filter.values[1] ?? ''])}
+          dataTestSubj={`pplBuilderFilterRangeFrom-${index}`}
+        />
+        <span className="plqWhereChip__nat">
+          {i18n.translate('explore.pplBuilder.filterAnd', { defaultMessage: 'and' })}
+        </span>
+        <DurationBoundInput
+          nanos={filter.values[1] ?? ''}
+          placeholder={i18n.translate('explore.pplBuilder.durationTo', {
+            defaultMessage: 'no limit',
+          })}
+          ariaLabel={i18n.translate('explore.pplBuilder.durationToValue', {
+            defaultMessage: 'To value, such as 2s',
+          })}
+          onChange={(v) => onChange([filter.values[0] ?? '', v])}
+          dataTestSubj={`pplBuilderFilterRangeTo-${index}`}
+        />
+      </>
+    );
+  }
 
   if (arity === 'range') {
     return (
@@ -325,13 +531,32 @@ const ChipValues: React.FC<{
     );
   }
 
-  if (arity === 'one' && !fieldSuggestsValues(fieldType)) {
+  if (arity === 'many' && typedOnly) {
+    return (
+      <ChipListInput
+        values={filter.values}
+        ariaLabel={valueForLabel(filter.field)}
+        onChange={onChange}
+        dataTestSubj={`pplBuilderFilterValues-${index}`}
+      />
+    );
+  }
+
+  // A pattern is typed: a suggested value is text, and would go in as a regex unescaped.
+  const isPattern = filter.operator === 'matches';
+  if (arity === 'one' && (typedOnly || isPattern || !fieldSuggestsValues(fieldType))) {
     return (
       <ChipTextInput
         value={filter.values[0] ?? ''}
-        placeholder={i18n.translate('explore.pplBuilder.filterValuePlaceholder', {
-          defaultMessage: 'value',
-        })}
+        placeholder={
+          isPattern
+            ? i18n.translate('explore.pplBuilder.filterPatternPlaceholder', {
+                defaultMessage: 'pattern',
+              })
+            : i18n.translate('explore.pplBuilder.filterValuePlaceholder', {
+                defaultMessage: 'value',
+              })
+        }
         ariaLabel={valueForLabel(filter.field)}
         inputMode={inputMode}
         onChange={(v) => onChange([v])}
@@ -356,31 +581,146 @@ const ChipValues: React.FC<{
   );
 };
 
+/** A condition as short text for a read-only chip: "≥ 17", "in Error, Fatal +2". */
+const conditionText = (operator: WhereOperator, values: string[]): string => {
+  if (operator === 'is_between' || operator === 'is_not_between') {
+    const [from = '', to = ''] = values;
+    const range = from && to ? `${from} – ${to}` : from ? `≥ ${from}` : `< ${to}`;
+    return operator === 'is_not_between' ? `not ${range}` : range;
+  }
+  const shown = values.slice(0, 2).join(', ');
+  const more = values.length > 2 ? ` +${values.length - 2}` : '';
+  return `${OPERATOR_DEF_MAP[operator].shortLabel} ${shown}${more}`.trim();
+};
+
+/**
+ * A filter that any one of several conditions on different fields satisfies (a level by its text
+ * or by its number). It is shown whole and can be removed; to change it, use Code.
+ */
+const OrChip: React.FC<{
+  filter: WhereFilter;
+  index: number;
+  tooltip: string;
+  dispatch: React.Dispatch<BuilderAction>;
+}> = ({ filter, index, tooltip, dispatch }) => {
+  const fieldLabel = useFieldLabel();
+  // Two names for one signal (the HTTP status under its old and new name) read the same, so they
+  // are one entry saying so, as in a filter on alternate names, not the same text twice.
+  const conditions = [filter, ...(filter.orWith ?? [])].reduce<
+    Array<{ key: string; label: string; count: number; operator: WhereOperator; values: string[] }>
+  >((groups, condition) => {
+    const label = fieldLabel(condition.field);
+    const key = `${label}|${condition.operator}|${condition.values.join('\u0001')}`;
+    const found = groups.find((group) => group.key === key);
+    if (found) found.count += 1;
+    else {
+      groups.push({ key, label, count: 1, operator: condition.operator, values: condition.values });
+    }
+    return groups;
+  }, []);
+  return (
+    <span className="plqWhereChip" data-test-subj={`pplBuilderFilterChip-${index}`}>
+      <EuiToolTip content={tooltip} position="top">
+        <span className="plqWhereChip__or" data-test-subj={`pplBuilderFilterOr-${index}`}>
+          {conditions.map((condition, i) => (
+            <React.Fragment key={condition.key}>
+              {i > 0 && (
+                <span className="plqWhereChip__nat">
+                  {i18n.translate('explore.pplBuilder.filterOr', { defaultMessage: 'or' })}
+                </span>
+              )}
+              <span className="plqWhereChip__field">
+                {condition.count > 1
+                  ? i18n.translate('explore.pplBuilder.eitherName', {
+                      defaultMessage: '{label} (any of {count} names)',
+                      values: { label: condition.label, count: condition.count },
+                    })
+                  : condition.label}
+              </span>
+              <span className="plqWhereChip__valText">
+                {conditionText(condition.operator, condition.values)}
+              </span>
+            </React.Fragment>
+          ))}
+        </span>
+      </EuiToolTip>
+      <RemoveButton
+        variant="chip"
+        ariaLabel={i18n.translate('explore.pplBuilder.removeFilter', {
+          defaultMessage: 'Remove filter on {field}',
+          values: { field: filter.field },
+        })}
+        onClick={() => dispatch({ type: 'REMOVE_FILTER', index })}
+        dataTestSubj={`pplBuilderRemoveFilter-${index}`}
+      />
+    </span>
+  );
+};
+
 const WhereChip: React.FC<{
   filter: WhereFilter;
   index: number;
   fieldType?: string;
   fieldNames: string[];
+  getFieldType: (field: string) => string | undefined;
+  isUntypedSourceField: (field: string) => boolean;
   getValues: (field: string, searchTerm?: string) => Promise<string[]>;
   dispatch: React.Dispatch<BuilderAction>;
-}> = ({ filter, index, fieldType, fieldNames, getValues, dispatch }) => {
-  // Use this chip's field type so the tooltip quotes values as buildPPL does.
-  const predicate = compileWhereFilter(filter, () => fieldType);
-  const tooltip = predicate
-    ? i18n.translate('explore.pplBuilder.filterChipTooltip', {
-        defaultMessage: 'where {predicate}',
-        values: { predicate },
-      })
-    : i18n.translate('explore.pplBuilder.filterChipIncomplete', {
-        defaultMessage: 'Finish this condition',
-      });
+}> = ({
+  filter,
+  index,
+  fieldType,
+  fieldNames,
+  getFieldType,
+  isUntypedSourceField,
+  getValues,
+  dispatch,
+}) => {
+  const language = useVisualBuilder();
+  const fieldLabel = useFieldLabel();
+  // Use this chip's field type so the tooltip quotes values as the query does.
+  const tooltip =
+    language.filterText(filter, () => fieldType) ??
+    i18n.translate('explore.pplBuilder.filterChipIncomplete', {
+      defaultMessage: 'Finish this condition',
+    });
+
+  if (filter.orWith?.length) {
+    return <OrChip filter={filter} index={index} tooltip={tooltip} dispatch={dispatch} />;
+  }
+
+  // One name for a condition on alternate names ("HTTP status code (either name)"); the paths
+  // are in the tooltip.
+  const names = [filter.field, ...(filter.alternates ?? [])];
+  const labels = [...new Set(names.map(fieldLabel))];
+  const chipFieldLabel =
+    names.length === 1
+      ? fieldLabel(filter.field)
+      : labels.length === 1
+        ? i18n.translate('explore.pplBuilder.eitherName', {
+            defaultMessage: '{label} (any of {count} names)',
+            values: { label: labels[0], count: names.length },
+          })
+        : labels.join(' / ');
 
   const setField = (field: string) => {
     if (field === filter.field) return;
-    dispatch({ type: 'SET_FILTER', index, filter: { field, operator: 'is', values: [] } });
+    const operator = defaultFilterOperatorFor(
+      language,
+      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
+    );
+    dispatch({
+      type: 'SET_FILTER',
+      index,
+      filter: { field, operator, values: [], alternates: undefined },
+    });
   };
   const setOperator = (operator: WhereOperator) => {
-    const values = operatorArity(operator) === operatorArity(filter.operator) ? filter.values : [];
+    // A value and a pattern don't mean the same (`a.b`), so switching between them starts empty.
+    const sameKind =
+      operatorArity(operator) === operatorArity(filter.operator) &&
+      (operator === 'matches') === (filter.operator === 'matches');
+    const values = sameKind ? filter.values : [];
     dispatch({ type: 'SET_FILTER', index, filter: { operator, values } });
   };
   const setValues = (values: string[]) =>
@@ -395,7 +735,7 @@ const WhereChip: React.FC<{
           <EuiToolTip content={tooltip} position="top">
             <ChipCaretButton
               className="plqWhereChip__field"
-              label={filter.field}
+              label={chipFieldLabel}
               ariaLabel={i18n.translate('explore.pplBuilder.filterFieldFor', {
                 defaultMessage: 'Field for filter {index}',
                 values: { index: index + 1 },
@@ -406,7 +746,12 @@ const WhereChip: React.FC<{
           </EuiToolTip>
         )}
       />
-      <OperatorPopover filter={filter} index={index} fieldType={fieldType} onChange={setOperator} />
+      <OperatorPopover
+        filter={filter}
+        index={index}
+        operatorType={operatorFieldType(filter.field, fieldType, isUntypedSourceField)}
+        onChange={setOperator}
+      />
       <ChipValues
         filter={filter}
         index={index}
@@ -427,68 +772,93 @@ const WhereChip: React.FC<{
   );
 };
 
+/** Starts a condition on a field the person picks, with the language's usual operator for it. */
+const useAddFilter = (
+  getFieldType: (field: string) => string | undefined,
+  isUntypedSourceField: (field: string) => boolean,
+  dispatch: React.Dispatch<BuilderAction>
+) => {
+  const language = useVisualBuilder();
+  return (field: string) => {
+    const operator = defaultFilterOperatorFor(
+      language,
+      operatorFieldType(field, getFieldType(field), isUntypedSourceField)
+    );
+    dispatch({ type: 'ADD_FILTER', filter: { field, operator, values: [] } });
+  };
+};
+
+/** The conditions of the Where row as chips, or a short hint when there are none. */
 export const WhereRow: React.FC<WhereRowProps> = ({
   filters,
   fieldNames,
   getFieldType,
+  isUntypedSourceField = NOT_FROM_SOURCE,
   getValues,
   dispatch,
+  isHidden,
+  hasQuickFilters = false,
+  quickChips = [],
 }) => {
-  const addFilter = (field: string) =>
-    dispatch({ type: 'ADD_FILTER', filter: { field, operator: 'is', values: [] } });
+  // Filters a profile's scope control stands for aren't shown again as chips.
+  const visibleCount = filters.filter((filter) => !isHidden?.(filter)).length;
 
-  if (filters.length === 0) {
+  if (visibleCount === 0 && quickChips.length === 0) {
     return (
-      <span className="plqWhere" data-test-subj="pplBuilderWhere">
-        <AddFilterMenu
-          fieldNames={fieldNames}
-          onPick={addFilter}
-          anchor={(toggle) => (
-            <GhostAddButton
-              label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-              onClick={toggle}
-              dataTestSubj="pplBuilderAddFilter"
-            />
-          )}
-        />
+      <span className="plqWhere plqWhere--empty" data-test-subj="pplBuilderWhere">
+        {hasQuickFilters
+          ? i18n.translate('explore.pplBuilder.whereEmptyWithQuickFilters', {
+              defaultMessage: 'No conditions yet. Pick a quick filter or a field above.',
+            })
+          : i18n.translate('explore.pplBuilder.whereEmpty', {
+              defaultMessage: 'No conditions yet. Add a filter above.',
+            })}
       </span>
     );
   }
-
   return (
-    <ControlGroup
-      className="plqGroup--wrap"
-      label={i18n.translate('explore.pplBuilder.where', { defaultMessage: 'Where' })}
-      dataTestSubj="pplBuilderWhere"
-    >
-      {filters.map((filter, index) => (
-        <WhereChip
-          key={filter.id}
-          filter={filter}
-          index={index}
-          fieldType={getFieldType(filter.field)}
-          fieldNames={fieldNames}
-          getValues={getValues}
-          dispatch={dispatch}
-        />
+    <ControlGroup className="plqGroup--wrap plqGroup--flat" dataTestSubj="pplBuilderWhere">
+      {quickChips.map((chip) => (
+        <QuickFilterChip key={chip.id} {...chip} />
       ))}
-      <AddFilterMenu
-        fieldNames={fieldNames}
-        onPick={addFilter}
-        anchor={(toggle) => (
-          <EuiButtonIcon
-            className="plqIconBtn plqIconBtn--ghost plqWhere__add"
-            iconType="plus"
-            color="text"
-            size="s"
-            aria-label={i18n.translate('explore.pplBuilder.addFilterCondition', {
-              defaultMessage: 'Add filter condition',
-            })}
-            onClick={toggle}
-            data-test-subj="pplBuilderAddFilterCondition"
+      {filters.map((filter, index) =>
+        isHidden?.(filter) ? null : (
+          <WhereChip
+            key={filter.id}
+            filter={filter}
+            index={index}
+            fieldType={getFieldType(filter.field)}
+            fieldNames={fieldNames}
+            getFieldType={getFieldType}
+            isUntypedSourceField={isUntypedSourceField}
+            getValues={getValues}
+            dispatch={dispatch}
           />
-        )}
-      />
+        )
+      )}
     </ControlGroup>
+  );
+};
+
+/** "+ Add filter": picks a field and adds a condition on it to the Where filters. */
+export const AddFilterButton: React.FC<{
+  fieldNames: string[];
+  getFieldType: (field: string) => string | undefined;
+  isUntypedSourceField?: (field: string) => boolean;
+  dispatch: React.Dispatch<BuilderAction>;
+}> = ({ fieldNames, getFieldType, isUntypedSourceField = NOT_FROM_SOURCE, dispatch }) => {
+  const addFilter = useAddFilter(getFieldType, isUntypedSourceField, dispatch);
+  return (
+    <AddFilterMenu
+      fieldNames={fieldNames}
+      onPick={addFilter}
+      anchor={(toggle) => (
+        <GhostAddButton
+          label={i18n.translate('explore.pplBuilder.addFilter', { defaultMessage: 'Add filter' })}
+          onClick={toggle}
+          dataTestSubj="pplBuilderAddFilter"
+        />
+      )}
+    />
   );
 };

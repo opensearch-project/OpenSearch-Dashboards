@@ -8,6 +8,8 @@ import { useSelector } from 'react-redux';
 import { RootState } from '../../application/utils/state_management/store';
 import { defaultPrepareQueryString } from '../../application/utils/state_management/actions/query_actions';
 import { StreamingQueryStatus } from '../../application/utils/state_management/types';
+import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react/public';
+import { ExploreServices } from '../../types';
 
 export interface StreamingStatus {
   /** Undefined until the query slice is populated, so callers must tolerate its absence. */
@@ -45,4 +47,28 @@ export const useStreamingStatus = (cacheKeyOverride?: string | null): StreamingS
   );
 
   return { cacheKey, streaming, isPolling: Boolean(streaming?.isPolling) };
+};
+
+/**
+ * Streaming progress for the page-level progress bar: the active tab's own query when it streams (a
+ * Statistics or Visualization aggregation, whose progress and end state differ from the results
+ * query's), otherwise the results query.
+ */
+export const usePageStreamingStatus = (): StreamingStatus => {
+  const { services } = useOpenSearchDashboards<ExploreServices>();
+  const query = useSelector((state: RootState) => state.query);
+  const activeTabId = useSelector((state: RootState) => state.ui?.activeTabId);
+
+  const tabCacheKey = useMemo(() => {
+    try {
+      const prepareQuery = services.tabRegistry?.getTab(activeTabId)?.prepareQuery;
+      return prepareQuery && query ? prepareQuery(query) : null;
+    } catch {
+      return null;
+    }
+  }, [services, activeTabId, query]);
+
+  const tab = useStreamingStatus(tabCacheKey);
+  const results = useStreamingStatus();
+  return tab.streaming ? tab : results;
 };

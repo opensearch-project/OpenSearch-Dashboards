@@ -47,6 +47,8 @@ import { TraceLogsNotices } from './trace_logs_notices';
 import { readAttribute } from '../hooks/genai_message_preview';
 import { SessionRow } from '../../sessions/session_utils';
 import { aiRootsOf, isAiRootRow } from '../../../utils/ai_root';
+import { PartialResultIcon, hasPartialResult } from '../../../../../../explore/public';
+import type { QueryWarning } from '../../../../../../explore/public';
 import './trace_details_flyout.scss';
 
 export interface TraceDetailsProps {
@@ -55,9 +57,11 @@ export interface TraceDetailsProps {
   fullTree?: TraceRow[];
   isLoadingFullTree?: boolean;
   fullTreeError?: string;
+  /** Partial-result warnings of the query that fetched the tree. */
+  fullTreeWarnings?: QueryWarning[];
   /** Open this trace's session (replaces this flyout with the session flyout). */
   onOpenSession?: (session: SessionRow | string) => void;
-  /** Back and Forward through the flyouts the user moved between. */
+  /** Back to the flyout the user came from. */
   navigation?: FlyoutNavigation;
 }
 
@@ -102,6 +106,7 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
   fullTree,
   isLoadingFullTree,
   fullTreeError,
+  fullTreeWarnings,
   onOpenSession,
   navigation,
 }) => {
@@ -239,6 +244,8 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
       onClose={onClose}
       ownFocus={false}
       size="l"
+      // The Back row lines up with the close button for this padding (flyout_history_nav.scss).
+      paddingSize="l"
       aria-labelledby="trace-details-flyout"
       style={{ ...(flyoutWidth && { width: `${flyoutWidth}px` }), maxWidth: '95vw' }}
     >
@@ -262,6 +269,11 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
               </h2>
             </EuiTitle>
           </EuiFlexItem>
+          {hasPartialResult(fullTreeWarnings) && (
+            <EuiFlexItem grow={false}>
+              <PartialResultIcon warnings={fullTreeWarnings} />
+            </EuiFlexItem>
+          )}
           <EuiFlexItem grow={false}>
             <EuiBadge
               className="agentTraces__categoryBadge"
@@ -366,7 +378,7 @@ export const TraceDetailsFlyout: React.FC<TraceDetailsProps> = ({
               })}
             </EuiText>
             <EuiText size="xs" className="agentTracesFlyout__metaValue">
-              {rootTrace.totalTokens || '—'}
+              {rootTrace.totalTokens ?? '—'}
             </EuiText>
           </div>
         </div>

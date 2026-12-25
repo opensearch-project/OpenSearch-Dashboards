@@ -4,14 +4,20 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { EuiDataGrid, EuiDataGridCellValueElementProps, EuiDataGridColumn } from '@elastic/eui';
+import {
+  EuiDataGrid,
+  EuiDataGridCellValueElementProps,
+  EuiDataGridColumn,
+  EuiDataGridSorting,
+} from '@elastic/eui';
 import { VisColumn, VisFieldType } from '../types';
 import { defaultTableChartStyles, CellTypeConfig, TableChartStyle } from './table_vis_config';
 import { FilterConfig, TableColumnHeader } from './table_vis_filter';
 import { calculateValue } from '../utils/calculation';
 import { CellValue } from './cell_value';
+import type { VariableValue } from '../../../../../dashboard/public';
 import { getThresholdByValue } from '../utils/utils';
-import { matchesFilter } from './table_vis_utils';
+import { matchesFilter, sortTableRows, toGridSorting } from './table_vis_utils';
 
 import './table_vis.scss';
 
@@ -23,6 +29,7 @@ interface TableVisProps {
   showStyleSelector?: boolean;
   onStyleChange?: (updatedStyle: Partial<TableChartStyle>) => void;
   disableActions?: boolean;
+  variables?: VariableValue[];
 }
 
 export const TableVis = React.memo(
@@ -34,6 +41,7 @@ export const TableVis = React.memo(
     showStyleSelector,
     onStyleChange,
     disableActions,
+    variables,
   }: TableVisProps) => {
     const sortedColumns = useMemo(() => {
       const baseColumns = [...columns].sort((a, b) => a.id - b.id);
@@ -67,6 +75,21 @@ export const TableVis = React.memo(
     const [visibleColumns, setVisibleColumns] = useState(() =>
       sortedColumns.map(({ column }) => column)
     );
+
+    const savedSortingColumns = useMemo(
+      () => toGridSorting(styleOptions?.sortColumns, sortedColumns),
+      [styleOptions?.sortColumns, sortedColumns]
+    );
+    const [localSortingColumns, setLocalSortingColumns] = useState(savedSortingColumns);
+    const usesSavedSorting = onStyleChange !== undefined || disableActions === true;
+
+    useEffect(() => {
+      if (!usesSavedSorting) {
+        setLocalSortingColumns(savedSortingColumns);
+      }
+    }, [usesSavedSorting, savedSortingColumns]);
+
+    const gridSortingColumns = usesSavedSorting ? savedSortingColumns : localSortingColumns;
 
     // Update visibleColumns when sortedColumns changes, preserving user's visibility choices
     useEffect(() => {
@@ -162,6 +185,12 @@ export const TableVis = React.memo(
       return sortedColumns.map((col) => ({
         id: col.column,
         displayAsText: col.name,
+        schema:
+          col.schema === VisFieldType.Numerical
+            ? 'numeric'
+            : col.schema === VisFieldType.Date
+              ? 'datetime'
+              : undefined,
         actions: disableActions ? false : undefined,
         display: (
           <TableColumnHeader
@@ -208,6 +237,32 @@ export const TableVis = React.memo(
       );
     }, [rows, filters]);
 
+    const sortedRows = useMemo(() => {
+      return sortTableRows(filteredRows, gridSortingColumns, columnTypes);
+    }, [filteredRows, gridSortingColumns, columnTypes]);
+
+    const onSort = useCallback(
+      (sortingColumns: EuiDataGridSorting['columns']) => {
+        setLocalSortingColumns(sortingColumns);
+        onStyleChange?.({
+          sortColumns: sortingColumns.flatMap(({ id, direction }) => {
+            const name = sortedColumns.find((c) => c.column === id)?.name;
+            return name ? [{ field: name, direction }] : [];
+          }),
+        });
+      },
+      [onStyleChange, sortedColumns]
+    );
+
+    const sortingKey = JSON.stringify(gridSortingColumns);
+
+    useEffect(() => {
+      setPagination((paginationState) => ({
+        ...paginationState,
+        pageIndex: 0,
+      }));
+    }, [sortingKey]);
+
     useEffect(() => {
       setPagination({ pageIndex: 0, pageSize });
     }, [filteredRows.length, pageSize]);
@@ -223,9 +278,11 @@ export const TableVis = React.memo(
               ? 'right'
               : 'left'
             : alignment;
-        const cellValue = Object.prototype.hasOwnProperty.call(filteredRows, rowIndex)
-          ? filteredRows[rowIndex][columnId]
-          : null;
+
+        const row = Object.prototype.hasOwnProperty.call(sortedRows, rowIndex)
+          ? sortedRows[rowIndex]
+          : undefined;
+        const cellValue = row ? row[columnId] : null;
 
         let color: string | undefined;
         if (
@@ -254,17 +311,20 @@ export const TableVis = React.memo(
             }
             setPopoverOpen={(open) => setPopoverOpenCell(open ? { rowIndex, columnId } : null)}
             columnId={columnId}
+            row={row}
+            variables={variables}
           />
         );
       },
       [
         columnTypes,
-        filteredRows,
+        sortedRows,
         styleOptions?.thresholds,
         styleOptions?.baseColor,
         styleOptions?.cellTypes,
         styleOptions?.globalAlignment,
         styleOptions?.dataLinks,
+        variables,
         popoverOpenCell,
       ]
     );
@@ -343,6 +403,7 @@ export const TableVis = React.memo(
             onChangeItemsPerPage,
             pageSizeOptions,
           }}
+          sorting={disableActions ? undefined : { columns: gridSortingColumns, onSort }}
           renderCellValue={renderCellValue}
           renderFooterCellValue={styleOptions?.showFooter ? renderFooterCellValue : undefined}
           toolbarVisibility={
@@ -352,6 +413,7 @@ export const TableVis = React.memo(
                   showFullScreenSelector: false,
                   showStyleSelector: showStyleSelector ?? true,
                   showColumnSelector: true,
+                  showSortSelector: true,
                 }
           }
           gridStyle={{ rowHover: 'highlight' }}

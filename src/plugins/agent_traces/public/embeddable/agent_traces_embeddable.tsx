@@ -43,7 +43,11 @@ import { VisualizationBuilder } from '../../../explore/public';
 import { ExecutionContextSearch } from '../../../expressions/common';
 import { setStateToOsdUrl } from '../../../opensearch_dashboards_utils/public';
 import { PLUGIN_ID, AGENT_TRACES_SESSION_ID_FIELD } from '../../common';
-import { formatTimestamp, TraceRow } from '../application/pages/traces/hooks/tree_utils';
+import { TraceRow } from '../application/pages/traces/hooks/tree_utils';
+import {
+  getTimestampFormatters,
+  TimestampFormatters,
+} from '../application/pages/traces/hooks/timestamp_formatters';
 import { hitToBaseRow } from '../application/pages/traces/table_shared';
 import {
   PPLService,
@@ -53,7 +57,9 @@ import { fetchSessions } from '../application/pages/sessions/fetch_sessions';
 import { SessionRow } from '../application/pages/sessions/session_utils';
 import { AgentView, isAgentView } from './agent_view_panel';
 import { OpenSearchSearchHit } from '../types/doc_views_types';
+import type { QueryWarning } from '../../../explore/public';
 import { prepareAgentSpansQuery, prepareRootSpansQuery } from '../application/tab_queries';
+import { nestedAiRunsAmong, runKey } from '../application/pages/traces/hooks/shadowed_ai_roots';
 import { dropShadowedAiRoots, ensureAiRootFieldChecked } from '../application/utils/ai_root';
 
 export interface SearchProps {
@@ -84,6 +90,8 @@ export interface SearchProps {
   sessions?: SessionRow[];
   agentTotal?: number | null;
   agentError?: string;
+  /** Partial-result warnings of the query behind the agent table. */
+  agentWarnings?: QueryWarning[];
   formatTs?: (ts: string) => string;
   onOpenTrace?: (row: TraceRow) => void;
   onOpenSession?: (session: SessionRow) => void;
@@ -372,12 +380,16 @@ export class AgentTracesEmbeddable
     }
   }
 
+  private tsFormatters?: TimestampFormatters;
+
+  // The embeddable only shows list tables (opening a row goes to the app), so
+  // its rows use the list format: to the second, like the app's lists. The
+  // formatters are built once, not for every timestamp.
   private formatTs = (ts: string) => {
-    const tz = this.services.uiSettings.get('dateFormat:tz');
-    return formatTimestamp(
-      ts,
-      tz && tz !== 'Browser' ? tz : Intl.DateTimeFormat().resolvedOptions().timeZone
-    );
+    if (!this.tsFormatters) {
+      this.tsFormatters = getTimestampFormatters(this.services.uiSettings);
+    }
+    return this.tsFormatters.formatListTs(ts);
   };
 
   /** Open a trace or session in the Agent Traces app, with the dashboard's time range. */
@@ -421,15 +433,45 @@ export class AgentTracesEmbeddable
       this.searchProps.sessions = result.sessions;
       this.searchProps.agentTotal = result.totalSessions;
       this.searchProps.agentError = undefined;
+      this.searchProps.agentWarnings = result.warnings;
       this.searchProps.rows = result.sessions;
       this.searchProps.hits = result.sessions.length;
     } catch (error: unknown) {
       if (abortController.signal.aborted) return;
       this.searchProps.sessions = [];
+      this.searchProps.agentWarnings = undefined;
       this.searchProps.agentError = error instanceof Error ? error.message : String(error);
     }
     this.searchProps.isLoading = false;
     this.updateOutput({ loading: false, error: undefined });
+  };
+
+  /** Drops agent runs nested in another run of the rows; keeps every row if the lookup fails. */
+  private dropNestedAiRuns = async <T extends { _source?: Record<string, unknown> }>(
+    hits: T[],
+    savedQuery: Query
+  ): Promise<T[]> => {
+    if (!savedQuery.dataset) return hits;
+    try {
+      const nested = await nestedAiRunsAmong(
+        new PPLService(this.services.data, { signal: this.abortController?.signal }),
+        savedQuery.dataset,
+        defaultPrepareQueryString({ ...savedQuery, query: '' }),
+        hits.map((hit) => ({
+          traceId: String(hit._source?.traceId ?? ''),
+          spanId: String(hit._source?.spanId ?? ''),
+          parentSpanId: String(hit._source?.parentSpanId ?? ''),
+        }))
+      );
+      return nested.size > 0
+        ? hits.filter(
+            (h) =>
+              !nested.has(runKey(String(h._source?.traceId ?? ''), String(h._source?.spanId ?? '')))
+          )
+        : hits;
+    } catch {
+      return hits;
+    }
   };
 
   private fetch = async () => {
@@ -486,7 +528,10 @@ export class AgentTracesEmbeddable
           formatter: languageConfig.fields.formatter,
         }),
     });
-    const rows = this.agentView === 'traces' ? dropShadowedAiRoots(resp.hits.hits) : resp.hits.hits;
+    const rows =
+      this.agentView === 'traces' && this.savedQuery
+        ? await this.dropNestedAiRuns(dropShadowedAiRoots(resp.hits.hits), this.savedQuery)
+        : resp.hits.hits;
 
     // Feed data to VisualizationBuilder for visualization tabs
     if (this.visualizationBuilder) {
@@ -502,6 +547,7 @@ export class AgentTracesEmbeddable
     this.updateOutput({ loading: false, error: undefined });
     inspectorRequest.stats(getResponseInspectorStats(resp, searchSource)).ok({ json: resp });
     this.searchProps.rows = rows;
+    this.searchProps.agentWarnings = searchSource.getDataFrame()?.meta?.warnings;
     if (this.agentView) {
       this.searchProps.agentRows = rows.map(
         (hit: OpenSearchSearchHit<Record<string, unknown>>) =>

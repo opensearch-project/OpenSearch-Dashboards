@@ -12,4 +12,15 @@
       font-weight: $euiFontWeightRegular;
     }
   }
+
+  &__nonTimeSeries,
+  &__partial {
+    margin-left: $euiSizeM;
+  }
+
+  // The bare icon (Traces) sits a little closer than the badge.
+  &__partialIcon {
+    display: inline-flex;
+    margin-left: $euiSizeS;
+  }
 }

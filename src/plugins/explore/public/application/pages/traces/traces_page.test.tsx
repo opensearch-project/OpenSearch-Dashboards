@@ -48,6 +48,10 @@ jest.mock('../../../components/query_panel', () => ({
   QueryPanel: () => <div data-test-subj="query-panel">Query Panel</div>,
 }));
 
+jest.mock('../logs/logs_query_panel', () => ({
+  LogsQueryPanel: () => <div data-test-subj="logs-query-panel">Query Builder Panel</div>,
+}));
+
 jest.mock('../../../components/container/bottom_container', () => ({
   BottomContainer: () => (
     <div data-test-subj="bottom-container">
@@ -63,12 +67,6 @@ jest.mock('../../../components/container/bottom_container', () => ({
       </div>
       <div data-test-subj="dscBottomLeftCanvas">Bottom Left Canvas</div>
     </div>
-  ),
-}));
-
-jest.mock('../../../components/experience_banners/new_experience_banner', () => ({
-  NewExperienceBanner: () => (
-    <div data-test-subj="new-experience-banner">New Experience Banner</div>
   ),
 }));
 
@@ -218,8 +216,38 @@ describe('TracesPage', () => {
 
     expect(screen.getByTestId('query-panel')).toBeInTheDocument();
     expect(screen.getByTestId('bottom-container')).toBeInTheDocument();
-    expect(screen.getByTestId('new-experience-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('exploreNewExperienceBanner')).not.toBeInTheDocument();
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
+  });
+
+  it('renders the query builder panel when the traces query builder flag is enabled', () => {
+    const { services } = (useOpenSearchDashboards as jest.Mock)();
+    services.capabilities = { explore: { tracesQueryBuilderEnabled: true } };
+    const store = createTestStore();
+    render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
+      <TestHarness store={store}>
+        <TracesPage />
+      </TestHarness>
+    );
+
+    expect(screen.getByTestId('logs-query-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('query-panel')).not.toBeInTheDocument();
+  });
+
+  it('keeps the classic query panel when the traces query builder flag is off', () => {
+    const { services } = (useOpenSearchDashboards as jest.Mock)();
+    services.capabilities = { explore: { tracesQueryBuilderEnabled: false } };
+    const store = createTestStore();
+    render(
+      // @ts-expect-error TS2322 TODO(ts-error): fixme
+      <TestHarness store={store}>
+        <TracesPage />
+      </TestHarness>
+    );
+
+    expect(screen.getByTestId('query-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('logs-query-panel')).not.toBeInTheDocument();
   });
 
   it('passes setHeaderActionMenu prop to TopNav', () => {

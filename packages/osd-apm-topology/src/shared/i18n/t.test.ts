@@ -29,7 +29,7 @@ describe('t', () => {
   });
 
   it('replaces parameters in template', () => {
-    expect(t('healthDonut.legend.faults', { value: '15' })).toBe('15% faults (5xx)');
+    expect(t('healthDonut.legend.faults', { value: '15' })).toBe('15% server errors (5xx)');
   });
 
   it('returns key string when key not found', () => {

@@ -43,6 +43,7 @@ jest.mock('../../../../../opensearch_dashboards_react/public', () => ({
 
 jest.mock('../../../components/query_panel', () => ({
   QueryPanel: () => <div data-test-subj="query-panel">Query Panel</div>,
+  QueryBuilderPanel: () => <div data-test-subj="query-builder-panel">Query Builder Panel</div>,
 }));
 
 jest.mock('../../../components/container/bottom_container', () => ({
@@ -192,6 +193,27 @@ describe('TracesPage', () => {
     expect(screen.getByTestId('bottom-container')).toBeInTheDocument();
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
   });
+
+  it.each([
+    [true, 'query-builder-panel', 'query-panel'],
+    [false, 'query-panel', 'query-builder-panel'],
+  ])(
+    'with the agent traces query builder flag %s, renders %s and not %s',
+    (enabled, shown, hidden) => {
+      const { services } = (useOpenSearchDashboards as jest.Mock)();
+      services.capabilities = { agentTraces: { queryBuilderEnabled: enabled } };
+      const store = createTestStore();
+      render(
+        // @ts-expect-error TS2322 TODO(ts-error): fixme
+        <TestHarness store={store}>
+          <TracesPage />
+        </TestHarness>
+      );
+
+      expect(screen.getByTestId(shown)).toBeInTheDocument();
+      expect(screen.queryByTestId(hidden)).not.toBeInTheDocument();
+    }
+  );
 
   it('passes setHeaderActionMenu prop to TopNav', () => {
     const mockSetHeaderActionMenu = jest.fn();

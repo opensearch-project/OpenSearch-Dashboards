@@ -24,6 +24,9 @@ import {
 import { getHitId } from '../../../components/data_table/table_cell/trace_utils/trace_utils';
 import './traces_table.scss';
 import { dropShadowedAiRoots } from '../../utils/ai_root';
+import { nestedAiRunsAmong, runKey, SpanLink } from './hooks/shadowed_ai_roots';
+import { getSourceCommand } from '../sessions/session_utils';
+import { QueryWarning, warningsOfResponse } from '../../../../../explore/public';
 
 const DEFAULT_TRACE_COLUMNS = [...AGENT_TRACES_DEFAULT_COLUMNS];
 
@@ -44,6 +47,7 @@ export const TracesDataTable: React.FC = () => {
     isInitialized,
     traceMetrics,
     formatTs,
+    formatListTs,
     sortOrder,
     handleSortChange,
     displayedColumns,
@@ -57,9 +61,57 @@ export const TracesDataTable: React.FC = () => {
     setWrapCellText,
   } = useDataTableCore({ defaultColumns: DEFAULT_TRACE_COLUMNS });
 
-  const { pplService, datasetParam } = usePPLQueryDeps();
-  const hits = useMemo(() => dropShadowedAiRoots(queryHits), [queryHits]);
+  const { pplService, datasetParam, baseQueryString } = usePPLQueryDeps();
+  const rootHits = useMemo(() => dropShadowedAiRoots(queryHits), [queryHits]);
+  // Agent runs nested in another run of the rows (looked up for traces listed more than once).
+  const [nestedRuns, setNestedRuns] = useState<{ hits: unknown; spanIds: Set<string> }>();
+  useEffect(() => {
+    if (!pplService || !datasetParam || !baseQueryString || rootHits.length === 0) return;
+    let cancelled = false;
+    const links: SpanLink[] = rootHits.map((hit) => ({
+      traceId: String(hit._source?.traceId ?? ''),
+      spanId: String(hit._source?.spanId ?? ''),
+      parentSpanId: String(hit._source?.parentSpanId ?? ''),
+    }));
+    nestedAiRunsAmong(pplService, datasetParam, getSourceCommand(baseQueryString), links).then(
+      (spanIds) => {
+        if (!cancelled) setNestedRuns({ hits: rootHits, spanIds });
+      },
+      // Keep every row: a duplicate run is better than a missing one.
+      () => undefined
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [rootHits, pplService, datasetParam, baseQueryString]);
+  const hits = useMemo(
+    () =>
+      nestedRuns?.hits === rootHits && nestedRuns.spanIds.size > 0
+        ? rootHits.filter(
+            (hit) =>
+              !nestedRuns.spanIds.has(
+                runKey(String(hit._source?.traceId ?? ''), String(hit._source?.spanId ?? ''))
+              )
+          )
+        : rootHits,
+    [rootHits, nestedRuns]
+  );
   const { openFlyout, updateFlyoutFullTree } = useTraceFlyout();
+  // "Agent runs" when a trace is listed more than once (parallel agents), seen in the rows or, for
+  // the rest, when runs clearly outnumber traces (the trace count is approximate, within ~0.1%).
+  const listsAgentRuns = useMemo(() => {
+    const seen = new Set<unknown>();
+    const repeated = hits.some((hit) => {
+      const traceId = hit._source?.traceId;
+      if (seen.has(traceId)) return true;
+      seen.add(traceId);
+      return false;
+    });
+    return (
+      repeated ||
+      (!!traceMetrics && traceMetrics.filteredAgentRuns > traceMetrics.filteredTraces * 1.01)
+    );
+  }, [hits, traceMetrics]);
 
   // Build row metadata map from hits
   const rowMetaMap = useMemo(() => {
@@ -84,6 +136,8 @@ export const TracesDataTable: React.FC = () => {
   const [traceLoadingState, setTraceLoadingState] = useState<Map<string, LoadingState>>(new Map());
   const inFlightRef = useRef<Set<string>>(new Set());
   const traceSpansCacheRef = useRef<Map<string, BaseRow[]>>(new Map());
+  // Partial-result warnings of each trace's span fetch, kept with its cached tree.
+  const traceWarningsCacheRef = useRef<Map<string, QueryWarning[]>>(new Map());
   const abortControllerRef = useRef<AbortController | null>(null);
   const flyoutTraceIdRef = useRef<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -104,6 +158,7 @@ export const TracesDataTable: React.FC = () => {
     setChildMetaMap(new Map());
     setTraceLoadingState(new Map());
     traceSpansCacheRef.current.clear();
+    traceWarningsCacheRef.current.clear();
     inFlightRef.current.clear();
   }, [hits]);
 
@@ -113,7 +168,12 @@ export const TracesDataTable: React.FC = () => {
     if (!traceId) return;
     const cached = traceSpansCacheRef.current.get(traceId);
     if (cached) {
-      updateFlyoutFullTree(traceId, cached as TraceRow[], false);
+      updateFlyoutFullTree(
+        traceId,
+        cached as TraceRow[],
+        false,
+        traceWarningsCacheRef.current.get(traceId) ?? []
+      );
     }
   }, [childHitsMap, updateFlyoutFullTree]);
 
@@ -123,7 +183,7 @@ export const TracesDataTable: React.FC = () => {
     if (!traceId) return;
     const loadState = traceLoadingState.get(traceId);
     if (loadState && !loadState.loading && loadState.error) {
-      updateFlyoutFullTree(traceId, undefined, false, loadState.error);
+      updateFlyoutFullTree(traceId, undefined, false, [], loadState.error);
     }
   }, [traceLoadingState, updateFlyoutFullTree]);
 
@@ -152,6 +212,7 @@ export const TracesDataTable: React.FC = () => {
         const agentSpans = hitsToAgentSpans(traceHits);
         const fullTree = buildFullSpanTree(agentSpans, formatTs);
         traceSpansCacheRef.current.set(traceId, fullTree);
+        traceWarningsCacheRef.current.set(traceId, warningsOfResponse(response));
 
         // Build child hits and metadata for displaying expanded rows
         const childRows: BaseRow[] = [];
@@ -323,7 +384,12 @@ export const TracesDataTable: React.FC = () => {
 
       const cached = traceSpansCacheRef.current.get(traceRow.traceId);
       if (cached) {
-        updateFlyoutFullTree(traceRow.traceId, cached as TraceRow[], false);
+        updateFlyoutFullTree(
+          traceRow.traceId,
+          cached as TraceRow[],
+          false,
+          traceWarningsCacheRef.current.get(traceRow.traceId) ?? []
+        );
         return;
       }
 
@@ -341,8 +407,17 @@ export const TracesDataTable: React.FC = () => {
       onRowClick: handleRowClick,
       wrapCellText,
       hasExpandableRows: true,
+      formatListTs,
     }),
-    [expandedRows, toggleExpansion, traceLoadingState, getRowMeta, handleRowClick, wrapCellText]
+    [
+      expandedRows,
+      toggleExpansion,
+      traceLoadingState,
+      getRowMeta,
+      handleRowClick,
+      wrapCellText,
+      formatListTs,
+    ]
   );
 
   // Loading state — show during active query or before initial query has completed
@@ -380,9 +455,10 @@ export const TracesDataTable: React.FC = () => {
         <DataTableInfoBar
           hasHead={hasHead}
           hitsCount={hits.length}
-          totalCount={traceMetrics?.filteredTraces ?? hits.length}
+          totalCount={traceMetrics?.filteredAgentRuns ?? hits.length}
           elapsedMs={results?.elapsedMs}
-          entityName="trace"
+          warnings={results?.warnings}
+          entityName={listsAgentRuns ? 'agentRun' : 'trace'}
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}
         />

@@ -22,6 +22,12 @@ $osdDocTableCellPadding: calc($euiSizeM / 2); // corresponds to DataGrid medium 
    */
 
 .exploreDocTableCell {
+  // A 1% width shrinks an auto-layout table column to its content.
+  &--fitContent {
+    width: 1%;
+    white-space: nowrap;
+  }
+
   &__filter {
     display: flex;
     flex-shrink: 0;
@@ -67,4 +73,11 @@ $osdDocTableCellPadding: calc($euiSizeM / 2); // corresponds to DataGrid medium 
   dt {
     font-size: inherit !important;
   }
+}
+
+// The JSON tree fills the cell's flex row and grows to its full height.
+.exploreDocTableCell .exploreJsonTree {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: flex-start;
 }

@@ -14,6 +14,7 @@ import {
   fetchSessions as fetchSessionRows,
   sessionFilterFor,
 } from '../fetch_sessions';
+import type { QueryWarning } from '../../../../../../explore/public';
 import { sessionFacetBuckets$ } from '../session_facets';
 
 export interface UseSessionsResult {
@@ -32,6 +33,8 @@ export interface UseSessionsResult {
   partial: boolean;
   /** Only the most recent session traces were checked for errors. */
   errorsPartial: boolean;
+  /** Partial-result warnings of the queries behind the list. */
+  warnings: QueryWarning[];
 }
 
 /** Sessions list for the current query and time range (see `fetchSessions`). */
@@ -63,6 +66,7 @@ export const useSessions = (
   const [totalSessions, setTotalSessions] = useState<number | null>(null);
   const [partial, setPartial] = useState(false);
   const [errorsPartial, setErrorsPartial] = useState(false);
+  const [warnings, setWarnings] = useState<QueryWarning[]>([]);
   const requestIdRef = useRef(0);
 
   const fetchSessions = useCallback(async () => {
@@ -91,6 +95,7 @@ export const useSessions = (
       setTotalSessions(result.totalSessions);
       setPartial(result.partial);
       setErrorsPartial(result.errorsPartial);
+      setWarnings(result.warnings);
       setElapsedMs(Date.now() - started);
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
@@ -98,6 +103,7 @@ export const useSessions = (
       console.error('Failed to fetch sessions:', err);
       setError((err as Error).message || 'Failed to fetch sessions');
       setSessions([]);
+      setWarnings([]);
     } finally {
       if (requestId === requestIdRef.current) setLoading(false);
     }
@@ -123,5 +129,6 @@ export const useSessions = (
     totalSessions,
     partial,
     errorsPartial,
+    warnings,
   };
 };

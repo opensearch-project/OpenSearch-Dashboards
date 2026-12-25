@@ -36,10 +36,13 @@ export const selectExecutionStatus = createSelector(
   (overallStatus) => overallStatus.status
 );
 
-export const selectIsLoading = createSelector([selectOverallQueryStatus], (overallStatus) => {
-  const isLoading = overallStatus.status === QueryExecutionStatus.LOADING;
-  return isLoading;
-});
+/**
+ * Some query is still in flight. Read from the status map rather than the overall status, which
+ * turns ERROR when one query fails while others run on.
+ */
+export const selectIsLoading = createSelector([selectQueryStatusMap], (statusMap) =>
+  Object.values(statusMap).some((status) => status?.status === QueryExecutionStatus.LOADING)
+);
 
 export const selectPromptModeIsAvailable = createSelector(
   [selectState],
@@ -83,6 +86,11 @@ export const selectIsQueryEditorDirty = createSelector(
   [selectState],
   (state) => state.isQueryEditorDirty
 );
+
+/** The builder folds when the run in progress settles with results (see the slice). */
+export const selectFoldBuilderAfterRun = createSelector([selectState], (state) => {
+  return state.foldBuilderAfterRun;
+});
 
 export const selectHasUserInitiatedQuery = createSelector([selectState], (state) => {
   return state.hasUserInitiatedQuery;

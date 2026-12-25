@@ -222,6 +222,7 @@ export const DiscoverChartContainer = () => {
           data={data}
           services={services}
           showHistogram={showHistogram}
+          warnings={rawResults?.warnings}
         />
       )}
       {flavorId === ExploreFlavor.Traces && (
@@ -234,6 +235,9 @@ export const DiscoverChartContainer = () => {
           latencyChartData={
             (processedResults as TracesChartProcessedResults).latencyChartData as Chart
           }
+          requestWarnings={requestResults?.warnings}
+          errorWarnings={errorResults?.warnings}
+          latencyWarnings={latencyResults?.warnings}
           requestError={requestError}
           errorQueryError={errorQueryError}
           latencyError={latencyError}

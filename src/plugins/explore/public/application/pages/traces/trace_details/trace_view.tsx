@@ -19,6 +19,8 @@ import './trace_view.scss';
 import { TraceTopNavMenu } from './public/top_nav_buttons';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { TracePPLService } from './server/ppl_request_trace';
+import { warningsOfResponse } from './server/ppl_request_helpers';
+import { QueryWarning } from '../../../utils/state_management/slices';
 import { MountPoint } from '../../../../../../../core/public';
 import {
   transformPPLDataToTraceHits,
@@ -80,6 +82,7 @@ import { DURATION_MIN_FILTER_FIELD } from './public/traces/span_detail_tables/ut
 import { buildTraceDetailsUrl } from '../../../../components/data_table/table_cell/trace_utils/trace_utils';
 import { validateRequiredTraceFields } from '../../../../utils/trace_field_validation';
 import { SERVICE_NAME_FILTER_FIELD } from '../../../../utils/trace_field_constants';
+import { DEFAULT_TRACE_SPAN_INDEX_PATTERN } from '../../../../../../data/common';
 
 /*
  * Trace:Details
@@ -173,7 +176,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           ? getDatasetFromDataView(defaultDataset)
           : {
               id: 'default-dataset-id',
-              title: 'otel-v1-apm-span-*',
+              title: DEFAULT_TRACE_SPAN_INDEX_PATTERN,
               type: 'INDEX_PATTERN',
               timeFieldName: 'startTime',
             },
@@ -235,6 +238,8 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   const [datasetLogs, setDatasetLogs] = useState<Record<string, LogHit[]>>({});
   const [logHitCount, setLogHitCount] = useState<number>(0);
   const [isLogsLoading, setIsLogsLoading] = useState<boolean>(false);
+  const [logWarnings, setLogWarnings] = useState<QueryWarning[]>([]);
+  const [spanWarnings, setSpanWarnings] = useState<QueryWarning[]>([]);
   const [fieldValidation, setFieldValidation] = useState<{
     isValid: boolean;
     missingFields: string[];
@@ -282,21 +287,32 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
   // Check for correlations and fetch logs data
   useEffect(() => {
     if (dataset?.id && correlationService && data && traceId) {
+      // A fetch for another trace must not leave the last trace's warnings up, or let a slower
+      // earlier response land after a newer one.
+      let cancelled = false;
+      setLogWarnings([]);
       setIsLogsLoading(true);
       correlationService
         .checkCorrelationsAndFetchLogs(dataset, data, traceId, LOGS_DATA)
         .then((result) => {
+          if (cancelled) return;
           setLogDatasets(result.logDatasets);
           setDatasetLogs(result.datasetLogs);
           setLogHitCount(result.logHitCount);
+          setLogWarnings(result.warnings ?? []);
         })
         .catch((error) => {
+          if (cancelled) return;
           // eslint-disable-next-line no-console
           console.error('Error fetching logs:', error);
+          setLogWarnings([]);
         })
         .finally(() => {
-          setIsLogsLoading(false);
+          if (!cancelled) setIsLogsLoading(false);
         });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [dataset, correlationService, data, traceId]);
 
@@ -326,9 +342,11 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
           filters: serverFilters,
         });
         setPplQueryData(response);
+        setSpanWarnings(warningsOfResponse(response));
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch trace data:', err);
+        setSpanWarnings([]);
         setFetchError(err instanceof Error ? err : new Error(String(err)));
       } finally {
         setIsBackgroundLoading(false);
@@ -728,6 +746,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
                   logDatasets={logDatasets}
                   logCount={logHitCount}
                   isLogsLoading={isLogsLoading}
+                  logWarnings={logWarnings}
                 />
               </EuiPanel>
             </div>
@@ -868,6 +887,7 @@ export const TraceDetails: React.FC<TraceDetailsProps> = ({
       isFlyout={isFlyout}
       title={getServiceInfo(rootSpan, traceId, isLoading)}
       traceDetailsLink={traceDetailsLink}
+      warnings={spanWarnings}
     />
   );
 

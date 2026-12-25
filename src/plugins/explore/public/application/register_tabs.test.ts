@@ -180,12 +180,12 @@ describe('registerBuiltInTabs - SQL Language Restrictions', () => {
       expect(logsTab).toBeUndefined();
     });
 
-    it('should register Statistics tab scoped to Logs flavor only', () => {
+    it('should register Statistics tab for the Logs and Traces flavors only', () => {
       // Statistics tab is registered for all non-metrics flavors but its `flavor` array
       // restricts it to Logs - consumers filter by flavor, so it won't appear in metrics UI
       const statsTab = tabRegistry.getTab(EXPLORE_STATISTICS_TAB_ID);
 
-      expect(statsTab?.flavor).toEqual([ExploreFlavor.Logs]);
+      expect(statsTab?.flavor).toEqual([ExploreFlavor.Logs, ExploreFlavor.Traces]);
       expect(statsTab?.flavor).not.toContain(ExploreFlavor.Metrics);
     });
   });

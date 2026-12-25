@@ -176,8 +176,14 @@ export class DatasetService {
           dataSourceMeta: dataset.dataSource ? dataset.dataSource.meta : undefined,
         } as IndexPatternSpec;
 
+        // The type's own meta fields, when it names them (none for data outside OpenSearch).
+        const typeMetaFields = type?.meta.metaFields;
+
         if (defaultCache) {
           const temporaryIndexPattern = await this.indexPatterns?.create(spec, true);
+          if (temporaryIndexPattern && typeMetaFields) {
+            temporaryIndexPattern.setMetaFields(typeMetaFields);
+          }
 
           // Load schema asynchronously if it's an async index pattern
           if (asyncType && temporaryIndexPattern) {
@@ -200,6 +206,9 @@ export class DatasetService {
           }
         } else {
           const temporaryDataView = await services.data?.dataViews.create(spec, true);
+          if (temporaryDataView && typeMetaFields) {
+            temporaryDataView.setMetaFields(typeMetaFields);
+          }
 
           if (asyncType && temporaryDataView) {
             type!
@@ -229,6 +238,7 @@ export class DatasetService {
   /**
    * Ensures the cache holds the saved-object-backed data view when the dataset has been saved.
    * Returns false for ad-hoc datasets that have no saved object.
+   * Applies the dataset type's meta fields to the saved view when the type sets them.
    */
   private async loadPersistedDataView(
     dataset: Dataset,
@@ -281,6 +291,12 @@ export class DatasetService {
     if (!persisted.signalType && (signalType ?? dataset.signalType)) {
       persisted.signalType = signalType ?? dataset.signalType;
     }
+
+    // The type's own meta fields apply to its saved views too; saved objects don't store them.
+    const metaFields = this.getType(dataset.type)?.meta.metaFields;
+    if (metaFields) {
+      persisted.setMetaFields(metaFields);
+    }
     return true;
   }
 
@@ -296,9 +312,13 @@ export class DatasetService {
     try {
       const asyncType = type?.meta.isFieldLoadAsync ?? false;
       if (dataset && dataset.type !== DEFAULT_DATA.SET_TYPES.INDEX_PATTERN) {
-        const fetchedFields = asyncType
-          ? ({} as IndexPatternFieldMap)
-          : await type?.fetchFields(dataset, services);
+        // createAndSave has the server discover and save OpenSearch index fields, so they are
+        // not fetched here and uploaded with the create request.
+        const fieldsFromServer = dataset.type === DEFAULT_DATA.SET_TYPES.INDEX;
+        const fetchedFields =
+          asyncType || fieldsFromServer
+            ? ({} as IndexPatternFieldMap)
+            : await type?.fetchFields(dataset, services);
         const spec = {
           // Generate ID with data source prefix if data source exists, otherwise allow UUID generation
           id: dataset.dataSource?.id ? `${dataset.dataSource.id}_${uuidv4()}` : undefined,

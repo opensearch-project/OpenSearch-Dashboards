@@ -12,6 +12,9 @@ import { TRACE_ID_FIELD_PATHS, SPAN_ID_FIELD_PATHS } from '../../../utils/trace_
 import { SpanDetailPanel } from '../../../application/pages/traces/trace_details/public/traces/span_detail_panel';
 import { DocViewRenderProps } from '../../../types/doc_views_types';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
+import { QueryWarning } from '../../../application/utils/state_management/slices';
+import { PartialResultIcon, hasPartialResult } from '../../data_table/query_warnings_callout';
+import { warningsOfResponse } from '../../../application/pages/traces/trace_details/server/ppl_request_helpers';
 import { TracePPLService } from '../../../application/pages/traces/trace_details/server/ppl_request_trace';
 import { DataExplorerServices } from '../../../../../data_explorer/public';
 import { useDatasetContext } from '../../../application/context';
@@ -21,6 +24,7 @@ import {
 } from '../../../application/pages/traces/trace_details/public/traces/ppl_to_trace_hits';
 import { generateColorMap } from '../../../application/pages/traces/trace_details/public/traces/generate_color_map';
 import { navigateToTraceDetailsWithSpan } from '../../data_table/table_cell/trace_utils/trace_utils';
+import { DEFAULT_TRACE_SPAN_INDEX_PATTERN } from '../../../../../data/common';
 
 const extractTraceIdFromHit = (hit: any): string | null => {
   for (const path of TRACE_ID_FIELD_PATHS) {
@@ -61,6 +65,7 @@ const isOnTracesFlavor = (): boolean => {
 export function TraceDetailsView({ hit }: DocViewRenderProps) {
   const [transformedHits, setTransformedHits] = useState<TraceHit[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [warnings, setWarnings] = useState<QueryWarning[]>([]);
 
   const {
     services: { data, chrome },
@@ -91,7 +96,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
       spanId,
       dataset: {
         id: currentDataset?.id || 'default-dataset-id',
-        title: currentDataset?.title || 'otel-v1-apm-span-*',
+        title: currentDataset?.title || DEFAULT_TRACE_SPAN_INDEX_PATTERN,
         type: currentDataset?.type || 'INDEX_PATTERN',
         timeFieldName: currentDataset?.timeFieldName,
         // Preserve dataSource information for external data sources
@@ -136,12 +141,15 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
 
   // Load trace data when component mounts
   React.useEffect(() => {
+    // Another trace's response must not land after this one's, or keep its warnings up.
+    let cancelled = false;
     const fetchData = async () => {
       if (!pplService || !traceInfo?.traceId || !traceInfo?.dataset) {
         return;
       }
 
       setIsLoading(true);
+      setWarnings([]);
       try {
         const response = await pplService.fetchTraceSpans({
           traceId: traceInfo.traceId,
@@ -150,6 +158,7 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
           filters: [],
         });
 
+        if (cancelled) return;
         let transformed = transformPPLDataToTraceHits(response);
         transformed = transformed.filter((transformedHit) => {
           const hasUnixNano =
@@ -158,17 +167,22 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
           return hasUnixNano || hasRegularTime;
         });
         setTransformedHits(transformed);
+        setWarnings(warningsOfResponse(response));
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch trace data:', err);
+        if (!cancelled) setWarnings([]);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     if (traceInfo) {
       fetchData();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [pplService, traceInfo]);
 
   // Only show trace details view when on traces flavor
@@ -212,6 +226,11 @@ export function TraceDetailsView({ hit }: DocViewRenderProps) {
 
   return (
     <div className="exploreTraceDetailsView">
+      {!isLoading && hasPartialResult(warnings) && (
+        <div className="exploreTraceDetailsView__partial">
+          <PartialResultIcon warnings={warnings} />
+        </div>
+      )}
       {isLoading ? (
         <div className="exploreTraceDetailsView__loadingContainer">
           <EuiFlexGroup direction="column" alignItems="center" gutterSize="s">

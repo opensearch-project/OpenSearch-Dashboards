@@ -114,9 +114,17 @@ export const EditDataset = withRouter(({ dataset, history, location }: EditDatas
   const refreshFields = () => {
     overlays.openConfirm(confirmMessage, confirmModalOptionsRefresh).then(async (isConfirmed) => {
       if (isConfirmed) {
-        await data.dataViews.refreshFields(dataset);
-        await data.dataViews.updateSavedObject(dataset);
+        try {
+          await data.dataViews.refreshFieldsAndSave(dataset);
+        } catch (err) {
+          notifications.toasts.addError(err, {
+            title: i18n.translate('datasetManagement.editDataset.refreshFieldsError', {
+              defaultMessage: 'Unable to refresh the field list.',
+            }),
+          });
+        }
         setFields(dataset.getNonScriptedFields());
+        setConflictedFields(dataset.fields.getAll().filter((field) => field.type === 'conflict'));
       }
     });
   };

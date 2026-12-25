@@ -18,6 +18,7 @@ describe('useMultiQueryDecorations', () => {
     mockEditor = {
       getModel: jest.fn(),
       createDecorationsCollection: jest.fn().mockReturnValue(mockCollection),
+      updateOptions: jest.fn(),
     };
   });
 
@@ -40,6 +41,16 @@ describe('useMultiQueryDecorations', () => {
     });
 
     expect(mockCollection.clear).toHaveBeenCalled();
+  });
+
+  it('turns the glyph margin off, so the line number is not indented', () => {
+    const { result } = renderHook(() => useMultiQueryDecorations());
+
+    act(() => {
+      result.current.updateDecorations(mockEditor, 'PPL');
+    });
+
+    expect(mockEditor.updateOptions).toHaveBeenCalledWith({ glyphMargin: false });
   });
 
   it('should handle null editor gracefully in updateDecorations', () => {
@@ -97,6 +108,7 @@ describe('useMultiQueryDecorations', () => {
     const newMockEditor = {
       getModel: jest.fn(),
       createDecorationsCollection: jest.fn().mockReturnValue(newMockCollection),
+      updateOptions: jest.fn(),
     };
 
     act(() => {

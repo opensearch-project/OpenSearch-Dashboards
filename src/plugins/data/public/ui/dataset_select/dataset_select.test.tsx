@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { coreMock } from '../../../../../core/public/mocks';
 import { DataPublicPluginStart, IDataPluginServices } from '../..';
@@ -716,6 +716,38 @@ describe('DatasetSelect', () => {
     });
   });
 
+  describe('saving a dataset from the advanced selector', () => {
+    it('clears the data view cache before selecting the saved dataset', async () => {
+      const datasetService = {
+        ...makeDatasetService(makeIndexPatternType([defaultChild])),
+        saveDataset: jest.fn().mockResolvedValue(undefined),
+      };
+      mockQueryService.queryString.getDatasetService = jest.fn().mockReturnValue(datasetService);
+      const calls: string[] = [];
+      mockDataViews.clearCache = jest.fn(() => calls.push('clearCache'));
+      const onSelect = jest.fn(() => calls.push('onSelect'));
+
+      renderWithContext({ onSelect, signalType: null });
+      await openPopover();
+      fireEvent.click(screen.getByTestId('datasetSelectorAdvancedButton'));
+
+      const advancedSelector = (mockCore.overlays.openModal as jest.Mock).mock.calls[0][0]
+        .__reactMount__;
+      calls.length = 0;
+      await act(async () => {
+        await advancedSelector.props.onSelect(
+          { dataset: { id: 'ds-id::logs', title: 'logs', type: DEFAULT_DATA.SET_TYPES.INDEX } },
+          true
+        );
+      });
+
+      expect(datasetService.saveDataset).toHaveBeenCalled();
+      // The selection loads the saved view into the cache, so clearing it afterwards would evict
+      // the view before the selection's query reads it.
+      expect(calls).toEqual(['clearCache', 'onSelect']);
+    });
+  });
+
   describe('isControlled prop', () => {
     beforeEach(() => {
       mockQueryService.queryString.getDatasetService = jest
@@ -832,6 +864,124 @@ describe('DatasetSelect', () => {
           expect.objectContaining({ id: 'apple-id', title: 'apple-pattern' })
         );
       });
+    });
+  });
+
+  describe('datasets not in the quick list', () => {
+    const PLUGIN_TYPE = 'example-direct-query';
+    const pluginDataset = { id: 'example-dataset-1', title: 'example-dataset', type: PLUGIN_TYPE };
+
+    it('shows a selected dataset that is not in an empty list once loading completes', async () => {
+      mockQueryService.queryString.getQuery = jest.fn().mockReturnValue({ dataset: pluginDataset });
+      mockQueryService.queryString.getDatasetService = jest
+        .fn()
+        .mockReturnValue(makeDatasetService(makeIndexPatternType([])));
+      mockDataViews.get = jest.fn().mockResolvedValue(undefined);
+
+      renderWithContext();
+
+      await waitFor(() => {
+        expect(screen.getByText('example-dataset')).toBeInTheDocument();
+      });
+      expect(screen.queryByText('Select dataset')).not.toBeInTheDocument();
+      expect(mockDataViews.get).toHaveBeenCalledWith('example-dataset-1', true);
+    });
+
+    it('does not list the intermediate children of a type whose root has further levels', async () => {
+      const indexPatternType = makeIndexPatternType([defaultChild]);
+      const pluginType = {
+        id: PLUGIN_TYPE,
+        title: 'Example',
+        meta: { icon: { type: 'database' } },
+        fetch: jest.fn().mockResolvedValue({
+          id: PLUGIN_TYPE,
+          title: 'Example',
+          type: PLUGIN_TYPE,
+          hasNext: true,
+          children: [
+            { id: 'example-connection', title: 'example-child', type: 'example-child-type' },
+          ],
+        }),
+        toDataset: jest.fn((path: DataStructure[]) => ({
+          id: path[path.length - 1].id,
+          title: path[path.length - 1].title,
+          type: PLUGIN_TYPE,
+        })),
+      };
+      mockQueryService.queryString.getDatasetService = jest.fn().mockReturnValue({
+        getType: jest.fn((type: string) => (type === PLUGIN_TYPE ? pluginType : indexPatternType)),
+        cacheDataset: jest.fn(),
+        isDatasetAllowed: jest.fn().mockReturnValue(true),
+      });
+
+      renderWithContext({ ...defaultProps, supportedTypes: [INDEX_PATTERN, PLUGIN_TYPE] });
+
+      await openPopover();
+
+      expect(pluginType.fetch).toHaveBeenCalled();
+      expect(pluginType.toDataset).not.toHaveBeenCalled();
+      expect(screen.queryByText('example-child')).not.toBeInTheDocument();
+    });
+
+    it('keeps the other datasets when one type fails to fetch', async () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const indexPatternType = makeIndexPatternType([defaultChild]);
+      const toDataset = (path: DataStructure[], type: string) => ({
+        id: path[path.length - 1].id,
+        title: path[path.length - 1].title,
+        type,
+        timeFieldName: '@timestamp',
+      });
+      const failingType = {
+        id: PLUGIN_TYPE,
+        title: 'Example',
+        meta: { icon: { type: 'database' } },
+        fetch: jest.fn().mockRejectedValue(new Error('unavailable')),
+        toDataset: jest.fn((path: DataStructure[]) => toDataset(path, PLUGIN_TYPE)),
+      };
+      const workingType = {
+        id: 'other-direct-query',
+        title: 'Other',
+        meta: { icon: { type: 'database' } },
+        fetch: jest.fn().mockResolvedValue({
+          id: 'other-direct-query',
+          title: 'Other',
+          type: 'other-direct-query',
+          children: [{ id: 'other-1', title: 'other-dataset', type: 'other-direct-query' }],
+        }),
+        toDataset: jest.fn((path: DataStructure[]) => toDataset(path, 'other-direct-query')),
+      };
+      mockQueryService.queryString.getDatasetService = jest.fn().mockReturnValue({
+        getType: jest.fn((type: string) =>
+          type === PLUGIN_TYPE
+            ? failingType
+            : type === 'other-direct-query'
+              ? workingType
+              : indexPatternType
+        ),
+        cacheDataset: jest.fn(),
+        isDatasetAllowed: jest.fn().mockReturnValue(true),
+      });
+
+      mockQueryService.queryString.getQuery = jest.fn().mockReturnValue({ dataset: null });
+
+      renderWithContext({
+        ...defaultProps,
+        signalType: CORE_SIGNAL_TYPES.LOGS,
+        supportedTypes: [INDEX_PATTERN, PLUGIN_TYPE, 'other-direct-query'],
+      });
+
+      // The working type's dataset sorts first, so it becomes the auto-selected default: the list
+      // survived the other type's failure (without the per-type catch it would be empty).
+      await waitFor(() => {
+        expect(mockOnSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'other-1' }));
+      });
+      expect(failingType.fetch).toHaveBeenCalled();
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining(PLUGIN_TYPE),
+        expect.any(Error)
+      );
+      consoleError.mockRestore();
     });
   });
 });

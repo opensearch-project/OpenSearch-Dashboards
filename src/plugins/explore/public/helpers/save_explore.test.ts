@@ -6,6 +6,7 @@
 import { i18n } from '@osd/i18n';
 import { saveSavedExplore } from './save_explore'; // adjust path
 import { setSavedSearch } from '../application/utils/state_management/slices';
+import { takeSavedSearchOpenedBySave } from '../application/utils/saved_search_opened_by_save';
 
 jest.mock('../application/utils/state_management/slices', () => ({
   setSavedSearch: jest.fn(),
@@ -176,5 +177,66 @@ describe('saveSavedExplore', () => {
       })
     );
     expect(savedExplore.title).toBe('Old Title'); // title restored
+  });
+
+  // Whether the mark was set when the URL changed (the page initialization reads it then).
+  const saveNewAndReadMark = async (requiresExplicitRun: boolean) => {
+    savedExplore.save.mockResolvedValue('456');
+    let marked: boolean | undefined;
+    const pushMock = jest.fn(() => {
+      marked = takeSavedSearchOpenedBySave('456');
+    });
+    services.scopedHistory = { location: { hash: '#/' }, push: pushMock };
+    services.data = {
+      query: {
+        queryString: {
+          getDatasetService: () => ({
+            getType: () => ({ meta: { requiresExplicitRun } }),
+          }),
+        },
+      },
+    };
+
+    await saveSavedExplore({
+      savedExplore,
+      newTitle: 'New Title',
+      saveOptions,
+      searchContext: {
+        ...searchContext,
+        query: { query: 'test', language: 'PPL', dataset: { id: 'd', type: 'MY_TYPE' } },
+      },
+      services,
+      startSyncingQueryStateWithUrl: jest.fn(),
+      openAfterSave: true,
+    });
+
+    expect(pushMock).toHaveBeenCalled();
+    return marked;
+  };
+
+  it('marks the new saved search it opens, for an explicit-Run dataset', async () => {
+    expect(await saveNewAndReadMark(true)).toBe(true);
+  });
+
+  it('marks nothing for a new saved search of another dataset', async () => {
+    expect(await saveNewAndReadMark(false)).toBe(false);
+  });
+
+  it('marks nothing when it saves the search the page already has open', async () => {
+    savedExplore.save.mockResolvedValue('123');
+    services.scopedHistory = { location: { hash: '#/view/123' }, push: jest.fn() };
+
+    await saveSavedExplore({
+      savedExplore,
+      newTitle: 'New Title',
+      saveOptions,
+      searchContext,
+      services,
+      startSyncingQueryStateWithUrl: jest.fn(),
+      openAfterSave: true,
+    });
+
+    expect(services.scopedHistory.push).not.toHaveBeenCalled();
+    expect(takeSavedSearchOpenedBySave('123')).toBe(false);
   });
 });
