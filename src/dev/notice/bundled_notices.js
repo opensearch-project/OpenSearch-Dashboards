@@ -36,7 +36,9 @@ import { glob } from 'glob';
 
 export async function getBundledNotices(packageDirectory) {
   const pattern = resolve(packageDirectory, '*{LICENSE,NOTICE}*');
-  const paths = await glob(pattern, { windowsPathsNoEscape: true });
+  // glob >= 9 defaults `nocase` to true on macOS/Windows, which would also match directories
+  // such as `licenses/`. Keep the case-sensitive matching.
+  const paths = await glob(pattern, { windowsPathsNoEscape: true, nocase: false });
   return Promise.all(
     paths.map(async (path) => ({
       path,
