@@ -31,6 +31,7 @@ import {
 import { DEFAULT_DATA } from '../../../../data/common';
 import { DiscoverUninitialized } from '../../application/legacy/discover/application/components/uninitialized/uninitialized';
 import { useExplicitRunEmptyState } from '../../application/utils/use_explicit_run_empty_state';
+import { datasetRequiresExplicitRun } from '../../application/utils/requires_explicit_run';
 import { DiscoverNoResults } from '../../application/legacy/discover/application/components/no_results/no_results';
 import { LoadingSpinner } from '../../application/legacy/discover/application/components/loading_spinner/loading_spinner';
 import { QueryExecutionStatus } from '../../application/utils/state_management/types';
@@ -85,6 +86,10 @@ export const ExploreTabs = () => {
       dispatch(setActiveTab(tabId));
 
       if (shouldSkipQueryExecution(query)) return;
+      // A dataset type that requires an explicit Run never runs a query on a tab switch. The tab
+      // shows its results from the last Run (which runs the visualization and active tabs' queries
+      // too) or its "Start searching" state, and an edit not yet run waits for Update.
+      if (datasetRequiresExplicitRun(services?.data?.query?.queryString, query.dataset)) return;
 
       const activeTab = services.tabRegistry.getTab(tabId);
       const prepareQuery = activeTab?.prepareQuery || defaultPrepareQueryString;

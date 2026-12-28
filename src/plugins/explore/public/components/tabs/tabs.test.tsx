@@ -22,6 +22,7 @@ import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ExploreFlavor } from '../../../common';
 import { useDatasetContext } from '../../application/context';
 import { runEditorQuery } from '../../application/utils/run_editor_query';
+import { QueryExecutionStatus } from '../../application/utils/state_management/types';
 
 jest.mock('../../helpers/use_flavor_id', () => ({
   useFlavorId: jest.fn(() => 'logs'),
@@ -326,6 +327,130 @@ describe('ExploreTabsComponent', () => {
     expect(mockSetActiveTab).toHaveBeenCalledWith('explore_visualization_tab');
     expect(mockClearQueryStatusMapByKey).not.toHaveBeenCalled();
     expect(mockExecuteTabQuery).not.toHaveBeenCalled();
+  });
+
+  describe('a tab switch on a dataset type that requires an explicit Run', () => {
+    const actualSlices = jest.requireActual('../../application/utils/state_management/slices');
+    const cachedResults = {
+      'cache-key-source = logs': { hits: { hits: [] }, fieldSchema: [] },
+    };
+    // A Visualization tab that builds its own query, so its results are cached apart from the
+    // committed query's.
+    const ownQueryTabRegistry = {
+      getAllTabs: mockServices.tabRegistry.getAllTabs,
+      getTab: jest.fn((id: string) => ({
+        id,
+        label: id,
+        component: () => <div>{id} Content</div>,
+        prepareQuery:
+          id === 'explore_visualization_tab'
+            ? (query: { query: string }) => `vis-key-${query.query}`
+            : undefined,
+        flavor: [ExploreFlavor.Logs],
+      })),
+    };
+
+    const clickVisualization = ({
+      datasetType = 'EXPLICIT_RUN_TYPE',
+      results = {},
+      queryEditor = {},
+      tabRegistry = mockServices.tabRegistry,
+    }: {
+      datasetType?: string;
+      results?: Record<string, unknown>;
+      queryEditor?: Record<string, unknown>;
+      tabRegistry?: unknown;
+    } = {}) => {
+      const store = createMockStore({
+        ui: { activeTabId: 'logs_tab', showHistogram: true },
+        query: {
+          query: 'source = logs',
+          language: 'PPL',
+          dataset: { id: 'd1', title: 'd1', type: datasetType },
+        },
+        results,
+        queryEditor,
+      });
+      const services = {
+        tabRegistry,
+        data: {
+          query: {
+            queryString: {
+              getDatasetService: () => ({
+                getType: (type: string) => ({
+                  meta: { requiresExplicitRun: type === 'EXPLICIT_RUN_TYPE' },
+                }),
+              }),
+            },
+          },
+        },
+      };
+      render(
+        <Provider store={store}>
+          <OpenSearchDashboardsContextProvider services={services}>
+            <ExploreTabs />
+          </OpenSearchDashboardsContextProvider>
+        </Provider>
+      );
+      fireEvent.click(screen.getByText('Visualization'));
+      expect(mockSetActiveTab).toHaveBeenCalledWith('explore_visualization_tab');
+    };
+
+    beforeEach(() => {
+      // The real action, so the clicked tab becomes the active one.
+      mockSetActiveTab.mockImplementation((tabId: string) => actualSlices.setActiveTab(tabId));
+    });
+
+    afterEach(() => {
+      mockSetActiveTab.mockImplementation(
+        () => ({ type: 'ui/setActiveTab', payload: {} }) as ReturnType<typeof setActiveTab>
+      );
+    });
+
+    it('runs nothing before the first Run, and the tab shows the "Start searching" state', () => {
+      clickVisualization();
+
+      expect(mockClearQueryStatusMapByKey).not.toHaveBeenCalled();
+      expect(mockExecuteTabQuery).not.toHaveBeenCalled();
+      expect(screen.getByTestId('uninitialized')).toHaveAttribute(
+        'data-requires-explicit-run',
+        'true'
+      );
+    });
+
+    it('runs nothing when the last Run is cached, and the tab shows its results', () => {
+      clickVisualization({
+        results: cachedResults,
+        queryEditor: { overallQueryStatus: { status: QueryExecutionStatus.READY } },
+      });
+
+      expect(mockExecuteTabQuery).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('uninitialized')).not.toBeInTheDocument();
+      expect(screen.getByText('Visualization Content')).toBeInTheDocument();
+    });
+
+    it('runs nothing after a Run with an edit not yet run, even for a tab query not run yet', () => {
+      clickVisualization({
+        results: cachedResults,
+        queryEditor: {
+          overallQueryStatus: { status: QueryExecutionStatus.READY },
+          isQueryEditorDirty: true,
+        },
+        tabRegistry: ownQueryTabRegistry,
+      });
+
+      expect(mockClearQueryStatusMapByKey).not.toHaveBeenCalled();
+      expect(mockExecuteTabQuery).not.toHaveBeenCalled();
+    });
+
+    it('still runs the tab query for a dataset type without an explicit Run', () => {
+      clickVisualization({ datasetType: 'INDEX_PATTERN' });
+
+      expect(mockClearQueryStatusMapByKey).toHaveBeenCalled();
+      expect(mockExecuteTabQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ cacheKey: 'cache-key-source = logs' })
+      );
+    });
   });
 
   it('should render selected tab content when activeTabId is set', () => {

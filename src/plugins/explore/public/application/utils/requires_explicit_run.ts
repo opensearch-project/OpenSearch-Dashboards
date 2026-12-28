@@ -37,8 +37,9 @@ export const getDatasetTypeConfig = (
  * language switch, a new search, opening a saved search or saved query, picking a recent query,
  * filter for value, an auto-refresh tick before the user has run the query, the Metrics previews
  * and metric detail) must check this first and not run when it returns true. A run the user asks
- * for (Run, a time range update, a tab switch, "filter for pattern", an assistant action that
- * runs a query) must not check it.
+ * for (Run, a time range update, "filter for pattern", an assistant action that runs a query) must
+ * not check it. A tab switch only shows what the user has already run: for such a dataset it never
+ * runs a query, and the tab shows its results from the last Run or its "Start searching" state.
  */
 export const datasetRequiresExplicitRun = (
   queryString: Pick<QueryStringContract, 'getDatasetService'> | undefined,
