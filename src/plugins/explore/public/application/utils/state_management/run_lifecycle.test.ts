@@ -23,7 +23,7 @@ import { createDatasetChangeMiddleware } from './middleware/dataset_change_middl
 import { createOverallStatusMiddleware } from './middleware/overall_status_middleware';
 import { runQueryActionCreator } from './actions/query_editor/run_query';
 import { loadQueryActionCreator } from './actions/query_editor/load_query';
-import { abortAllActiveQueries } from './actions/query_actions';
+import { abortAllActiveQueries, supersedeAllActiveQueries } from './actions/query_actions';
 import { patternsModeCache } from '../../../../../data/public/ppl_settings/patterns_mode_cache';
 import { resetExploreStateActionCreator } from './actions/reset_explore_state';
 import { setQueryState, setQueryWithHistory } from './slices';
@@ -642,6 +642,18 @@ describe('queries still running when what they were run for is replaced', () => 
     it('is stopped by Stop before it sends anything', async () => {
       const { hook } = await waitingRun();
       abortAllActiveQueries();
+
+      finishModeFetch({ patternMode: 'label', patternModeMeasured: true });
+      await flush();
+      expect(fetches).toHaveLength(0);
+      hook.unmount();
+    });
+
+    // What a newer Run of the same query does first. The query is unchanged, so only the wait's
+    // registration (not the query check after it) can stop the waiting run.
+    it('is stopped when a newer run supersedes it, even with the same query', async () => {
+      const { hook } = await waitingRun();
+      supersedeAllActiveQueries();
 
       finishModeFetch({ patternMode: 'label', patternModeMeasured: true });
       await flush();

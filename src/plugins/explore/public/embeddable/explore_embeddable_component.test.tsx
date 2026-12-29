@@ -261,6 +261,9 @@ describe('ExploreEmbeddableComponent', () => {
     const props = {
       ...mockSearchProps,
       indexPattern: 'my-index',
+      // processDisplayedColumns (the explicit-Run path) reads fields off the dataset; the legacy
+      // path's helper is mocked in this file.
+      requiresExplicitRun: true,
       columns: [],
       rows: [],
       error: { name: 'Error', message: 'index not found' },
