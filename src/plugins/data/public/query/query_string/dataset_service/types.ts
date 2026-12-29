@@ -89,6 +89,15 @@ export interface DatasetTypeConfig {
     noSavedObject?: boolean;
     /** Optional supportsTimeFilter determines if a time field is supported */
     supportsTimeFilter?: boolean;
+    /**
+     * Optional. When true, a filter on a column that the dataset's data view doesn't list still
+     * selects rows in the type's searches, as for a type that learns its fields from each query. A
+     * dashboard panel's "Filter for value" on such a column then filters by the column's name.
+     * Leave it unset when such columns are usually computed by the query (an eval or stats alias),
+     * since a filter can't select on those; the panel then filters only on the data view's fields.
+     * Defaults to false.
+     */
+    supportsResultColumnFilters?: boolean;
     /** Optional isFieldLoadAsync determines if field loads are async */
     isFieldLoadAsync?: boolean;
     /**
