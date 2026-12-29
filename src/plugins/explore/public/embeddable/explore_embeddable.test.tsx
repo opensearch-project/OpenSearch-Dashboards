@@ -129,6 +129,7 @@ interface TestContainerInput extends ContainerInput {
   filters?: any[];
   query?: any;
   timeRange?: any;
+  isVisible?: boolean;
 }
 
 class TestDashboardContainer extends Container<{}, TestContainerInput> {
@@ -164,6 +165,7 @@ class TestDashboardContainer extends Container<{}, TestContainerInput> {
       filters: this.input.filters,
       query: this.input.query,
       timeRange: this.input.timeRange,
+      isVisible: this.input.isVisible,
     } as Partial<EmbeddableInput>;
   }
 
@@ -210,12 +212,19 @@ function createMockServices() {
 }
 
 function createMockSearchSource(overrides: any = {}) {
+  const indexPattern = {
+    id: 'test-index',
+    getFieldByName: jest.fn((name: string) => ({ name, sortable: true })),
+    fields: {
+      getByName: jest.fn((name: string) => ({ name })),
+    },
+  };
   const base: any = {
     setField: jest.fn().mockReturnThis(),
     setFields: jest.fn().mockReturnThis(),
     setParent: jest.fn().mockReturnThis(),
     getField: jest.fn((field) => {
-      if (field === 'index') return { id: 'test-index' };
+      if (field === 'index') return indexPattern;
       if (field === 'query') return { query: 'test', language: 'PPL' };
       return null;
     }),
@@ -288,6 +297,35 @@ describe('ExploreEmbeddable', () => {
     );
   });
 
+  const createEmbeddableForTest = (
+    id: string,
+    savedExploreOverrides: Record<string, unknown> = {},
+    inputOverrides: Partial<ExploreInput> = {}
+  ) => {
+    const localContainer = createTestContainer(id);
+    const localServices = createMockServices();
+    const savedExplore = {
+      ...mockSavedExplore,
+      ...savedExploreOverrides,
+    };
+    const instance = new ExploreEmbeddable(
+      {
+        savedExplore,
+        editUrl: '/app/explore/logs/test',
+        editPath: 'test',
+        indexPatterns: [],
+        editable: true,
+        filterManager: localServices.filterManager,
+        services: localServices,
+        editApp: 'explore/logs',
+      },
+      { ...mockInput, ...inputOverrides, id },
+      mockExecuteTriggerActions,
+      localContainer
+    );
+    return { instance, localContainer, savedExplore };
+  };
+
   afterEach(() => {
     embeddable.destroy();
     container.destroy();
@@ -340,13 +378,8 @@ describe('ExploreEmbeddable', () => {
     expect(typeof embeddable.getInspectorAdapters().data.setTabularLoader).toBe('function');
   });
 
-  test('initializes search props correctly', () => {
-    // @ts-ignore - accessing private property for testing
-    const searchProps = embeddable.searchProps;
-
-    expect(searchProps).toBeDefined();
-    expect(searchProps?.title).toBe('Test Explore');
-    expect(searchProps?.description).toBe('Test description');
+  test('has no view state before the panel is mounted or explicitly fetched', () => {
+    expect((embeddable as any).state).toBeUndefined();
   });
 
   test('cleans up when destroy is called', () => {
@@ -375,12 +408,38 @@ describe('ExploreEmbeddable', () => {
   });
 
   test('handles fetch correctly', async () => {
-    // @ts-ignore
-    await embeddable.fetch();
+    await (embeddable as any).fetch();
 
     expect(mockSavedExplore.searchSource.fetch).toHaveBeenCalled();
     expect(embeddable.getOutput().loading).toBe(false);
     expect(embeddable.getOutput().error).toBeUndefined();
+    expect((embeddable as any).state).toEqual(
+      expect.objectContaining({
+        status: 'ready',
+        content: expect.objectContaining({ kind: 'logs' }),
+      })
+    );
+  });
+
+  test('uses the same React component type across state transitions', () => {
+    (embeddable as any).root = mockRoot;
+
+    (embeddable as any).transitionToReady({
+      kind: 'logs',
+      dataset: (embeddable as any).indexPattern,
+      sampleSize: 500,
+      rows: [],
+      hits: 0,
+    });
+    const readyElement = mockRender.mock.calls.at(-1)?.[0];
+
+    (embeddable as any).transitionToError({
+      name: 'Error',
+      message: 'failed',
+    });
+    const errorElement = mockRender.mock.calls.at(-1)?.[0];
+
+    expect(errorElement.type).toBe(readyElement.type);
   });
 
   describe('fetch error message', () => {
@@ -394,14 +453,11 @@ describe('ExploreEmbeddable', () => {
 
     const failWith = async (error: unknown) => {
       mockSavedExplore.searchSource.fetch.mockRejectedValueOnce(error);
-      // @ts-ignore
-      embeddable.node = mockNode;
-      // @ts-ignore
-      await embeddable.updateHandler(embeddable.searchProps, true);
+      (embeddable as any).node = mockNode;
+      await (embeddable as any).handleInputChange(true);
       const output = embeddable.getOutput();
       expect(output.loading).toBe(false);
-      // @ts-ignore
-      expect(embeddable.searchProps.error).toEqual(output.error);
+      expect((embeddable as any).state).toEqual({ status: 'error', error: output.error });
       return output.error!;
     };
 
@@ -500,8 +556,7 @@ describe('ExploreEmbeddable', () => {
         mockExecuteTriggerActions,
         container
       );
-      // @ts-ignore
-      panel.node = mockNode;
+      (panel as any).node = mockNode;
     });
 
     afterEach(() => panel.destroy());
@@ -519,8 +574,7 @@ describe('ExploreEmbeddable', () => {
 
       pending[0].resolve(response('first'));
       await flush();
-      // @ts-ignore
-      expect(panel.searchProps.rows).toEqual(response('first').hits.hits);
+      expect((panel as any).state.content.rows).toEqual(response('first').hits.hits);
     });
 
     test('the next tick after the query settles runs it again', async () => {
@@ -561,50 +615,51 @@ describe('ExploreEmbeddable', () => {
       expect(pending).toHaveLength(3);
     });
 
-    test('is loading, with no rows, until the first run settles', async () => {
+    test('is loading, with no view state, until the first run settles', async () => {
       panel.reload();
       await flush();
-      // @ts-ignore
-      expect(panel.searchProps.isLoading).toBe(true);
-      // @ts-ignore
-      expect(panel.searchProps.rows).toEqual([]);
+      expect(panel.getOutput().loading).toBe(true);
+      expect((panel as any).state).toBeUndefined();
 
       pending[0].resolve(response('first'));
       await flush();
-      // @ts-ignore
-      expect(panel.searchProps.isLoading).toBe(false);
+      expect(panel.getOutput().loading).toBe(false);
+      expect((panel as any).state.status).toBe('ready');
     });
   });
 
-  test('reload calls updateHandler with force=true', () => {
-    // @ts-ignore
-    const spy = jest.spyOn(embeddable as any, 'updateHandler').mockResolvedValue(undefined);
+  test('reload requests a forced input refresh', () => {
+    const spy = jest.spyOn(embeddable as any, 'handleInputChange').mockResolvedValue(undefined);
     embeddable.reload();
-    expect(spy).toHaveBeenCalledWith(expect.anything(), true);
+    expect(spy).toHaveBeenCalledWith(true);
   });
 
-  test('reload does nothing when searchProps does not exist', () => {
-    // @ts-ignore
-    embeddable.searchProps = undefined;
-    // @ts-ignore
-    const spy = jest.spyOn(embeddable as any, 'updateHandler');
-    embeddable.reload();
-    expect(spy).not.toHaveBeenCalled();
+  test('output changes do not trigger data fetches', () => {
+    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+
+    (embeddable as any).updateOutput({ loading: true });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test('onContainerError aborts and updates output', () => {
-    // @ts-ignore
-    embeddable.abortController = { abort: jest.fn() };
-    // @ts-ignore
-    embeddable.renderComplete = { dispatchError: jest.fn() };
-    const updateSpy = jest.spyOn(embeddable as any, 'updateOutput');
+    const abort = jest.fn();
+    (embeddable as any).abortController = { abort };
     const error = new Error('test error');
 
     embeddable.onContainerError(error);
 
-    // @ts-ignore
-    expect(embeddable.abortController.abort).toHaveBeenCalled();
-    expect(updateSpy).toHaveBeenCalledWith({ loading: false, error });
+    expect(abort).toHaveBeenCalled();
+    expect(embeddable.getOutput()).toEqual(
+      expect.objectContaining({
+        loading: false,
+        error: { name: 'Error', message: 'test error' },
+      })
+    );
+    expect((embeddable as any).state).toEqual({
+      status: 'error',
+      error: { name: 'Error', message: 'test error' },
+    });
   });
 
   test('destroy is idempotent', () => {
@@ -616,75 +671,66 @@ describe('ExploreEmbeddable', () => {
   });
 
   test('onContainerError works when abortController is undefined', () => {
-    // @ts-ignore
-    embeddable.abortController = undefined;
-    // @ts-ignore
-    embeddable.renderComplete = { dispatchError: jest.fn() };
-    const updateSpy = jest.spyOn(embeddable as any, 'updateOutput');
+    (embeddable as any).abortController = undefined;
     const error = new Error('test error');
 
     embeddable.onContainerError(error);
 
-    // @ts-ignore
-    expect(embeddable.renderComplete.dispatchError).toHaveBeenCalled();
-    expect(updateSpy).toHaveBeenCalledWith({ loading: false, error });
+    expect(embeddable.getOutput().error).toEqual({
+      name: 'Error',
+      message: 'test error',
+    });
   });
 
-  test('renderComponent does nothing if searchProps is undefined', () => {
-    // @ts-ignore
-    embeddable.searchProps = undefined;
-    // @ts-ignore
-    expect(() => embeddable.renderComponent(mockNode, undefined)).not.toThrow();
+  test('renderComponent does nothing before state and root are available', () => {
+    expect(() => (embeddable as any).renderComponent()).not.toThrow();
   });
 
   test('destroy handles missing resources gracefully', () => {
-    // @ts-ignore
-    embeddable.subscription = undefined;
-    // @ts-ignore
-    embeddable.autoRefreshFetchSubscription = undefined;
-    // @ts-ignore
-    embeddable.abortController = undefined;
-    // @ts-ignore
-    embeddable.searchProps = undefined;
-    // @ts-ignore
-    embeddable.node = undefined;
+    (embeddable as any).inputSubscription = undefined;
+    (embeddable as any).autoRefreshFetchSubscription = undefined;
+    (embeddable as any).abortController = undefined;
+    (embeddable as any).node = undefined;
     expect(() => embeddable.destroy()).not.toThrow();
   });
 
   test('handles column actions correctly', () => {
     const updateInputSpy = jest.spyOn(embeddable, 'updateInput');
-    // @ts-ignore
-    const searchProps = embeddable.searchProps;
 
-    searchProps?.onAddColumn?.('column3');
+    (embeddable as any).onAddColumn('column3');
     expect(updateInputSpy).toHaveBeenCalledWith(
       expect.objectContaining({ columns: expect.anything() })
     );
 
-    searchProps?.onRemoveColumn?.('column1');
+    (embeddable as any).onRemoveColumn('column1');
     expect(updateInputSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ columns: expect.anything() })
-    );
-
-    searchProps?.onMoveColumn?.('column1', 1);
-    expect(updateInputSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ columns: expect.anything() })
-    );
-
-    searchProps?.onSetColumns?.(['column3', 'column4']);
-    expect(updateInputSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ columns: expect.anything() })
+      expect.objectContaining({
+        columns: expect.anything(),
+        sort: [],
+      })
     );
   });
 
-  test('handles filter action correctly', async () => {
-    // @ts-ignore
-    const searchProps = embeddable.searchProps;
-    await searchProps?.onFilter?.({ name: 'field1' } as any, ['value1'], 'is');
+  test('updates log columns without refetching the result set', async () => {
+    (embeddable as any).root = mockRoot;
+    (embeddable as any).node = mockNode;
+    await (embeddable as any).handleInputChange(true);
+    mockRender.mockClear();
+    mockSavedExplore.searchSource.fetch.mockClear();
+
+    embeddable.updateInput({ columns: ['column3'] });
+
+    expect(mockSavedExplore.searchSource.fetch).not.toHaveBeenCalled();
+    expect(mockRender.mock.calls.at(-1)?.[0].props.selectedColumns).toEqual(['column3']);
+  });
+
+  test('handles filter action correctly', () => {
+    (embeddable as any).onFilter('field1', 'value1', '+');
+
     expect(mockExecuteTriggerActions).toHaveBeenCalled();
   });
 
-  test('onFilter returns early when indexPattern is not available', async () => {
+  test('onFilter returns early when indexPattern is not available', () => {
     const mockServices = createMockServices();
     const noIndexContainer = createTestContainer('no-index-filter-emb');
     const noIndexSearchSource = createMockSearchSource({
@@ -712,18 +758,7 @@ describe('ExploreEmbeddable', () => {
       noIndexContainer
     );
 
-    // Manually set searchProps to enable onFilter testing
-    // @ts-ignore
-    embeddableNoIndex.searchProps = {
-      onFilter: async (field: any, value: any, operator: any) => {
-        const indexPattern = noIndexSearchSource.getField('index');
-        if (!indexPattern) return;
-      },
-    };
-
-    // @ts-ignore
-    const searchProps = embeddableNoIndex.searchProps;
-    await searchProps?.onFilter?.({ name: 'field1' } as any, ['value1'], 'is');
+    (embeddableNoIndex as any).onFilter('field1', 'value1', '+');
 
     expect(mockExecuteTriggerActionsLocal).not.toHaveBeenCalled();
 
@@ -758,28 +793,25 @@ describe('ExploreEmbeddable', () => {
       noIndexContainer
     );
 
-    // @ts-ignore
-    expect(embeddableNoIndex.searchProps).toBeDefined();
-    // @ts-ignore
-    expect(embeddableNoIndex.searchProps?.indexPattern).toBeNull();
+    expect((embeddableNoIndex as any).indexPattern).toBeUndefined();
 
     embeddableNoIndex.destroy();
     noIndexContainer.destroy();
   });
 
-  test('onAddColumn/onRemoveColumn/onMoveColumn/onSetColumns handle undefined columns gracefully', () => {
-    // @ts-ignore
-    const searchProps = embeddable.searchProps;
-    if (searchProps) {
-      searchProps.columns = undefined;
-      expect(() => searchProps.onAddColumn && searchProps.onAddColumn('col')).not.toThrow();
-      expect(() => searchProps.onRemoveColumn && searchProps.onRemoveColumn('col')).not.toThrow();
-      expect(() => searchProps.onMoveColumn && searchProps.onMoveColumn('col', 1)).not.toThrow();
-      expect(() => searchProps.onSetColumns && searchProps.onSetColumns(['a', 'b'])).not.toThrow();
-    }
+  test('column actions handle missing columns gracefully', () => {
+    const { instance, localContainer } = createEmbeddableForTest('no-columns-emb', {
+      columns: undefined,
+    });
+
+    expect(() => (instance as any).onAddColumn('col')).not.toThrow();
+    expect(() => (instance as any).onRemoveColumn('col')).not.toThrow();
+
+    instance.destroy();
+    localContainer.destroy();
   });
 
-  test('renders successfully even without index pattern', () => {
+  test('reports a render error when the logs view has no index pattern', async () => {
     const mockServices = createMockServices();
     const noIndexContainer = createTestContainer('no-index-emb');
     const noIndexSearchSource = createMockSearchSource({
@@ -805,67 +837,67 @@ describe('ExploreEmbeddable', () => {
       noIndexContainer
     );
 
-    // @ts-ignore
-    expect(emb.searchProps).toBeDefined();
-    expect(() => emb.render(mockNode)).not.toThrow();
+    await (emb as any).fetch();
+
+    expect((emb as any).state).toEqual({
+      status: 'error',
+      error: {
+        name: 'Error',
+        message: 'Cannot render the Explore logs table without a data view',
+      },
+    });
 
     emb.destroy();
     noIndexContainer.destroy();
   });
 
-  test('updateHandler skips fetch when node is not set', async () => {
-    // @ts-ignore
+  test('handleInputChange skips fetch when the panel is not mounted', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore - no node set yet
-    embeddable.node = undefined;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    (embeddable as any).node = undefined;
+
+    await (embeddable as any).handleInputChange(true);
+
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test('updateHandler fetches when node is set and force=true', async () => {
-    // @ts-ignore
+  test('handleInputChange fetches when the panel is mounted and force=true', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    (embeddable as any).node = mockNode;
+
+    await (embeddable as any).handleInputChange(true);
+
     expect(fetchSpy).toHaveBeenCalled();
   });
 
-  test('updateHandler fetches on the first render even without a time range', async () => {
-    // @ts-ignore
+  test('handleInputChange fetches on the first render even without a time range', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    embeddable.input.timeRange = undefined;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
+    (embeddable as any).node = mockNode;
+    (embeddable as any).input.timeRange = undefined;
+
+    await (embeddable as any).handleInputChange();
+
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   // A panel whose saved search's dataset type does (or doesn't) need an explicit Run.
-  const createPanelOn = (requiresExplicitRun: boolean) => {
+  const createPanelOn = (requiresExplicitRun: boolean, { mockFetch = true } = {}) => {
     const services = createMockServices();
     services.data.query.queryString.getDatasetService = jest.fn().mockReturnValue({
       getType: jest.fn().mockReturnValue({ meta: { requiresExplicitRun } }),
     });
     const panelContainer = createTestContainer('dataset-panel');
+    const searchSource = createMockSearchSource({
+      getField: jest.fn((field) => {
+        if (field === 'index') return { id: 'test-index' };
+        if (field === 'query') {
+          return { query: 'test', language: 'PPL', dataset: { id: 'd', type: 'MY_TYPE' } };
+        }
+        return null;
+      }),
+    });
     const panel = new ExploreEmbeddable(
       {
-        savedExplore: {
-          ...mockSavedExplore,
-          searchSource: createMockSearchSource({
-            getField: jest.fn((field) => {
-              if (field === 'index') return { id: 'test-index' };
-              if (field === 'query') {
-                return { query: 'test', language: 'PPL', dataset: { id: 'd', type: 'MY_TYPE' } };
-              }
-              return null;
-            }),
-          }),
-        },
+        savedExplore: { ...mockSavedExplore, searchSource },
         editUrl: '/app/explore/logs/test',
         editPath: 'test',
         indexPatterns: [],
@@ -878,246 +910,368 @@ describe('ExploreEmbeddable', () => {
       mockExecuteTriggerActions,
       panelContainer
     );
-    // @ts-ignore
-    const fetchSpy = jest.spyOn(panel as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    panel.node = mockNode;
+    const fetchSpy = mockFetch
+      ? jest.spyOn(panel as any, 'fetch').mockResolvedValue(undefined)
+      : undefined;
+    (panel as any).node = mockNode;
     const cleanup = () => {
       panel.destroy();
       panelContainer.destroy();
     };
-    return { panel: panel as any, fetchSpy, cleanup };
+    return { panel: panel as any, fetchSpy, searchSource, cleanup };
   };
 
-  test('sets searchProps.requiresExplicitRun from the saved search dataset type', () => {
+  test('reads requiresExplicitRun from the saved search dataset type', () => {
     const explicit = createPanelOn(true);
     const other = createPanelOn(false);
-    expect(explicit.panel.searchProps.requiresExplicitRun).toBe(true);
-    expect(other.panel.searchProps.requiresExplicitRun).toBe(false);
+    expect(explicit.panel.requiresExplicitRun).toBe(true);
+    expect(other.panel.requiresExplicitRun).toBe(false);
     explicit.cleanup();
     other.cleanup();
   });
 
-  test('updateHandler does not re-run an explicit-Run panel when only the dashboard query changes', async () => {
+  test('does not re-run an explicit-Run panel when only the dashboard query changes', async () => {
     // The panel's own query is what runs; a dashboard query (DQL or Lucene) can't be added to it,
     // so re-running would return the same rows as if they had been filtered.
     const { panel, fetchSpy, cleanup } = createPanelOn(true);
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     panel.input.query = { query: 'level:ERROR', language: 'kuery' };
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     // A time range change still re-runs it.
     panel.input.timeRange = { from: 'now-1h', to: 'now' };
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     cleanup();
   });
 
-  test('updateHandler re-runs another panel when the dashboard query changes, as before', async () => {
+  test('re-runs another panel when the dashboard query changes, as before', async () => {
     const { panel, fetchSpy, cleanup } = createPanelOn(false);
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     panel.input.query = { query: 'level:ERROR', language: 'kuery' };
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     cleanup();
   });
 
-  test('updateHandler owes no fetch for a dashboard query change on a hidden explicit-Run panel', async () => {
+  test('owes no fetch for a dashboard query change on a hidden explicit-Run panel', async () => {
     const { panel, fetchSpy, cleanup } = createPanelOn(true);
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     panel.input.isVisible = false;
     panel.input.query = { query: 'level:ERROR', language: 'kuery' };
-    await panel.updateHandler(panel.searchProps);
+    await panel.handleInputChange();
     expect(panel.pendingFetchOnResume).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     cleanup();
   });
 
-  test('updateHandler skips fetch while not visible and records one is owed', async () => {
-    // @ts-ignore
+  describe('loading state', () => {
+    // The search starts after the panel awaits a setting, so settle it once it has started.
+    const deferFetch = (searchSource: any) => {
+      let resolveFetch: ((value: unknown) => void) | undefined;
+      searchSource.fetch.mockImplementationOnce(
+        () => new Promise((resolve) => (resolveFetch = resolve))
+      );
+      return async (rows: unknown[]) => {
+        while (!resolveFetch) await new Promise((resolve) => setTimeout(resolve, 0));
+        resolveFetch({ hits: { hits: rows, total: rows.length } });
+      };
+    };
+    const lastRenderedState = () => mockRender.mock.calls.at(-1)?.[0].props.state;
+
+    test('shows a loading state, not "No results", before the first explicit run settles', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      const settle = deferFetch(searchSource);
+
+      const run = panel.fetch();
+      expect(lastRenderedState()).toEqual({ status: 'loading' });
+
+      await settle([{ _id: '1', _source: { field1: 'value1' } }]);
+      await run;
+      expect(lastRenderedState()).toEqual(expect.objectContaining({ status: 'ready' }));
+      cleanup();
+    });
+
+    test('shows the loading state again while a run follows one that returned nothing', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      searchSource.fetch.mockResolvedValueOnce({ hits: { hits: [], total: 0 } });
+      await panel.fetch();
+      expect(lastRenderedState().content.rows).toEqual([]);
+
+      const settle = deferFetch(searchSource);
+      const run = panel.fetch();
+      expect(lastRenderedState()).toEqual({ status: 'loading' });
+      await settle([]);
+      await run;
+      cleanup();
+    });
+
+    test('keeps the previous results on screen while a refresh runs', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(true, { mockFetch: false });
+      panel.root = mockRoot;
+      searchSource.fetch.mockResolvedValueOnce({
+        hits: { hits: [{ _id: '1', _source: { field1: 'value1' } }], total: 1 },
+      });
+      await panel.fetch();
+      const previous = panel.state;
+      mockRender.mockClear();
+
+      const settle = deferFetch(searchSource);
+      const run = panel.fetch();
+      expect(panel.state).toBe(previous);
+      expect(mockRender).not.toHaveBeenCalled();
+      await settle([]);
+      await run;
+      cleanup();
+    });
+
+    test('shows no loading state for another dataset, as before', async () => {
+      const { panel, searchSource, cleanup } = createPanelOn(false, { mockFetch: false });
+      panel.root = mockRoot;
+      const settle = deferFetch(searchSource);
+
+      const run = panel.fetch();
+      expect(panel.state).toBeUndefined();
+      expect(mockRender).not.toHaveBeenCalled();
+
+      await settle([]);
+      await run;
+      cleanup();
+    });
+  });
+
+  test('handleInputChange skips fetch while not visible and records one is owed', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore - set input directly to avoid retriggering the input subscription
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    (embeddable as any).node = mockNode;
+    // Set input directly to avoid retriggering the input subscription.
+    (embeddable as any).input.isVisible = false;
+
+    await (embeddable as any).handleInputChange(true);
+
     expect(fetchSpy).not.toHaveBeenCalled();
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(true);
+    expect((embeddable as any).pendingFetchOnResume).toBe(true);
   });
 
-  test('updateHandler runs the owed fetch once when the panel becomes visible', async () => {
-    // @ts-ignore
+  test('handleInputChange runs the owed fetch once when the panel becomes visible', async () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // Owe a fetch from a prior not-visible cycle; input is otherwise unchanged.
-    // @ts-ignore
-    embeddable.pendingFetchOnResume = true;
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, false);
+    (embeddable as any).node = mockNode;
+    (embeddable as any).pendingFetchOnResume = true;
+    (embeddable as any).input.isVisible = true;
+
+    await (embeddable as any).handleInputChange();
+
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(false);
+    expect((embeddable as any).pendingFetchOnResume).toBe(false);
   });
 
-  test('updateHandler does not owe a fetch for a visibility-only change', async () => {
-    // @ts-ignore
+  test('does not refetch a mounted panel after a visibility-only collapse and expansion', () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // Initial visible load establishes prevState.
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    // The first render fetches, even without a time range from the container.
+    embeddable.render(mockNode);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // Hide the panel; input$ emits with only isVisible changed.
-    // @ts-ignore
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // The collapse itself must not record an owed fetch.
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(false);
-    // Show the panel again; no data input changed while hidden.
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
+
+    container.updateInput({ isVisible: false });
+    container.updateInput({ isVisible: true });
+
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('updateHandler fetches once on resume after a forced refresh while not visible', async () => {
-    // @ts-ignore
+  test('fetches once on expansion after repeated forced refreshes while hidden', () => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    // The first render fetches, even without a time range from the container.
+    embeddable.render(mockNode);
+    container.updateInput({ isVisible: false });
+
+    embeddable.reload();
+    embeddable.reload();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // A forced refresh (e.g. auto-refresh or reload) arrives while hidden.
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(true);
-    // Expand with no data change; the owed fetch runs exactly once.
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
+
+    container.updateInput({ isVisible: true });
+    embeddable.updateInput({ columns: ['column3'] });
+
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  test('updateHandler fetches once on resume after a data change while not visible', async () => {
-    // @ts-ignore
-    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
-    // @ts-ignore
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // @ts-ignore
-    embeddable.input.timeRange = { from: 'now-1h', to: 'now' };
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // The data change while hidden records an owed fetch.
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(true);
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-  });
-
-  test('updateHandler does not owe a fetch when only disabled filters change while not visible', async () => {
-    // @ts-ignore
-    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    embeddable.input.filters = [];
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // Adding a disabled filter does not change the query, so no fetch is owed.
-    // @ts-ignore
-    embeddable.input.filters = [
-      {
-        meta: { alias: null, negate: false, disabled: true },
-        query: { match_phrase: { 'machine.os': 'win 8' } },
+  test.each([
+    { name: 'time range', input: { timeRange: { from: 'now-1h', to: 'now' } } },
+    { name: 'query', input: { query: { query: 'source=updated-logs', language: 'PPL' } } },
+    {
+      name: 'enabled filters',
+      input: {
+        filters: [
+          {
+            meta: { alias: null, negate: false, disabled: false },
+            query: { match_phrase: { 'machine.os': 'win 8' } },
+          },
+        ],
       },
-    ];
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(false);
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test('updateHandler does not owe a fetch for a columns or sort change while not visible', async () => {
-    // @ts-ignore
+    },
+  ])('fetches once on expansion after $name changes while hidden', ({ input }) => {
     const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
-    // @ts-ignore
-    embeddable.node = mockNode;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps, true);
+    // The first render fetches, even without a time range from the container.
+    embeddable.render(mockNode);
+    container.updateInput({ isVisible: false });
+
+    container.updateInput(input);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    embeddable.input.isVisible = false;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // Columns and sort are display-only and never fetch, even while visible.
-    // @ts-ignore
-    embeddable.input.columns = ['machine.os'];
-    // @ts-ignore
-    embeddable.input.sort = [['machine.os', 'asc']];
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    // @ts-ignore
-    expect(embeddable.pendingFetchOnResume).toBe(false);
-    // On resume the new columns and sort are applied without a fetch.
-    // @ts-ignore
-    embeddable.input.isVisible = true;
-    // @ts-ignore
-    await embeddable.updateHandler(embeddable.searchProps);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // @ts-ignore
-    expect(embeddable.searchProps.columns).toEqual(['machine.os']);
-    // @ts-ignore
-    expect(embeddable.searchProps.sort).toEqual([['machine.os', 'asc']]);
+
+    container.updateInput({ isVisible: true });
+    embeddable.updateInput({ columns: ['column3'] });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  test('fetch handles missing searchProps gracefully', async () => {
-    // @ts-ignore
-    embeddable.searchProps = undefined;
-    // @ts-ignore
-    await expect(embeddable.fetch()).resolves.toBeUndefined();
+  test('does not refetch on expansion when only disabled filters changed while hidden', () => {
+    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    container.updateInput({ filters: [] });
+    // The first render fetches, even without a time range from the container.
+    embeddable.render(mockNode);
+    container.updateInput({ isVisible: false });
+
+    container.updateInput({
+      filters: [
+        {
+          meta: { alias: null, negate: false, disabled: true },
+          query: { match_phrase: { 'machine.os': 'win 8' } },
+        },
+      ],
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    container.updateInput({ isVisible: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('applies columns and sort changes on expansion without refetching the result set', async () => {
+    embeddable.render(mockNode);
+    await (embeddable as any).handleInputChange(true);
+    const currentContent = (embeddable as any).state.content;
+    mockSavedExplore.searchSource.fetch.mockClear();
+    mockRender.mockClear();
+    container.updateInput({ isVisible: false });
+
+    embeddable.updateInput({ columns: ['machine.os'], sort: [['machine.os', 'asc']] });
+
+    expect(mockSavedExplore.searchSource.fetch).not.toHaveBeenCalled();
+    expect(mockRender).not.toHaveBeenCalled();
+
+    container.updateInput({ isVisible: true });
+
+    expect(mockSavedExplore.searchSource.fetch).not.toHaveBeenCalled();
+    expect(embeddable.getInput().sort).toEqual([['machine.os', 'asc']]);
+    expect(mockRender.mock.calls.at(-1)?.[0].props).toEqual(
+      expect.objectContaining({
+        selectedColumns: ['machine.os'],
+        state: { status: 'ready', content: currentContent },
+      })
+    );
+  });
+
+  test('defers mounted panel refreshes while hidden and fetches once on expansion', () => {
+    const fetchSpy = jest.spyOn(embeddable as any, 'fetch').mockResolvedValue(undefined);
+    container.updateInput({ isVisible: false });
+    embeddable.render(mockNode);
+    embeddable.reload();
+    embeddable.reload();
+    container.updateInput({ timeRange: { from: 'now-1h', to: 'now' } });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    container.updateInput({ isVisible: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    embeddable.updateInput({ columns: ['column3'] });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaves the current view untouched while a refresh is loading', async () => {
+    const currentContent = {
+      kind: 'logs',
+      dataset: (embeddable as any).indexPattern,
+      sampleSize: 500,
+      rows: [],
+      hits: 0,
+    };
+    (embeddable as any).state = { status: 'ready', content: currentContent };
+    (embeddable as any).root = mockRoot;
+    mockRender.mockClear();
+
+    let resolveFetch!: (value: any) => void;
+    mockSavedExplore.searchSource.fetch.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveFetch = resolve))
+    );
+
+    const refresh = (embeddable as any).fetch();
+    await Promise.resolve();
+
+    expect((embeddable as any).state).toEqual({
+      status: 'ready',
+      content: currentContent,
+    });
+    expect(mockRender).not.toHaveBeenCalled();
+    expect(embeddable.getOutput().loading).toBe(true);
+
+    resolveFetch({
+      hits: { hits: [], total: 0 },
+    });
+    await refresh;
+
+    expect(mockRender).toHaveBeenCalledTimes(1);
+    expect(embeddable.getOutput().loading).toBe(false);
+  });
+
+  test('ignores a stale response after a newer refresh starts', async () => {
+    let resolveFirst!: (value: any) => void;
+    let resolveSecond!: (value: any) => void;
+    mockSavedExplore.searchSource.fetch
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSecond = resolve)));
+
+    const firstRefresh = (embeddable as any).fetch();
+    await Promise.resolve();
+    const secondRefresh = (embeddable as any).fetch();
+    await Promise.resolve();
+
+    resolveFirst({
+      hits: {
+        hits: [
+          {
+            _index: 'test-index',
+            _id: 'stale',
+            _score: null,
+            _source: {},
+          },
+        ],
+        total: 1,
+      },
+    });
+    await firstRefresh;
+    expect((embeddable as any).state).toBeUndefined();
+    expect(embeddable.getOutput().loading).toBe(true);
+
+    resolveSecond({
+      hits: {
+        hits: [
+          {
+            _index: 'test-index',
+            _id: 'current',
+            _score: null,
+            _source: {},
+          },
+        ],
+        total: 1,
+      },
+    });
+    await secondRefresh;
+
+    expect((embeddable as any).state.content.rows[0]._id).toBe('current');
   });
 
   test('fetch handles empty data by skipping visualization processing', async () => {
@@ -1131,17 +1285,62 @@ describe('ExploreEmbeddable', () => {
       unknownColumns: [],
     });
 
-    mockSavedExplore.visualization = JSON.stringify({
-      chartType: 'line',
-      axesMapping: { x: 'field1', y: 'field2' },
+    const { instance, localContainer } = createEmbeddableForTest('empty-chart-emb', {
+      visualization: JSON.stringify({
+        chartType: 'line',
+        axesMapping: { x: 'field1', y: 'field2' },
+      }),
+      uiState: JSON.stringify({ activeTab: 'visualization' }),
     });
-    mockSavedExplore.uiState = JSON.stringify({ activeTab: 'visualization' });
 
-    // @ts-ignore
-    await embeddable.fetch();
+    await (instance as any).fetch();
 
-    expect(embeddable.getOutput().error).toBeUndefined();
-    expect(embeddable.getOutput().loading).toBe(false);
+    expect(instance.getOutput().error).toBeUndefined();
+    expect(instance.getOutput().loading).toBe(false);
+    expect((instance as any).state).toEqual(
+      expect.objectContaining({
+        status: 'ready',
+        content: expect.objectContaining({
+          kind: 'chart',
+          data: expect.objectContaining({ transformedData: [] }),
+        }),
+      })
+    );
+
+    instance.destroy();
+    localContainer.destroy();
+  });
+
+  test('chart content uses the saved panel query instead of the dashboard query', async () => {
+    const panelQuery = {
+      query: 'SELECT * FROM logs',
+      language: 'SQL',
+      dataset: { id: 'panel-dataset', type: 'INDEXES', title: 'logs' },
+    };
+    const searchSource = createMockSearchSource({
+      getField: jest.fn((field: string) => (field === 'query' ? panelQuery : undefined)),
+      fetch: jest.fn().mockResolvedValue({ hits: { hits: [], total: 0 } }),
+    });
+    const { instance, localContainer } = createEmbeddableForTest(
+      'panel-query-chart-emb',
+      {
+        searchSource,
+        visualization: JSON.stringify({ chartType: 'line' }),
+        uiState: JSON.stringify({ activeTab: 'visualization' }),
+      },
+      { query: { query: '', language: 'PPL' } }
+    );
+
+    await (instance as any).fetch();
+
+    expect(instance.getOutput().error).toBeUndefined();
+    expect((instance as any).state.content.query).toEqual({
+      language: 'SQL',
+      dataset: panelQuery.dataset,
+    });
+
+    instance.destroy();
+    localContainer.destroy();
   });
 
   test('calls setTabularLoader with correct columns and rows when visualization data exists', async () => {
@@ -1167,8 +1366,7 @@ describe('ExploreEmbeddable', () => {
       'setTabularLoader'
     );
 
-    // @ts-ignore
-    await embeddable.fetch();
+    await (embeddable as any).fetch();
 
     expect(setTabularLoaderSpy).toHaveBeenCalledWith(expect.any(Function), {
       returnsFormattedValues: true,
@@ -1214,8 +1412,7 @@ describe('ExploreEmbeddable', () => {
       'setTabularLoader'
     );
 
-    // @ts-ignore
-    await embeddable.fetch();
+    await (embeddable as any).fetch();
 
     const loader: any = setTabularLoaderSpy.mock.calls[0][0];
     const result = loader();
@@ -1237,17 +1434,33 @@ describe('ExploreEmbeddable', () => {
       'adaptLegacyData'
     );
 
-    mockSavedExplore.visualization = JSON.stringify({
-      chartType: 'line',
-      axesMapping: { x: 'field1', y: 'field2' },
-      thresholdLines: [],
+    const mockNormalizeResultRows =
+      await import('../components/visualizations/utils/normalize_result_rows');
+    jest.spyOn(mockNormalizeResultRows, 'normalizeResultRows').mockReturnValueOnce({
+      transformedData: [{ field1: 'a', field2: 10 }],
+      numericalColumns: [{ id: 1, name: 'field2', column: 'field2', schema: 'numerical' } as any],
+      categoricalColumns: [
+        { id: 0, name: 'field1', column: 'field1', schema: 'categorical' } as any,
+      ],
+      dateColumns: [],
+      unknownColumns: [],
     });
-    mockSavedExplore.uiState = JSON.stringify({ activeTab: 'visualization' });
 
-    // @ts-ignore
-    await embeddable.fetch();
+    const { instance, localContainer } = createEmbeddableForTest('legacy-chart-emb', {
+      visualization: JSON.stringify({
+        chartType: 'line',
+        axesMapping: { x: 'field1', y: 'field2' },
+        params: { thresholdLines: [] },
+      }),
+      uiState: JSON.stringify({ activeTab: 'visualization' }),
+    });
+
+    await (instance as any).fetch();
 
     expect(adaptLegacyDataSpy).toHaveBeenCalled();
+
+    instance.destroy();
+    localContainer.destroy();
   });
 
   describe('data link variables', () => {
@@ -1283,7 +1496,7 @@ describe('ExploreEmbeddable', () => {
       return { parent, emb };
     };
 
-    test('keeps dashboard variables in search props, before the first render too', () => {
+    test('keeps dashboard variables, before the first render too', () => {
       const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
       const { parent, emb } = createEmbeddableInDashboard(
         'links-var-emb',
@@ -1291,19 +1504,12 @@ describe('ExploreEmbeddable', () => {
         { rendered: false }
       );
 
-      // @ts-ignore - private for testing
-      expect(emb.searchProps.variables).toEqual([{ name: 'service', value: 'a' }]);
-      // @ts-ignore - private for testing
-      const previousSearchProps = emb.searchProps;
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'a' }]);
 
       getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
       parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
 
-      // @ts-ignore - private for testing
-      expect(emb.searchProps.variables).toEqual([{ name: 'service', value: 'b' }]);
-      // The same object, so the callbacks set up on it keep seeing current state.
-      // @ts-ignore - private for testing
-      expect(emb.searchProps).toBe(previousSearchProps);
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'b' }]);
 
       emb.destroy();
       parent.destroy();
@@ -1318,8 +1524,7 @@ describe('ExploreEmbeddable', () => {
       parent.variables$.next([{ id: 'service', name: 'service', current: ['b'], loading: true }]);
 
       expect(renderSpy).not.toHaveBeenCalled();
-      // @ts-ignore - private for testing
-      expect(emb.searchProps.variables).toEqual([{ name: 'service', value: 'a' }]);
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'a' }]);
 
       emb.destroy();
       parent.destroy();
@@ -1351,17 +1556,18 @@ describe('ExploreEmbeddable', () => {
       });
       emb.originalQuery = 'source = logs | where service = "$service"';
       const renderSpy = jest.spyOn(emb as any, 'renderComponent');
-      const updateSpy = jest.spyOn(emb as any, 'updateHandler').mockImplementation(() => {});
+      let variablesAtRefetch: unknown;
+      const updateSpy = jest.spyOn(emb as any, 'handleInputChange').mockImplementation(async () => {
+        variablesAtRefetch = (emb as any).variables;
+      });
 
       getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
       parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
 
       expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(updateSpy).toHaveBeenCalledWith(true);
       // The refetch must carry the new values, not the ones before this emit.
-      expect(updateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ variables: [{ name: 'service', value: 'b' }] }),
-        true
-      );
+      expect(variablesAtRefetch).toEqual([{ name: 'service', value: 'b' }]);
       expect(renderSpy).not.toHaveBeenCalled();
 
       emb.destroy();
@@ -1376,20 +1582,18 @@ describe('ExploreEmbeddable', () => {
         interpolate: jest.fn().mockReturnValue('source = logs | where env = "prod"'),
       });
       emb.originalQuery = 'source = logs | where env = "$env"';
-      // @ts-ignore - private for testing
-      emb.lastInterpolatedQuery = 'source = logs | where env = "prod"';
+      (emb as any).lastInterpolatedQuery = 'source = logs | where env = "prod"';
       const renderSpy = jest.spyOn(emb as any, 'renderComponent');
-      const updateSpy = jest.spyOn(emb as any, 'updateHandler').mockImplementation(() => {});
+      const updateSpy = jest
+        .spyOn(emb as any, 'handleInputChange')
+        .mockImplementation(async () => {});
 
       getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
       parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
 
       expect(updateSpy).not.toHaveBeenCalled();
       expect(renderSpy).toHaveBeenCalledTimes(1);
-      expect(renderSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ variables: [{ name: 'service', value: 'b' }] })
-      );
+      expect((emb as any).variables).toEqual([{ name: 'service', value: 'b' }]);
 
       emb.destroy();
       parent.destroy();
@@ -1408,11 +1612,8 @@ describe('ExploreEmbeddable', () => {
       getVariables.mockReturnValue([{ name: 'service', value: 'b' }]);
       parent.variables$.next([{ id: 'service', name: 'service', current: ['b'] }]);
 
-      // The panel always calls the callbacks of the latest search props it was rendered with.
-      // @ts-ignore - private for testing
-      emb.searchProps.onAddColumn('column3');
-      // @ts-ignore - private for testing
-      emb.searchProps.onAddColumn('column4');
+      (emb as any).onAddColumn('column3');
+      (emb as any).onAddColumn('column4');
 
       expect(emb.getInput().columns).toEqual(['column1', 'column2', 'column3', 'column4']);
 
@@ -1425,11 +1626,11 @@ describe('ExploreEmbeddable', () => {
       (createRoot as jest.Mock).mockImplementationOnce((node: HTMLElement) => realCreateRoot(node));
       let mounts = 0;
       let renderedVariables: unknown;
-      (ExploreEmbeddableComponent as jest.Mock).mockImplementation(({ searchProps }) => {
+      (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(({ variables }) => {
         useEffect(() => {
           mounts++;
         }, []);
-        renderedVariables = searchProps.variables;
+        renderedVariables = variables;
         return null;
       });
       const getVariables = jest.fn().mockReturnValue([{ name: 'service', value: 'a' }]);
@@ -1438,7 +1639,6 @@ describe('ExploreEmbeddable', () => {
         { getVariables },
         { rendered: false }
       );
-      jest.spyOn(emb as any, 'fetch').mockResolvedValue(undefined);
 
       try {
         await act(async () => {
@@ -1455,7 +1655,7 @@ describe('ExploreEmbeddable', () => {
         // A remount would reset TableVis pagination and column filters.
         expect(mounts).toBe(1);
       } finally {
-        (ExploreEmbeddableComponent as jest.Mock).mockImplementation(() => null);
+        (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(() => null);
         await act(async () => {
           emb.destroy();
         });
@@ -1468,11 +1668,11 @@ describe('ExploreEmbeddable', () => {
       (createRoot as jest.Mock).mockImplementationOnce((node: HTMLElement) => realCreateRoot(node));
       let mounts = 0;
       let renderedRows: unknown;
-      (ExploreEmbeddableComponent as jest.Mock).mockImplementation(({ searchProps }) => {
+      (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(({ state }) => {
         useEffect(() => {
           mounts++;
         }, []);
-        renderedRows = searchProps.rows;
+        renderedRows = state.status === 'ready' ? state.content.rows : undefined;
         return null;
       });
       const { parent, emb } = createEmbeddableInDashboard(
@@ -1499,7 +1699,7 @@ describe('ExploreEmbeddable', () => {
         expect(renderedRows).not.toBe(rowsBeforeReload);
         expect(mounts).toBe(1);
       } finally {
-        (ExploreEmbeddableComponent as jest.Mock).mockImplementation(() => null);
+        (ExploreEmbeddableComponent as unknown as jest.Mock).mockImplementation(() => null);
         await act(async () => {
           emb.destroy();
         });
@@ -1845,12 +2045,14 @@ describe('ExploreEmbeddable', () => {
         parent
       );
 
-      const updateHandlerSpy = jest.spyOn(emb as any, 'updateHandler').mockResolvedValue(undefined);
+      const handleInputChangeSpy = jest
+        .spyOn(emb as any, 'handleInputChange')
+        .mockResolvedValue(undefined);
 
       // Same value as initial — skipped
       // @ts-ignore
       emb.handleVariablesChange();
-      expect(updateHandlerSpy).not.toHaveBeenCalled();
+      expect(handleInputChangeSpy).not.toHaveBeenCalled();
 
       // New value — refetches
       (mockInterpolation.interpolate as jest.Mock).mockReturnValue(
@@ -1858,7 +2060,8 @@ describe('ExploreEmbeddable', () => {
       );
       // @ts-ignore
       emb.handleVariablesChange();
-      expect(updateHandlerSpy).toHaveBeenCalledTimes(1);
+      expect(handleInputChangeSpy).toHaveBeenCalledTimes(1);
+      expect(handleInputChangeSpy).toHaveBeenCalledWith(true);
       expect(searchSource.setField).toHaveBeenCalledWith(
         'query',
         expect.objectContaining({ query: "source = logs | where env = 'staging'" })

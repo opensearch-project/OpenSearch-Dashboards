@@ -203,6 +203,28 @@ describe('DefaultDiscoverTable', () => {
     expect(screen.getAllByTestId('osdDocTablePagination')[0]).toHaveTextContent('51–100');
   });
 
+  it('shows fresh rows and resets pagination after a refetch with the same row count', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(getDataTable(mockRows, true));
+
+    await user.click(screen.getAllByTestId('pagination-button-next')[0]);
+
+    const freshRows = mockRows.map((row) => ({
+      ...row,
+      _source: { ...row._source, category: 'refreshed-category' },
+      fields: { ...row.fields, category: ['refreshed-category'] },
+    }));
+    rerender(getDataTable(freshRows, true));
+
+    expect(
+      container
+        .querySelector('[data-test-subj="pagination-button-0"]')
+        ?.getAttribute('aria-current')
+    ).toBe('true');
+    expect(container.querySelector('tbody tr')).toHaveTextContent('refreshed-category');
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(50);
+  });
+
   describe('Column Width Algorithm', () => {
     // Mock DOM methods needed for width calculation
     beforeEach(() => {
