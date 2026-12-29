@@ -332,6 +332,35 @@ describe('QueryBuilder', () => {
     });
   });
 
+  describe('requiresExplicitRun', () => {
+    const withTypes = () => {
+      services.data.query.queryString.getDatasetService.mockReturnValue({
+        cacheDataset: jest.fn(),
+        getType: (type: string) =>
+          type === 'FAKE' ? { meta: { requiresExplicitRun: true } } : { meta: {} },
+      });
+    };
+
+    it("follows the active dataset's type", () => {
+      withTypes();
+      builder.updateQueryState({ dataset: { id: 'fake::east', title: 'east', type: 'FAKE' } });
+      expect(builder.requiresExplicitRun()).toBe(true);
+
+      builder.updateQueryState({ dataset: mockQuery.dataset });
+      expect(builder.requiresExplicitRun()).toBe(false);
+    });
+
+    it('is false without a dataset or a known type', () => {
+      withTypes();
+      expect(builder.requiresExplicitRun()).toBe(false);
+
+      // The default mock's dataset service has no type lookup.
+      services = mockGetServices();
+      builder.updateQueryState({ dataset: { id: 'fake::east', title: 'east', type: 'FAKE' } });
+      expect(builder.requiresExplicitRun()).toBe(false);
+    });
+  });
+
   describe('onQueryExecutionSubmit', () => {
     it('calls executeQuery in Query mode', async () => {
       const executeQuerySpy = jest.spyOn(builder, 'executeQuery').mockResolvedValue();

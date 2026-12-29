@@ -111,7 +111,12 @@ export const VisualizationEditorPage = ({
       visualizationBuilderForEditor.init();
       await queryBuilder.init({ savedQueryState });
 
-      if (savedExplore.id || queryBuilder.queryState$.getValue().query !== '') {
+      if (
+        (savedExplore.id || queryBuilder.queryState$.getValue().query !== '') &&
+        // A dataset type that requires an explicit Run runs nothing on its own, not even on page
+        // load: its query waits for Run or Refresh.
+        !queryBuilder.requiresExplicitRun()
+      ) {
         // For an existing saved explore, execute the query on page load.
         // For a new saved explore, execute the query only when it is not empty.
         // This avoids fixing the visualization persisted as a table for an empty query.
