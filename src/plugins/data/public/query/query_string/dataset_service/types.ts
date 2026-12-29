@@ -92,10 +92,13 @@ export interface DatasetTypeConfig {
     /**
      * Optional. When true, a filter on a column that the dataset's data view doesn't list still
      * selects rows in the type's searches, as for a type that learns its fields from each query. A
-     * dashboard panel's "Filter for value" on such a column then filters by the column's name.
+     * dashboard panel's "Filter for value" on such a column then filters by the column's name, and
+     * the filter bar shows such a filter with its value rather than as an error or a warning.
      * Leave it unset when such columns are usually computed by the query (an eval or stats alias),
      * since a filter can't select on those; the panel then filters only on the data view's fields.
-     * Defaults to false.
+     * The type's searches must apply such filters also when the advanced setting
+     * `courier:ignoreFilterIfFieldNotInIndex` is on, since Explore's built-in PPL search then drops
+     * a filter on a field that the data view lacks. Defaults to false.
      */
     supportsResultColumnFilters?: boolean;
     /** Optional isFieldLoadAsync determines if field loads are async */

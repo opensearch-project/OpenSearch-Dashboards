@@ -46,7 +46,7 @@ import {
   getIndexPatternFromFilter,
   filterMatchesIndex,
 } from '../../../common';
-import { getIndexPatterns } from '../../services';
+import { getIndexPatterns, getQueryService } from '../../services';
 
 interface Props {
   id: string;
@@ -71,6 +71,23 @@ const FILTER_ITEM_ERROR = 'error';
 
 export type FilterLabelStatus =
   typeof FILTER_ITEM_OK | typeof FILTER_ITEM_WARNING | typeof FILTER_ITEM_ERROR;
+
+/**
+ * Whether the filter is on a column that the data view doesn't list, and the data view's dataset
+ * type still applies such filters (`meta.supportsResultColumnFilters`), as a type that learns its
+ * fields from each query does. A dashboard panel's "Filter for value" on a column that only its
+ * results have makes such a filter.
+ */
+function isResultColumnFilter(filter: Filter, indexPattern: IIndexPattern) {
+  const key = filter.meta?.key;
+  // Custom and query string filters aren't on one column.
+  if (!key || filter.meta.type === 'custom' || filter.meta.type === 'query_string') return false;
+  if (!indexPattern.type || indexPattern.fields.some((field) => field.name === key)) return false;
+  return (
+    getQueryService().queryString.getDatasetService().getType(indexPattern.type)?.meta
+      ?.supportsResultColumnFilters === true
+  );
+}
 
 export function FilterItem(props: Props) {
   const [isPopoverOpen, setIsPopoverOpen] = useState<boolean>(false);
@@ -267,7 +284,10 @@ export function FilterItem(props: Props) {
     const ip = getIndexPatternFromFilter(filter, indexPatterns);
     if (ip) return true;
 
-    return indexPatterns.some((indexPattern) => filterMatchesIndex(filter, indexPattern));
+    return indexPatterns.some(
+      (indexPattern) =>
+        filterMatchesIndex(filter, indexPattern) || isResultColumnFilter(filter, indexPattern)
+    );
   }
 
   function getValueLabel(): LabelOptions {
@@ -292,8 +312,13 @@ export function FilterItem(props: Props) {
         }
       );
     } else if (isFilterApplicable()) {
+      // The filter's data view has no field, so no formatter, for a result column: show the value
+      // as it is.
+      const indexPattern = getIndexPatternFromFilter(filter, indexPatterns);
+      const formatWith =
+        indexPattern && isResultColumnFilter(filter, indexPattern) ? [] : indexPatterns;
       try {
-        label.title = getDisplayValueFromFilter(filter, indexPatterns);
+        label.title = getDisplayValueFromFilter(filter, formatWith);
       } catch (e) {
         label.status = FILTER_ITEM_ERROR;
         label.title = props.intl.formatMessage({
