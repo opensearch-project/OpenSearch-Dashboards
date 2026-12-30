@@ -1,2 +1,0 @@
-fix:
-- [Data] Call the query language's filterable check in the search bar ([#13358](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13358))
