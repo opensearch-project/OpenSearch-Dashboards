@@ -43,7 +43,10 @@ import { ExploreServices } from '../types';
 import { ExpressionRendererEvent, ExpressionRenderError } from '../../../expressions/public';
 import { AxisColumnMappings, VisColumn } from '../components/visualizations/types';
 import { DOC_HIDE_TIME_COLUMN_SETTING, SAMPLE_SIZE_SETTING } from '../../common';
-import { datasetRequiresExplicitRun } from '../application/utils/requires_explicit_run';
+import {
+  datasetRequiresExplicitRun,
+  getDatasetTypeConfig,
+} from '../application/utils/requires_explicit_run';
 import * as columnActions from '../application/legacy/discover/application/utils/state_management/common';
 import { buildColumns } from '../application/legacy/discover/application/utils/columns';
 import { UiActionsStart, APPLY_FILTER_TRIGGER } from '../../../ui_actions/public';
@@ -109,6 +112,12 @@ export interface SearchProps {
    * The Logs-tab columns and the loading state differ for those; other sources are as before.
    */
   requiresExplicitRun?: boolean;
+  /**
+   * Whether the panel's dataset type filters on result columns its data view doesn't list
+   * (DatasetTypeConfig meta.supportsResultColumnFilters), so "Filter for value" on one filters by
+   * the column's name.
+   */
+  supportsResultColumnFilters?: boolean;
   /** The doc_table:hideTimeColumn setting, for the columns of a panel of another source. */
   hideTimeColumn?: boolean;
   error?: ExpressionRenderError;
@@ -128,7 +137,7 @@ export interface SearchProps {
   onReorderColumn?: (col: string, source: number, destination: number) => void;
   onMoveColumn?: (column: string, index: number) => void;
   onSetColumns?: (columns: string[]) => void;
-  onFilter?: (field: IFieldType, value: string[], operator: string) => void;
+  onFilter?: (field: IFieldType | string, value: string[], operator: string) => void;
   onExpressionEvent?: (e: ExpressionRendererEvent) => void;
   onSelectTimeRange?: (range?: TimeRange) => void;
   tableData?: {
@@ -415,6 +424,11 @@ export class ExploreEmbeddable
         this.services.data?.query?.queryString,
         searchSource.getField('query')?.dataset
       ),
+      supportsResultColumnFilters:
+        getDatasetTypeConfig(
+          this.services.data?.query?.queryString,
+          searchSource.getField('query')?.dataset?.type
+        )?.meta?.supportsResultColumnFilters === true,
       hideTimeColumn: this.services.uiSettings.get(DOC_HIDE_TIME_COLUMN_SETTING, false),
       title: this.savedExplore.title,
       variables: this.interpolationService.getVariables(),

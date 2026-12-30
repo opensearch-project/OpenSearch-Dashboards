@@ -93,7 +93,12 @@ export const ExploreEmbeddableComponent = ({ searchProps }: ExploreEmbeddablePro
         return;
       }
 
-      const field = searchProps.indexPattern?.getFieldByName(fieldName);
+      // A column the dataset has no field for (one that only the results have) filters by its
+      // name when the dataset's type applies such filters, as a type that learns its fields from
+      // each query does. Otherwise it can't be filtered on: it may be a computed column.
+      const field =
+        searchProps.indexPattern?.getFieldByName(fieldName) ??
+        (searchProps.supportsResultColumnFilters ? fieldName : undefined);
       if (!field) {
         return;
       }

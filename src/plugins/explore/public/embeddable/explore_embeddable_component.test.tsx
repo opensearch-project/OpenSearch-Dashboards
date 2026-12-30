@@ -541,4 +541,58 @@ describe('ExploreEmbeddableComponent', () => {
       });
     });
   });
+
+  describe('filtering on a value in the table', () => {
+    const dataset = {
+      id: 'test-index',
+      getFieldByName: (name: string) => (name === 'host' ? { name: 'host' } : undefined),
+    } as any;
+    const tableOnFilter = () => (DataTable as unknown as jest.Mock).mock.calls[0][0].onFilter;
+
+    test("filters on the dataset's field", () => {
+      const onFilter = jest.fn();
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{ ...mockSearchProps, indexPattern: dataset, onFilter }}
+        />
+      );
+
+      tableOnFilter()('host', 'web-1', '+');
+
+      expect(onFilter).toHaveBeenCalledWith({ name: 'host' }, ['web-1'], '+');
+    });
+
+    // A dataset that learns its fields from each query has none for most of its columns.
+    test('filters on a column that only the results have by its name, for a type that supports it', () => {
+      const onFilter = jest.fn();
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            indexPattern: dataset,
+            supportsResultColumnFilters: true,
+            onFilter,
+          }}
+        />
+      );
+
+      tableOnFilter()({ name: 'level' }, 'error', '-');
+
+      expect(onFilter).toHaveBeenCalledWith('level', ['error'], '-');
+    });
+
+    // Such a column may be computed by the query, which a filter can't use.
+    test("doesn't filter on a column that only the results have, for other types", () => {
+      const onFilter = jest.fn();
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{ ...mockSearchProps, indexPattern: dataset, onFilter }}
+        />
+      );
+
+      tableOnFilter()({ name: 'level' }, 'error', '+');
+
+      expect(onFilter).not.toHaveBeenCalled();
+    });
+  });
 });

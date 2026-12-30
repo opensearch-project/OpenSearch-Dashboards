@@ -845,11 +845,12 @@ describe('ExploreEmbeddable', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  // A panel whose saved search's dataset type does (or doesn't) need an explicit Run.
-  const createPanelOn = (requiresExplicitRun: boolean) => {
+  // A panel whose saved search's dataset type does (or doesn't) need an explicit Run, with any
+  // other meta of the type.
+  const createPanelOn = (requiresExplicitRun: boolean, meta: Record<string, unknown> = {}) => {
     const services = createMockServices();
     services.data.query.queryString.getDatasetService = jest.fn().mockReturnValue({
-      getType: jest.fn().mockReturnValue({ meta: { requiresExplicitRun } }),
+      getType: jest.fn().mockReturnValue({ meta: { requiresExplicitRun, ...meta } }),
     });
     const panelContainer = createTestContainer('dataset-panel');
     const panel = new ExploreEmbeddable(
@@ -895,6 +896,15 @@ describe('ExploreEmbeddable', () => {
     expect(explicit.panel.searchProps.requiresExplicitRun).toBe(true);
     expect(other.panel.searchProps.requiresExplicitRun).toBe(false);
     explicit.cleanup();
+    other.cleanup();
+  });
+
+  test('sets searchProps.supportsResultColumnFilters from the saved search dataset type', () => {
+    const supporting = createPanelOn(false, { supportsResultColumnFilters: true });
+    const other = createPanelOn(false);
+    expect(supporting.panel.searchProps.supportsResultColumnFilters).toBe(true);
+    expect(other.panel.searchProps.supportsResultColumnFilters).toBe(false);
+    supporting.cleanup();
     other.cleanup();
   });
 
