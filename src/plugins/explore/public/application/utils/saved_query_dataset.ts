@@ -101,16 +101,18 @@ export const getStoredSavedQueryDataset = async (
 
 /**
  * Whether opening the saved query reads it again for a stored dataset (getStoredSavedQueryDataset):
- * only from a dataset that needs an explicit Run, or for a query in a language the dataset on
- * screen can't run (e.g. a query in another source's language opened on an index pattern). A PPL, SQL or DQL
- * saved query opened on an OpenSearch dataset loads as it always has, with no extra request.
+ * with no dataset on screen, from a dataset that needs an explicit Run, or for a query in a language
+ * the dataset on screen can't run (e.g. a query in another source's language opened on an index
+ * pattern). A PPL, SQL or DQL saved query opened on an OpenSearch dataset loads as it always has,
+ * with no extra request.
  */
 export const savedQueryMayHaveStoredDataset = (
   queryString: Pick<QueryStringContract, 'getDatasetService'> | undefined,
   currentDataset: Dataset | undefined,
   savedQuery: SavedQuery
 ): boolean => {
-  if (!currentDataset) return false;
+  // Nothing to keep (e.g. a Logs page with no default dataset): the stored one, if any, applies.
+  if (!currentDataset) return true;
   if (datasetRequiresExplicitRun(queryString, currentDataset)) return true;
   const language = savedQuery.attributes.query?.language;
   let languages: string[] | undefined;

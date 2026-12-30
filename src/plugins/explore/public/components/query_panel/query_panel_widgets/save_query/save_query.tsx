@@ -28,7 +28,10 @@ import { loadQueryActionCreator } from '../../../../application/utils/state_mana
 import { useTimeFilter } from '../../utils';
 import { useOpenSearchDashboards } from '../../../../../../opensearch_dashboards_react/public';
 import { RootState } from '../../../../application/utils/state_management/store';
-import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import {
+  executeQueries,
+  supersedeAllActiveQueries,
+} from '../../../../application/utils/state_management/actions/query_actions';
 import {
   datasetRequiresExplicitRun,
   stageQueryForExplicitRun,
@@ -211,6 +214,8 @@ export const SaveQueryButton = () => {
           });
         }
         dispatch(clearResults());
+        // A query still running is stopped, as Run does: its results and status are cleared.
+        supersedeAllActiveQueries();
         stageQueryForExplicitRun(dispatch);
         return;
       }

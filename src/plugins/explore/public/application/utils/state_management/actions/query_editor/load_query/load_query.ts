@@ -5,6 +5,7 @@
 
 import { AppDispatch } from '../../../store';
 import { runQueryActionCreator } from '../run_query';
+import { supersedeAllActiveQueries } from '../../query_actions';
 import { ExploreServices } from '../../../../../../types';
 import { useSetEditorTextWithQuery } from '../../../../../hooks';
 import { clearLastExecutedData } from '../../../slices';
@@ -43,6 +44,8 @@ export const loadQueryActionCreator =
       (datasetRequiresExplicitRun(queryString, currentDataset) ||
         datasetRequiresExplicitRun(queryString, dataset))
     ) {
+      // A query still running is stopped, as Run does: its results and status are cleared.
+      supersedeAllActiveQueries();
       stageQueryForExplicitRun(dispatch);
       return;
     }

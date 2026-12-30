@@ -52,7 +52,9 @@ export const ExploreEmbeddableComponent = ({ searchProps }: ExploreEmbeddablePro
   // depends on the fields it reads, not on the object.
   const { columns, indexPattern, rows, requiresExplicitRun, hideTimeColumn } = searchProps;
   const displayedColumns = useMemo(() => {
-    if (!columns || !indexPattern) {
+    // A dataset that couldn't be hydrated stays its id string (createSearchSource): no columns, so
+    // the panel shows its request error rather than throwing while it renders.
+    if (!columns || !indexPattern || typeof indexPattern.getFieldByName !== 'function') {
       return [];
     }
     if (!requiresExplicitRun) {

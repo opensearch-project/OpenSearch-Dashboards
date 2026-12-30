@@ -12,7 +12,10 @@ import {
   clearResults,
   clearQueryStatusMap,
 } from '../../../../application/utils/state_management/slices';
-import { executeQueries } from '../../../../application/utils/state_management/actions/query_actions';
+import {
+  executeQueries,
+  supersedeAllActiveQueries,
+} from '../../../../application/utils/state_management/actions/query_actions';
 import {
   datasetRequiresExplicitRun,
   stageQueryForExplicitRun,
@@ -52,6 +55,8 @@ export const useTimeFilter = () => {
           options.fromRecentQuery &&
           datasetRequiresExplicitRun(queryString, queryString?.getQuery?.()?.dataset)
         ) {
+          // A query still running is stopped, as Run does: its results and status are cleared.
+          supersedeAllActiveQueries();
           stageQueryForExplicitRun(dispatch);
           return;
         }

@@ -15,6 +15,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { LanguageToggle } from './language_toggle';
+import { onEditorRunActionCreator } from '../../../../application/utils/state_management/actions/query_editor/on_editor_run/on_editor_run';
 import { EditorMode } from '../../../../application/utils/state_management/types';
 import {
   SourceTypeRegistryService,
@@ -165,6 +166,13 @@ jest.mock(
     onEditorRunActionCreator: jest.fn(() => ({ type: 'ON_EDITOR_RUN' })),
   })
 );
+
+// Stopping the queries still running, before an explicit-Run dataset's query is staged.
+const mockSupersedeAllActiveQueries = jest.fn();
+jest.mock('../../../../application/utils/state_management/actions/query_actions', () => ({
+  ...jest.requireActual('../../../../application/utils/state_management/actions/query_actions'),
+  supersedeAllActiveQueries: () => mockSupersedeAllActiveQueries(),
+}));
 
 // Mock redux hooks
 jest.mock('react-redux', () => ({
@@ -599,6 +607,24 @@ describe('LanguageToggle', () => {
         expect(screen.getByTestId('queryPanelFooterLanguageToggle-SQL')).toBeInTheDocument();
       });
       expect(screen.getByTestId('queryPanelFooterLanguageToggle-PPL')).toBeInTheDocument();
+    });
+
+    it('stops a running query and stages the new one for a dataset that waits for Run', async () => {
+      mockGetTab.mockReturnValue({ supportedLanguages: ['PPL', 'SQL'] });
+      mockGetLanguage.mockImplementation((lang: string) => ({ title: lang }));
+      const dataset = testDataset('selection-a', 'EXPLICIT_RUN_TYPE');
+      mockGetQuery.mockReturnValue({ query: 'source = logs', language: 'PPL', dataset });
+      mockGetType = jest.fn((type?: string) =>
+        type === 'EXPLICIT_RUN_TYPE' ? { meta: { requiresExplicitRun: true } } : undefined
+      );
+
+      renderWithProvider(<LanguageToggle />);
+      fireEvent.click(screen.getByTestId('queryPanelFooterLanguageToggle'));
+      fireEvent.click(await screen.findByTestId('queryPanelFooterLanguageToggle-SQL'));
+
+      await waitFor(() => expect(mockSupersedeAllActiveQueries).toHaveBeenCalledTimes(1));
+      // Staged for the user's Run, not run.
+      expect(onEditorRunActionCreator).not.toHaveBeenCalled();
     });
 
     it("drops the previous language's query options when a language chip is clicked", async () => {
