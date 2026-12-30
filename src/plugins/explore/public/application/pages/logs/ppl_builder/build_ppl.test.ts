@@ -261,6 +261,8 @@ describe('compileWhereFilter', () => {
       "`response` = '' OR `response` = 200",
     ],
     ['empty-string is_not_one_of', { operator: 'is_not_one_of', values: [''] }, "`response` != ''"],
+    // An opt-in operator PPL doesn't list: never written.
+    ['matches (not PPL)', { operator: 'matches', values: ['(?i)error'] }, null],
   ])('compiles %s', (_label, over, expected) => {
     expect(compileWhereFilter(f(over))).toBe(expected);
   });

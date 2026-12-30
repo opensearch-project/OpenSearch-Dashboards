@@ -55,6 +55,22 @@ describe('TraceMetricsBar', () => {
     expect(screen.getByText('Latency P99')).toBeInTheDocument();
   });
 
+  it('marks the bar with the partial-result icon, not a badge, when a query was partial', () => {
+    const warning = {
+      type: 'PARTIAL_RESULT',
+      message: 'Results are partial: 1 of 4 shards did not return data.',
+      detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+    };
+    render(<TraceMetricsBar metrics={{ ...mockMetrics, warnings: [warning] }} />);
+    expect(screen.getByTestId('explorePartialResultIcon')).toBeInTheDocument();
+    expect(screen.queryByTestId('explorePartialResultBadge')).not.toBeInTheDocument();
+  });
+
+  it('shows no partial-result icon for a complete result', () => {
+    render(<TraceMetricsBar metrics={{ ...mockMetrics, warnings: [] }} />);
+    expect(screen.queryByTestId('explorePartialResultIcon')).not.toBeInTheDocument();
+  });
+
   it('renders metric values when loaded', () => {
     render(<TraceMetricsBar metrics={mockMetrics} />);
     expect(screen.getByText('1.5K')).toBeInTheDocument();

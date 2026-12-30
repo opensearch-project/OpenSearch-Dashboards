@@ -135,7 +135,9 @@ describe('TopNav', () => {
 
     expect(onEditorRunActionCreator).toHaveBeenCalledWith(
       expect.anything(),
-      'source=logs | head 5'
+      'source=logs | head 5',
+      // Run, Refresh and Update are runs the builder folds for.
+      { foldBuilder: true }
     );
     expect(dispatchSpy).toHaveBeenCalledWith({ type: 'test/onEditorRun' });
     expect(runPPLAnalyzeInBackground).toHaveBeenCalledWith(

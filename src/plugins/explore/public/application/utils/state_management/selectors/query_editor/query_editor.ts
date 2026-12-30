@@ -87,6 +87,11 @@ export const selectIsQueryEditorDirty = createSelector(
   (state) => state.isQueryEditorDirty
 );
 
+/** The builder folds when the run in progress settles with results (see the slice). */
+export const selectFoldBuilderAfterRun = createSelector([selectState], (state) => {
+  return state.foldBuilderAfterRun;
+});
+
 export const selectHasUserInitiatedQuery = createSelector([selectState], (state) => {
   return state.hasUserInitiatedQuery;
 });

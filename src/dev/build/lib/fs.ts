@@ -306,14 +306,12 @@ export async function untar(source: string, destination: string, extractOptions 
 
   await mkdirAsync(destination, { recursive: true });
 
-  await pipelineAsync(
-    fs.createReadStream(source),
-    createGunzip(),
-    tar.extract({
-      ...extractOptions,
-      cwd: destination,
-    })
-  );
+  // node-tar v8 reads the archive from `file` and detects gzip by itself
+  await tar.extract({
+    ...extractOptions,
+    file: source,
+    cwd: destination,
+  });
 }
 
 export async function gunzip(source: string, destination: string) {

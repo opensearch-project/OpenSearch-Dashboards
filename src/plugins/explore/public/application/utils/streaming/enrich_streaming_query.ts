@@ -7,6 +7,9 @@ import {
   canAppendPPLDefaultSort,
   formatTimePickerDate,
   getDataSourceEngineCapabilities,
+  getPPLFirstCommand,
+  insertPPLWhereCommand,
+  isPPLMultiDatasetQuery,
   PPLPatternsMode,
   TimeRange,
 } from '../../../../../data/common';
@@ -46,20 +49,17 @@ export const buildTimeFilterWhereClause = (
 };
 
 /**
- * Inserts a where command directly after the source clause.
+ * Inserts a where command directly after the source clause, or into each dataset of a multisearch
+ * or union query.
  *
- * Kept byte-identical to `PPLFilterUtils.insertWhereCommand`, which the standard (interceptor) path
- * uses: the streaming and non-streaming paths must enrich a query the same way or one query returns
- * different results depending on whether streaming is on. That shared implementation splits on a
- * bare `|`, which mis-handles a `|` inside a string literal or bracketed subquery; the bug is
- * tracked against the util so both paths can be fixed together rather than diverging here.
+ * The same implementation as `PPLFilterUtils.insertWhereCommand`, which the standard (interceptor)
+ * path uses: the streaming and non-streaming paths must enrich a query the same way or one query
+ * returns different results depending on whether streaming is on. Both call the data plugin's
+ * `insertPPLWhereCommand`, which does not split on a `|` inside a string literal, identifier or
+ * bracketed subsearch.
  */
-export const insertWhereCommand = (query: string, whereCommand: string): string => {
-  if (!whereCommand) return query;
-  const commands = query.split('|');
-  commands.splice(1, 0, whereCommand);
-  return commands.map((cmd) => cmd.trim()).join(' | ');
-};
+export const insertWhereCommand = (query: string, whereCommand: string): string =>
+  insertPPLWhereCommand(query, whereCommand);
 
 /**
  * A default sort is only appended when the query neither projects specific fields nor contains a
@@ -97,15 +97,24 @@ export const enrichStreamingQuery = ({
   patternsDefaultMode,
 }: EnrichStreamingQueryArgs): string => {
   let enriched = queryString;
+  // As in the interceptor: a search query gets the time filter and the default sort, a multisearch
+  // or union query the time filter in each dataset and no sort, anything else (describe, show)
+  // neither.
+  const isSearch = getPPLFirstCommand(queryString) === 'search';
 
-  if (timeFieldName && timeRange) {
+  if (timeFieldName && timeRange && (isSearch || isPPLMultiDatasetQuery(queryString))) {
     enriched = insertWhereCommand(
       enriched,
       buildTimeFilterWhereClause(timeFieldName, timeRange, engineType)
     );
   }
 
-  if (!skipDefaultSort && timeFieldName && canAppendDefaultSort(enriched, patternsDefaultMode)) {
+  if (
+    isSearch &&
+    !skipDefaultSort &&
+    timeFieldName &&
+    canAppendDefaultSort(enriched, patternsDefaultMode)
+  ) {
     enriched = `${enriched} | sort - \`${timeFieldName}\``;
   }
 

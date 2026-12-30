@@ -1,0 +1,28 @@
+.exploreQueryStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $euiSizeM;
+  min-height: 28px;
+  padding: 0 $euiSizeXS;
+  font-size: 12px;
+  color: $euiColorDarkShade;
+
+  &__state {
+    display: flex;
+    align-items: center;
+    gap: $euiSizeS;
+    min-width: 0;
+    font-weight: 500;
+  }
+
+  &__language {
+    font-weight: 600;
+    color: $euiTextColor;
+  }
+
+  // Inspect query is as small as the status text beside it.
+  &__inspect {
+    flex-shrink: 0;
+  }
+}

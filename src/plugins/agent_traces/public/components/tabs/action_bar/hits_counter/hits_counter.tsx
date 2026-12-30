@@ -34,6 +34,8 @@ import { EuiButtonEmpty, EuiFlexGroup, EuiFlexItem, EuiText } from '@elastic/eui
 import { FormattedMessage, I18nProvider } from '@osd/i18n/react';
 import { i18n } from '@osd/i18n';
 import { OpenSearchSearchHit } from '../../../../types/doc_views_types';
+import { PartialResultIcon, hasPartialResult } from '../../../../../../explore/public';
+import type { QueryWarning } from '../../../../../../explore/public';
 
 export interface HitsCounterProps {
   /**
@@ -60,6 +62,8 @@ export interface HitsCounterProps {
    * optional override for the rows count display (useful for filtered results)
    */
   rowsCountOverride?: number;
+  /** Partial-result warnings of the query behind the count; shown as a small icon. */
+  warnings?: QueryWarning[];
 }
 
 export function HitsCounter({
@@ -69,6 +73,7 @@ export function HitsCounter({
   rows,
   elapsedMs,
   rowsCountOverride,
+  warnings,
 }: HitsCounterProps) {
   const rowsCount = rowsCountOverride !== undefined ? rowsCountOverride : rows?.length || 0;
 
@@ -122,6 +127,11 @@ export function HitsCounter({
             )}
           </EuiText>
         </EuiFlexItem>
+        {hasPartialResult(warnings) && (
+          <EuiFlexItem grow={false}>
+            <PartialResultIcon warnings={warnings} />
+          </EuiFlexItem>
+        )}
         {showResetButton && (
           <EuiFlexItem grow={false}>
             <EuiButtonEmpty

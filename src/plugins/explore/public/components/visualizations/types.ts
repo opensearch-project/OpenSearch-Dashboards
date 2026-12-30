@@ -121,6 +121,7 @@ export interface ValueAxis {
 export enum AxisRole {
   X = 'x',
   Y = 'y',
+  HIERARCHY = 'hierarchy',
   SOURCE = 'source',
   TARGET = 'target',
   COLOR = 'color',

@@ -3,7 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { buildMetricsQueries } from './use_trace_metrics';
+import { buildMetricsQueries, doFetchMetrics } from './use_trace_metrics';
+
+const mockShadowedLookup = jest.fn();
+jest.mock('./shadowed_ai_roots', () => ({
+  // The dedupe lookup runs its own PPL query through the runner it is given.
+  shadowedAiRootsExclusion: async (ppl: { executeQuery: (d: unknown, q: string) => unknown }) => {
+    await ppl.executeQuery({}, 'lookup');
+    mockShadowedLookup();
+    return { clause: '', capped: false };
+  },
+}));
+jest.mock('../../../utils/ai_root', () => ({
+  aiRootCondition: () => 'isAiRoot',
+  ensureAiRootFieldChecked: jest.fn(),
+}));
+jest.mock('../../../../../../explore/public', () => ({
+  warningsOfResponse: (r: any) => r?.body?.meta?.warnings ?? [],
+}));
 
 describe('buildMetricsQueries', () => {
   const source = 'source = otel-v1-apm-span*';
@@ -45,5 +62,46 @@ describe('buildMetricsQueries', () => {
     expect(scoped.roots).toContain('where (totals)');
     expect(scoped.errorRoots).toContain('where ((totals))');
     expect(scoped.rootStats).toContain('where (scoped)');
+  });
+});
+
+describe('doFetchMetrics warnings', () => {
+  const warning = (message: string) => ({
+    type: 'PARTIAL_RESULT',
+    message,
+    detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+  });
+  const frame = (warnings: unknown[], value = 1) => ({
+    type: 'data_frame',
+    body: { fields: [{ name: 'x', values: [value] }], size: 1, meta: { warnings } },
+  });
+
+  it('keeps the warnings of the stats queries and of the lookups behind them', async () => {
+    const executeQuery = jest.fn(async (_dataset: unknown, query: string) =>
+      query === 'lookup' ? frame([warning('from the lookup')]) : frame([warning('from a stat')])
+    );
+
+    const metrics = await doFetchMetrics(
+      { executeQuery } as never,
+      { id: 'd', title: 'spans', type: 'INDEX_PATTERN' } as never,
+      'source = spans',
+      'source = spans'
+    );
+
+    const messages = (metrics.warnings ?? []).map((w) => w.message);
+    expect(messages).toContain('from the lookup');
+    expect(messages).toContain('from a stat');
+    expect(mockShadowedLookup).toHaveBeenCalled();
+  });
+
+  it('has no warnings when every query was complete', async () => {
+    const executeQuery = jest.fn(async () => frame([]));
+    const metrics = await doFetchMetrics(
+      { executeQuery } as never,
+      { id: 'd', title: 'spans', type: 'INDEX_PATTERN' } as never,
+      'source = spans',
+      'source = spans'
+    );
+    expect(metrics.warnings).toEqual([]);
   });
 });

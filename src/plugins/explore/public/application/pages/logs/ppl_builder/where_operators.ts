@@ -14,6 +14,8 @@ export interface OperatorDef {
   shortLabel: string;
   arity: OperatorArity;
   fieldTypes?: string[];
+  /** Offered only by a language that lists it in `filterOperators`, not by default. */
+  optIn?: boolean;
 }
 
 const LIST_FIELD_TYPES = ['string', 'number', 'date', 'ip', 'geo_point', 'geo_shape'];
@@ -37,7 +39,9 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     label: i18n.translate('explore.pplBuilder.filterOperator.isOneOf', {
       defaultMessage: 'is one of',
     }),
-    shortLabel: 'in',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.in', {
+      defaultMessage: 'in',
+    }),
     arity: 'many',
     fieldTypes: LIST_FIELD_TYPES,
   },
@@ -46,7 +50,9 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     label: i18n.translate('explore.pplBuilder.filterOperator.isNotOneOf', {
       defaultMessage: 'is not one of',
     }),
-    shortLabel: 'not in',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.notIn', {
+      defaultMessage: 'not in',
+    }),
     arity: 'many',
     fieldTypes: LIST_FIELD_TYPES,
   },
@@ -55,7 +61,9 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     label: i18n.translate('explore.pplBuilder.filterOperator.isBetween', {
       defaultMessage: 'is between',
     }),
-    shortLabel: 'between',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.between', {
+      defaultMessage: 'between',
+    }),
     arity: 'range',
     fieldTypes: RANGE_FIELD_TYPES,
   },
@@ -64,14 +72,18 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     label: i18n.translate('explore.pplBuilder.filterOperator.isNotBetween', {
       defaultMessage: 'is not between',
     }),
-    shortLabel: 'not between',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.notBetween', {
+      defaultMessage: 'not between',
+    }),
     arity: 'range',
     fieldTypes: RANGE_FIELD_TYPES,
   },
   {
     value: 'exists',
     label: i18n.translate('explore.pplBuilder.filterOperator.exists', { defaultMessage: 'exists' }),
-    shortLabel: 'exists',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.exists', {
+      defaultMessage: 'exists',
+    }),
     arity: 'none',
   },
   {
@@ -79,8 +91,22 @@ export const OPERATOR_DEFS: OperatorDef[] = [
     label: i18n.translate('explore.pplBuilder.filterOperator.notExists', {
       defaultMessage: 'does not exist',
     }),
-    shortLabel: 'not exists',
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.notExists', {
+      defaultMessage: 'not exists',
+    }),
     arity: 'none',
+  },
+  {
+    value: 'matches',
+    label: i18n.translate('explore.pplBuilder.filterOperator.matches', {
+      defaultMessage: 'matches',
+    }),
+    shortLabel: i18n.translate('explore.pplBuilder.filterOperator.short.matches', {
+      defaultMessage: 'matches',
+    }),
+    arity: 'one',
+    fieldTypes: ['string'],
+    optIn: true,
   },
 ];
 
@@ -98,7 +124,7 @@ export const operatorArity = (operator: WhereOperator): OperatorArity =>
  */
 export function operatorsForFieldType(
   fieldType?: string,
-  defs: OperatorDef[] = OPERATOR_DEFS
+  defs: OperatorDef[] = OPERATOR_DEFS.filter((def) => !def.optIn)
 ): OperatorDef[] {
   if (!fieldType) return defs;
   return defs.filter((def) => !def.fieldTypes || def.fieldTypes.includes(fieldType));

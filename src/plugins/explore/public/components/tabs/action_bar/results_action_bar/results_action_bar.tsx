@@ -49,6 +49,8 @@ export interface DiscoverResultsActionBarProps {
   extraActions?: Array<SlotItemsForType<'resultsActionBar'>>;
   rowsCountOverride?: number;
   warnings?: QueryWarning[];
+  /** Show the partial-result warning as a bare icon (Traces) instead of the "Partial" badge. */
+  partialAsIcon?: boolean;
 }
 
 export const DiscoverResultsActionBar = ({
@@ -64,6 +66,7 @@ export const DiscoverResultsActionBar = ({
   extraActions,
   rowsCountOverride,
   warnings,
+  partialAsIcon,
 }: DiscoverResultsActionBarProps) => {
   const dispatch = useDispatch();
   const currentTab = useSelector(selectActiveTabId);
@@ -120,6 +123,7 @@ export const DiscoverResultsActionBar = ({
               onShowHiddenColumns={() => dispatch(setHideEmptyFields(false))}
               isNonTimeSeries={isNonTimeSeries}
               warnings={warnings}
+              partialAsIcon={partialAsIcon}
             />
           </EuiFlexItem>
           {/* TODO: Fix data consistency issue with inspection panel */}

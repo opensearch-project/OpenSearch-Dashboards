@@ -26,6 +26,13 @@ export interface QueryEditorSliceState {
   dateRange?: { from: string; to: string };
   isQueryEditorDirty: boolean;
   hasUserInitiatedQuery: boolean;
+  /**
+   * A run the person asked for from Run, Refresh, Update or Cmd/Ctrl+Enter is under way, and the
+   * visual builder folds to its summary when it settles with results. Set once the run is going to
+   * execute, and consumed by the builder when the run settles; never set by auto-refresh, a new
+   * time range or a dataset change.
+   */
+  foldBuilderAfterRun: boolean;
   fetchVersion: number;
   breakdownField?: string;
 }
@@ -47,6 +54,7 @@ const initialState: QueryEditorSliceState = {
   dateRange: undefined,
   isQueryEditorDirty: false,
   hasUserInitiatedQuery: false,
+  foldBuilderAfterRun: false,
   fetchVersion: 0,
 };
 
@@ -146,6 +154,9 @@ const queryEditorSlice = createSlice({
     incrementFetchVersion: (state) => {
       state.fetchVersion += 1;
     },
+    setFoldBuilderAfterRun: (state, action: PayloadAction<boolean>) => {
+      state.foldBuilderAfterRun = action.payload;
+    },
     setBreakdownField: (state, action: PayloadAction<string | undefined>) => {
       state.breakdownField = action.payload;
     },
@@ -173,6 +184,7 @@ export const {
   setDateRange,
   setIsQueryEditorDirty,
   setHasUserInitiatedQuery,
+  setFoldBuilderAfterRun,
   incrementFetchVersion,
   setBreakdownField,
 } = queryEditorSlice.actions;

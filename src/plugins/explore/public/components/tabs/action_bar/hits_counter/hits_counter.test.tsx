@@ -117,6 +117,20 @@ describe('hits counter', () => {
     expect(badge.text()).toBe('Partial');
   });
 
+  it('renders only the warning icon, with no badge, when asked to (Traces)', () => {
+    component = mountWithIntl(
+      <HitsCounter
+        {...props}
+        partialAsIcon
+        warnings={[
+          { type: 'PARTIAL_RESULT', message: 'Results are partial: 1 of 4 shards failed.' },
+        ]}
+      />
+    );
+    expect(findTestSubject(component, 'explorePartialResultIcon').hostNodes().length).toBe(1);
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+  });
+
   it('does not render the Partial badge by default', () => {
     component = mountWithIntl(<HitsCounter {...props} />);
     expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);

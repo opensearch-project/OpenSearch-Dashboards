@@ -24,14 +24,14 @@ describe('useDataSourceUpdater', () => {
     jest.clearAllMocks();
   });
 
-  it('should set first data source as default when no default exists', async () => {
+  it('should set first data source as default when no default has been set (null)', async () => {
     const mockDataSources = [{ id: 'ds1' }];
     mockFetchDataSources.mockResolvedValue(mockDataSources);
 
     const { result } = renderHook(() =>
       useDataSourceUpdater({
         fetchDataSources: mockFetchDataSources,
-        defaultDataSourceIdRef: { current: '' },
+        defaultDataSourceIdRef: { current: null },
         uiSettings: mockUiSettings as any,
         loadDefaultDataSourceId: mockLoadDefaultDataSourceId,
         currentWorkspace: null,
@@ -46,6 +46,51 @@ describe('useDataSourceUpdater', () => {
       'ds1',
       UiSettingScope.GLOBAL
     );
+  });
+
+  it('should set first data source as default when the stored default is undefined', async () => {
+    // getUserProvidedWithScope resolves to undefined when the setting was never stored
+    mockFetchDataSources.mockResolvedValue([{ id: 'ds1' }]);
+
+    const { result } = renderHook(() =>
+      useDataSourceUpdater({
+        fetchDataSources: mockFetchDataSources,
+        defaultDataSourceIdRef: { current: undefined as unknown as null },
+        uiSettings: mockUiSettings as any,
+        loadDefaultDataSourceId: mockLoadDefaultDataSourceId,
+        currentWorkspace: null,
+        notifications: mockNotifications as any,
+      })
+    );
+
+    await result.current.handleDataSourceUpdated();
+
+    expect(mockUiSettings.set).toHaveBeenCalledWith(
+      DEFAULT_DATA_SOURCE_UI_SETTINGS_ID,
+      'ds1',
+      UiSettingScope.GLOBAL
+    );
+  });
+
+  it('should not overwrite an explicit Local cluster default (empty string)', async () => {
+    // Local cluster is represented by the empty string id. It is a deliberate choice, not "unset".
+    mockFetchDataSources.mockResolvedValue([{ id: 'ds1' }]);
+
+    const { result } = renderHook(() =>
+      useDataSourceUpdater({
+        fetchDataSources: mockFetchDataSources,
+        defaultDataSourceIdRef: { current: '' },
+        uiSettings: mockUiSettings as any,
+        loadDefaultDataSourceId: mockLoadDefaultDataSourceId,
+        currentWorkspace: null,
+        notifications: mockNotifications as any,
+      })
+    );
+
+    await result.current.handleDataSourceUpdated();
+
+    expect(mockUiSettings.set).not.toHaveBeenCalled();
+    expect(mockLoadDefaultDataSourceId).not.toHaveBeenCalled();
   });
 
   it('should not set default when default already exists', async () => {

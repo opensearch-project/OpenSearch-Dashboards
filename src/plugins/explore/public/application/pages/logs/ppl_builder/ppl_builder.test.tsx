@@ -95,8 +95,8 @@ describe('PPLBuilder', () => {
   it('renders the search box and group rows', () => {
     renderBuilder();
     expect(screen.getByText('Search for')).toBeInTheDocument();
-    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Aggregation');
-    expect(screen.getByTestId('pplBuilderAddGroupBy')).toHaveTextContent('Group by');
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Add aggregation');
+    expect(screen.getByTestId('pplBuilderAddGroupBy')).toHaveTextContent('Add group by');
     expect(screen.getByTestId('pplBuilderSearchBox')).toBeInTheDocument();
   });
 
@@ -391,5 +391,83 @@ describe('PPLBuilder', () => {
     } finally {
       mockTimeField.aggregatable = true;
     }
+  });
+});
+
+describe('PPLBuilder clear all', () => {
+  it('is off when nothing is set, and resets every row once something is', () => {
+    const { onQueryChange } = renderBuilder();
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('pplBuilderAddAggregation'));
+    fireEvent.click(screen.getByText('Count'));
+    expect(onQueryChange).toHaveBeenLastCalledWith('| stats count()', expect.anything());
+    fireEvent.click(screen.getByTestId('pplBuilderClearAll'));
+    expect(onQueryChange).toHaveBeenLastCalledWith('', expect.anything());
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toHaveTextContent('Add aggregation');
+  });
+});
+
+describe('PPLBuilder clear all keeps what the builder does not show', () => {
+  it('keeps an explicit source clause, and is off when it is all there is', () => {
+    const { onQueryChange } = renderBuilder({
+      ...emptyState(),
+      sourceClause: 'source = my_index',
+    });
+    expect(screen.getByTestId('pplBuilderClearAll')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('pplBuilderSearchBoxInput'), {
+      target: { value: 'error' },
+    });
+    fireEvent.click(screen.getByTestId('pplBuilderAddAggregation'));
+    fireEvent.click(screen.getByText('Count'));
+    fireEvent.click(screen.getByTestId('pplBuilderClearAll'));
+    const last = onQueryChange.mock.calls[onQueryChange.mock.calls.length - 1][0] as string;
+    expect(last).toBe('source = my_index');
+  });
+});
+
+describe('PPLBuilder collapsed', () => {
+  const props = { initialState: emptyState(), onQueryChange: jest.fn(), onExpand: jest.fn() };
+
+  it('moves focus to the summary when it folds with focus inside, and leaves it otherwise', () => {
+    const { rerender } = render(<PPLBuilder {...props} />);
+    screen.getByTestId('pplBuilderAddAggregation').focus();
+    rerender(<PPLBuilder {...props} collapsed />);
+    expect(screen.getByTestId('pplBuilderCollapsed')).toHaveFocus();
+
+    rerender(<PPLBuilder {...props} />);
+    rerender(<PPLBuilder {...props} collapsed />);
+    // Focus was on the summary, which is inside the builder: it stays with the builder.
+    expect(screen.getByTestId('pplBuilderCollapsed')).toBeInTheDocument();
+
+    // Opening it again puts focus on a row control, not the search box (whose suggestions would
+    // open over the rows).
+    rerender(<PPLBuilder {...props} />);
+    expect(document.activeElement?.closest('.plqSearchBoxEditor')).toBeNull();
+    expect(document.activeElement?.closest('[data-test-subj="pplBuilderFilters"]')).not.toBeNull();
+  });
+
+  it('does not take focus from a control outside the builder', () => {
+    const { rerender } = render(
+      <>
+        <button data-test-subj="outside">Refresh</button>
+        <PPLBuilder {...props} />
+      </>
+    );
+    screen.getByTestId('outside').focus();
+    rerender(
+      <>
+        <button data-test-subj="outside">Refresh</button>
+        <PPLBuilder {...props} collapsed />
+      </>
+    );
+    expect(screen.getByTestId('outside')).toHaveFocus();
+  });
+
+  it('shows the rows again when it opens', () => {
+    const { rerender } = render(<PPLBuilder {...props} collapsed />);
+    expect(screen.queryByTestId('pplBuilderAddAggregation')).not.toBeInTheDocument();
+    rerender(<PPLBuilder {...props} />);
+    expect(screen.getByTestId('pplBuilderAddAggregation')).toBeInTheDocument();
   });
 });

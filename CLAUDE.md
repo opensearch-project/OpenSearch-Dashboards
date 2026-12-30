@@ -130,6 +130,7 @@ When modifying `src/core/public/` or `src/core/server/` APIs, run `yarn docs:acc
 - All commits must include a DCO sign-off: `Signed-off-by: Name <email>` (use `git commit -s`).
 - PRs must include appropriate test coverage and pass CI checks.
 - Do not write new Selenium/FTR tests; use Cypress instead.
+- Do not add changelog fragments or a `CHANGELOG.md` entry. This repository no longer uses them (#11563); release notes are generated from merged PRs and their labels. Use the `Skip-Changelog` label to leave a PR out of the release notes.
 
 ## Analyzing CI Failures for a PR
 
