@@ -19151,10 +19151,10 @@ tar-stream@^2.1.4, tar-stream@^2.2.0:
     inherits "^2.0.3"
     readable-stream "^3.1.1"
 
-tar@^8.1.2:
-  version "8.1.2"
-  resolved "https://registry.yarnpkg.com/tar/-/tar-8.1.2.tgz#a5ae4cf1b987540f775cd47e31dbdbcf246cc4de"
-  integrity sha512-yzdgDKPqRFlEYBtTJVP91hT2zyTwadRzAALlGccmGhNYucV2iJyShQLTdSAh/YY9efLmjNjkktsvAwhVg6Sifw==
+tar@^8.2.2:
+  version "8.2.2"
+  resolved "https://registry.yarnpkg.com/tar/-/tar-8.2.2.tgz#a1a226d95508c0e7ffa03647639ce99b29280abc"
+  integrity sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==
 
 tcp-port-used@^1.0.3:
   version "1.0.3"
