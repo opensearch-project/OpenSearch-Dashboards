@@ -261,8 +261,7 @@ class SearchBarUI extends Component<SearchBarProps, State> {
       (!this.useNewHeader || this.props.filters.length > 0) &&
       this.props.indexPatterns &&
       compact(this.props.indexPatterns).length > 0 &&
-      (!isEnhancementsEnabledOverride ||
-        (isEnhancementsEnabledOverride && this.isQueryLanguageFilterable))
+      (!isEnhancementsEnabledOverride || this.isQueryLanguageFilterable())
     );
   }
 
