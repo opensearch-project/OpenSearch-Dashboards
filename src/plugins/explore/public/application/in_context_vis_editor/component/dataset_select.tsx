@@ -20,7 +20,9 @@ import {
 
 import { useQueryBuilderState } from '../hooks/use_query_builder_state';
 import { useEditorOperations } from '../hooks/use_editor_operations';
-import { SupportLanguageType } from '../query_builder/query_builder';
+import { runsEditorText } from '../hooks/use_run_editor_query';
+import { abortAllActiveQueries, SupportLanguageType } from '../query_builder/query_builder';
+import { getUnrunQueryEdit } from '../../../helpers/unrun_query_edit';
 import { getRequiredSignalType } from '../query_builder/utils';
 import '../visualization_editor.scss';
 
@@ -41,7 +43,7 @@ export const DatasetSelectWidget = () => {
 
   const { queryEditorState, queryBuilder, queryState } = useQueryBuilderState();
 
-  const { clearEditor } = useEditorOperations();
+  const { clearEditor, getEditorRef } = useEditorOperations();
 
   const {
     data: {
@@ -119,8 +121,21 @@ export const DatasetSelectWidget = () => {
           (!!previousTitle && currentQuery.includes(previousTitle));
         // Only for a dataset that needs an explicit Run; other sources start from an empty query.
         if (runsCurrentLanguage && !namesPreviousDataset && requiresExplicitRun(dataset)) {
+          // As Explore's dataset picker: a query still running is for the previous selection, so it
+          // stops, as Stop does, and the user runs the query on the new selection.
+          abortAllActiveQueries();
           queryBuilder.updateQueryState({ dataset });
           queryBuilder.updateQueryEditorState({ isQueryEditorDirty: true });
+          // The chart is kept only for the query it was drawn from, and then says it is for the
+          // previous selection (QueryBuilder.isSelectionStale). Edited text is staged instead, as in
+          // Explore: no chart, and the "Start searching" prompt.
+          const editor = getEditorRef();
+          const text =
+            runsEditorText(queryEditorState) && editor ? editor.getValue() : currentQuery;
+          const lastRun = queryBuilder.getLastRunQueryState();
+          if (lastRun && getUnrunQueryEdit(lastRun.query, text)) {
+            queryBuilder.stageQueryForRun();
+          }
           return;
         }
 
@@ -141,8 +156,10 @@ export const DatasetSelectWidget = () => {
     [
       queryString,
       clearEditor,
+      getEditorRef,
       queryBuilder,
       queryState,
+      queryEditorState,
       getTypeLanguages,
       requiresExplicitRun,
       services.notifications?.toasts,

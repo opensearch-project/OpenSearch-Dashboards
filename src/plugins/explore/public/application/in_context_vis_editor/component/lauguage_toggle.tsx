@@ -13,11 +13,14 @@ import { EditorMode } from '../../utils/state_management/types';
 import { SupportLanguageType } from '../query_builder/query_builder';
 import { useEditorOperations } from '../hooks/use_editor_operations';
 import { useQueryBuilderState } from '../hooks/use_query_builder_state';
+import { useSwitchSourceType } from '../hooks/use_switch_source_type';
+import { LanguagePicker } from '../../../components/query_panel/query_panel_widgets/language_toggle/language_picker';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { ExploreServices } from '../../../types';
 import {
   getSourceTypeRegistry,
   OPENSEARCH_SOURCE_TYPE_ID,
+  SourceTypeDefinition,
 } from '../../../services/source_type_registry';
 
 const promptOptionText = i18n.translate('explore.queryPanelFooter.languageToggle.promptOption', {
@@ -133,6 +136,39 @@ export const LanguageToggle = () => {
     [closePopover, focusEditor, switchEditorMode, clearEditor, queryBuilder]
   );
 
+  // The source types to offer, as the query panel's "Source type" column does: OpenSearch, the
+  // registered sources whose results the editor can chart, and the active one. With more than
+  // OpenSearch, the editor uses the query panel's picker; with OpenSearch alone, its own language
+  // menu, as before.
+  const activeSourceTypeId = getSourceTypeRegistry().getForDataset(dataset).id;
+  const sourceTypes = useMemo(() => {
+    const registry = getSourceTypeRegistry();
+    return registry
+      .getAll()
+      .filter(
+        (sourceType) =>
+          sourceType.id === OPENSEARCH_SOURCE_TYPE_ID ||
+          sourceType.id === activeSourceTypeId ||
+          registry.getVisualizationFlavor(sourceType) !== undefined
+      );
+  }, [activeSourceTypeId]);
+  const offersSourceTypes = sourceTypes.length > 1;
+
+  const switchSourceType = useSwitchSourceType();
+  const onSourceTypeClick = useCallback(
+    (sourceType: SourceTypeDefinition) => {
+      closePopover();
+      return switchSourceType(sourceType);
+    },
+    [closePopover, switchSourceType]
+  );
+
+  // Each source is named as on the flavor the editor charts it on.
+  const getSourceTypeLabel = useCallback((sourceType: SourceTypeDefinition) => {
+    const registry = getSourceTypeRegistry();
+    return registry.getLabel(sourceType, registry.getVisualizationFlavor(sourceType));
+  }, []);
+
   const onSourceLanguageClick = useCallback(
     (languageId: string) => {
       closePopover();
@@ -216,6 +252,45 @@ export const LanguageToggle = () => {
     sourceLanguages,
     dataset,
   ]);
+
+  // The picker's languages: the source's own, else the built-in ones the menu lists.
+  const pickerLanguages = useMemo(
+    () =>
+      sourceLanguages ?? [
+        SupportLanguageType.ppl,
+        SupportLanguageType.promQL,
+        ...(services.sqlSupportEnabled ? [SupportLanguageType.sql] : []),
+      ],
+    [sourceLanguages, services.sqlSupportEnabled]
+  );
+  // Picking the active language in prompt mode, or AI, does what the menu's items do.
+  const onPickerEditorModeClick = useCallback(
+    (editorMode: EditorMode) =>
+      editorMode === EditorMode.Prompt
+        ? onLanguageItemClick(promptOptionText)
+        : onSourceLanguageClick(language),
+    [onLanguageItemClick, onSourceLanguageClick, language]
+  );
+
+  if (offersSourceTypes) {
+    return (
+      <LanguagePicker
+        isOpen={isPopoverOpen}
+        onToggle={onButtonClick}
+        onClose={closePopover}
+        sourceTypes={sourceTypes}
+        getSourceTypeLabel={getSourceTypeLabel}
+        onSelectSourceType={onSourceTypeClick}
+        activeDataset={dataset}
+        languages={pickerLanguages}
+        language={language}
+        isPromptMode={isPromptMode}
+        showAI={!!promptModeIsAvailable && !sourceLanguages}
+        onSelectLanguage={onSourceLanguageClick}
+        onSelectEditorMode={onPickerEditorModeClick}
+      />
+    );
+  }
 
   return (
     // This div is needed to allow for the gradient styling

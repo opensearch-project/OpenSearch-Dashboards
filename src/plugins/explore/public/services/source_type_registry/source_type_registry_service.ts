@@ -164,9 +164,12 @@ export interface SourceTypeQueryEditorProps {
  * - `logsResults`: the results area of the Logs and Traces pages (`flavor` says which), in place
  *   of everything Explore shows there (the "Start searching" prompt, no results, the results).
  * - `metricsExplore`: the Metrics page's Explore tab (the metric browser, or a metric's detail).
+ * - `visualizationEditor`: the visualization editor's chart area while it has no chart to show
+ *   (the "Start searching" prompt, no results, searching, or the failed query's error). `flavor`
+ *   is the flavor the editor charts the source on.
  * More may be added: render `children` for any location the source doesn't handle.
  */
-export type SourceTypeEmptyStateLocation = 'logsResults' | 'metricsExplore';
+export type SourceTypeEmptyStateLocation = 'logsResults' | 'metricsExplore' | 'visualizationEditor';
 
 /** Props Explore passes to a source type's empty state. */
 export interface SourceTypeEmptyStateProps {
@@ -175,7 +178,11 @@ export interface SourceTypeEmptyStateProps {
   dataset: Dataset;
   data: DataPublicPluginStart;
   flavor?: ExploreFlavor | null;
-  /** Does what the page's Refresh does: reruns the query, or reloads the Explore tab. */
+  /**
+   * Does what the page's Refresh does: reruns the query, or reloads the Explore tab. At
+   * `visualizationEditor` before a run, it is the "Start searching" prompt's button: for a dataset
+   * type that requires an explicit Run, Update, which runs the text typed in the editor.
+   */
   onRefresh: () => void;
   /** What Explore shows here otherwise. Render it to keep Explore's own content. */
   children: ReactNode;
@@ -721,6 +728,24 @@ export class SourceTypeRegistryService {
       return settings;
     }
     return this.getLanguageSettings(languageId);
+  }
+
+  /**
+   * The flavor the visualization editor opens a source on, which is passed to its
+   * `resolveDefaultDataset`: the first of the source's flavors where one of its languages shows on
+   * the Visualization tab (its `tabs`, else that flavor's default tabs). A source that lists no
+   * languages of its own runs only built-in ones, which Explore charts: its first flavor. Undefined
+   * when none of its languages reaches the Visualization tab; the editor then doesn't offer it.
+   */
+  public getVisualizationFlavor(sourceType: SourceTypeDefinition): ExploreFlavor | undefined {
+    const flavors = sourceType.flavors ?? [ExploreFlavor.Logs];
+    const settings = Object.values(sourceType.languageSettings ?? {});
+    if (settings.length === 0) return flavors[0];
+    return flavors.find((flavor) =>
+      settings.some((languageSettings) =>
+        (languageSettings.tabs ?? DEFAULT_TABS[flavor]).includes(EXPLORE_VISUALIZATION_TAB_ID)
+      )
+    );
   }
 
   /** Languages sources list for a tab on a flavor, to add to that tab's supported languages. */

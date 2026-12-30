@@ -45,6 +45,7 @@ import {
   ActiveBottomPanelTab,
 } from '../types';
 import { getSourceTypeRegistry } from '../../../services/source_type_registry';
+import { datasetRequiresExplicitRun } from '../../utils/requires_explicit_run';
 
 // AbortControllers for active queries, keyed by query string
 // Currently only one query executing at a time
@@ -636,6 +637,38 @@ export class QueryBuilder {
 
   getLastRunQueryState(): QueryState | undefined {
     return this.lastRunQueryState;
+  }
+
+  /**
+   * Whether the active dataset's type requires an explicit Run (DatasetTypeConfig
+   * meta.requiresExplicitRun). The editor then runs nothing on its own (page load, a variable value
+   * change), only what the user asks for (Run or Refresh, a time range update).
+   */
+  requiresExplicitRun(): boolean {
+    return datasetRequiresExplicitRun(
+      this.getServices()?.data?.query?.queryString,
+      this.queryState$.getValue().dataset
+    );
+  }
+
+  /**
+   * Whether the results are for another selection than the active one, for a dataset type that
+   * requires an explicit Run: a dataset picked since the last run kept the query and its results
+   * for the user to run on the new selection. Explore's tabs say so too (`isSelectionStale`).
+   */
+  isSelectionStale(): boolean {
+    const lastRun = this.lastRunQueryState?.dataset;
+    const current = this.queryState$.getValue().dataset;
+    return !!lastRun && !!current && !isEqual(lastRun, current) && this.requiresExplicitRun();
+  }
+
+  /**
+   * Leaves the query staged for Run, as Explore's `stageQueryForExplicitRun`: no results, the
+   * "Start searching" prompt, and Update.
+   */
+  stageQueryForRun(): void {
+    this.clearResultState();
+    this.updateQueryEditorState({ queryStatus: initialQueryStatus, isQueryEditorDirty: true });
   }
 
   dispose(): void {

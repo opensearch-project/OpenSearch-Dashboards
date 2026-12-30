@@ -8,16 +8,13 @@ import { AppMountParameters } from 'opensearch-dashboards/public';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
 import { TopNavMenuItemRenderType } from '../../../../../navigation/public';
 import { QueryExecutionButton } from './query_execution_button';
-import { Query, TimeRange } from '../../../../../data/common';
-import {
-  EditorMode,
-  QueryExecutionStatus,
-} from '../../../application/utils/state_management/types';
-import { useEditorOperations } from '../hooks/use_editor_operations';
+import { Query } from '../../../../../data/common';
+import { QueryExecutionStatus } from '../../../application/utils/state_management/types';
 import { useQueryBuilderState } from '../hooks/use_query_builder_state';
+import { useRunEditorQuery } from '../hooks/use_run_editor_query';
 import { ExploreServices } from '../../../types';
 import { SavedExplore } from '../../../saved_explore';
-import { abortAllActiveQueries, SupportLanguageType } from '../query_builder/query_builder';
+import { abortAllActiveQueries } from '../query_builder/query_builder';
 
 export interface TopNavProps {
   savedExplore?: SavedExplore;
@@ -27,7 +24,6 @@ export interface TopNavProps {
 export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavProps) => {
   const { services } = useOpenSearchDashboards<ExploreServices>();
   const { queryBuilder, datasetView, queryEditorState } = useQueryBuilderState();
-  const { getEditorRef } = useEditorOperations();
 
   const {
     navigation: {
@@ -59,35 +55,7 @@ export const TopNav = ({ setHeaderActionMenu = () => {}, savedExplore }: TopNavP
     [queryBuilder]
   );
 
-  const handleQuerySubmit = useCallback(
-    async (payload?: { dateRange?: TimeRange; query?: Query }) => {
-      // Update date range if provided
-      if (payload?.dateRange) {
-        queryBuilder.updateQueryEditorState({ dateRange: payload.dateRange });
-      }
-
-      const editor = getEditorRef();
-
-      // update current query text only if on Query tab and not in Prompt mode
-      if (
-        queryEditorState.editorMode !== EditorMode.Prompt &&
-        queryEditorState.activeBottomPanelTab === 'QUERY_TAB' &&
-        queryEditorState.languageType !== SupportLanguageType.promQL &&
-        editor
-      ) {
-        queryBuilder.updateQueryState({ query: editor.getValue() });
-      }
-
-      await queryBuilder.onQueryExecutionSubmit();
-    },
-    [
-      queryBuilder,
-      queryEditorState.editorMode,
-      queryEditorState.activeBottomPanelTab,
-      getEditorRef,
-      queryEditorState.languageType,
-    ]
-  );
+  const handleQuerySubmit = useRunEditorQuery();
 
   const handleQueryCancel = useCallback(() => {
     // Abort all active queries

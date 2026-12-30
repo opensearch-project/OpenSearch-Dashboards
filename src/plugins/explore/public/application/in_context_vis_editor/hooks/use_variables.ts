@@ -90,6 +90,16 @@ export const useVariables = (containerVariables?: Variable[]) => {
       const interpolated = interpolationService.interpolate(currentQuery, queryState.language);
       if (interpolated === queryBuilder.lastExecutedInterpolatedQuery) return;
 
+      // A dataset type that requires an explicit Run runs nothing on its own: before its first
+      // run (page load) the values wait for Run; after it, the changed query is staged for Run as
+      // after an edit (the button then reads "Update").
+      if (queryBuilder.requiresExplicitRun()) {
+        if (queryBuilder.lastExecutedInterpolatedQuery != null) {
+          queryBuilder.updateQueryEditorState({ isQueryEditorDirty: true });
+        }
+        return;
+      }
+
       queryBuilder.executeQuery();
     });
 

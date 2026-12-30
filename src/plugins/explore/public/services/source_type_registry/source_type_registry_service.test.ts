@@ -451,6 +451,46 @@ describe('SourceTypeRegistryService', () => {
     });
   });
 
+  describe('visualization flavor', () => {
+    it('opens OpenSearch on Logs, where its built-in languages chart', () => {
+      expect(registry.getVisualizationFlavor(registry.get(OPENSEARCH_SOURCE_TYPE_ID)!)).toBe(
+        ExploreFlavor.Logs
+      );
+    });
+
+    it('opens a source on the first flavor where one of its languages shows a chart', () => {
+      // Logs gets only the Logs tab by default; Metrics gets the Visualization tab too.
+      const defaultTabs = fakeSource({
+        flavors: [ExploreFlavor.Logs, ExploreFlavor.Metrics],
+        languageSettings: { FakeQL: {} },
+      });
+      expect(registry.getVisualizationFlavor(defaultTabs)).toBe(ExploreFlavor.Metrics);
+      const ownTabs = fakeSource({
+        flavors: [ExploreFlavor.Logs, ExploreFlavor.Metrics],
+        languageSettings: { FakeQL: { tabs: ['logs', 'explore_visualization_tab'] } },
+      });
+      expect(registry.getVisualizationFlavor(ownTabs)).toBe(ExploreFlavor.Logs);
+    });
+
+    it('opens a source with no languages of its own on its first flavor', () => {
+      expect(registry.getVisualizationFlavor(fakeSource())).toBe(ExploreFlavor.Logs);
+      expect(registry.getVisualizationFlavor(fakeSource({ flavors: [ExploreFlavor.Traces] }))).toBe(
+        ExploreFlavor.Traces
+      );
+    });
+
+    it("is undefined when none of a source's languages shows a chart", () => {
+      expect(
+        registry.getVisualizationFlavor(fakeSource({ languageSettings: { FakeQL: {} } }))
+      ).toBeUndefined();
+      expect(
+        registry.getVisualizationFlavor(
+          fakeSource({ languageSettings: { FakeQL: { tabs: ['logs', 'explore_statistics'] } } })
+        )
+      ).toBeUndefined();
+    });
+  });
+
   describe('language guides', () => {
     beforeEach(() => {
       registry.register(

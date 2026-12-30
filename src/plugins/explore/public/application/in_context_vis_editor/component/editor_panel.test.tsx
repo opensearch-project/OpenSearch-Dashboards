@@ -26,4 +26,16 @@ describe('EditorPanel', () => {
     render(<EditorPanel testId="my-editor">content</EditorPanel>);
     expect(screen.getByTestId('my-editor')).toBeInTheDocument();
   });
+
+  it('shows a notice between the action bar and the content', () => {
+    const { container } = render(
+      <EditorPanel testId="my-editor" notice={<div data-test-subj="my-notice" />}>
+        content
+      </EditorPanel>
+    );
+    const order = Array.from(container.querySelectorAll('[data-test-subj]')).map((element) =>
+      element.getAttribute('data-test-subj')
+    );
+    expect(order).toEqual(['vis-action-bar', 'my-notice', 'my-editor']);
+  });
 });

@@ -6,7 +6,7 @@
 import { i18n } from '@osd/i18n';
 import './tabs.scss';
 import { useCallback, useMemo } from 'react';
-import { EuiCallOut, EuiFlexGroup, EuiFlexItem, EuiTab, EuiTabs } from '@elastic/eui';
+import { EuiFlexGroup, EuiFlexItem, EuiTab, EuiTabs } from '@elastic/eui';
 import { useDispatch, useSelector } from 'react-redux';
 import { setActiveTab } from '../../application/utils/state_management/slices';
 import { clearQueryStatusMapByKey } from '../../application/utils/state_management/slices';
@@ -21,6 +21,7 @@ import { ExploreServices } from '../../types';
 import { RootState } from '../../application/utils/state_management/store';
 import { useFlavorId } from '../../helpers/use_flavor_id';
 import { ErrorGuard } from './error_guard/error_guard';
+import { StaleSelectionCallout } from './stale_selection_callout/stale_selection_callout';
 import {
   EXPLORE_LOGS_TAB_ID,
   EXPLORE_PATTERNS_TAB_ID,
@@ -226,18 +227,7 @@ export const ExploreTabs = () => {
 
     return (
       <>
-        {isSelectionStale && (
-          <EuiCallOut
-            size="s"
-            iconType="clock"
-            className="exploreTabs__staleSelectionCallout"
-            data-test-subj="exploreStaleSelectionCallout"
-            title={i18n.translate('explore.tabs.staleSelectionCallout', {
-              defaultMessage:
-                'Results are from the previous selection. Run the query to update them.',
-            })}
-          />
-        )}
+        {isSelectionStale && <StaleSelectionCallout />}
         <ErrorGuard registryTab={activeRegistryTab}>
           <activeRegistryTab.component />
         </ErrorGuard>

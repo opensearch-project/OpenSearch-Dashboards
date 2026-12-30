@@ -6,6 +6,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { DatasetSelectWidget } from './dataset_select';
+import { EditorMode } from '../../utils/state_management/types';
 import { useQueryBuilderState } from '../hooks/use_query_builder_state';
 import { useEditorOperations } from '../hooks/use_editor_operations';
 import { useOpenSearchDashboards } from '../../../../../opensearch_dashboards_react/public';
@@ -25,6 +26,10 @@ const mockCacheDataset = jest.fn();
 const mockToastAddError = jest.fn();
 const mockToastAddWarning = jest.fn();
 const mockGetType = jest.fn();
+const mockAbortAllActiveQueries = jest.fn();
+const mockGetEditorRef = jest.fn();
+const mockGetLastRunQueryState = jest.fn();
+const mockStageQueryForRun = jest.fn();
 
 let capturedSupportedTypes: string[];
 let capturedSignalType: string | string[];
@@ -37,11 +42,13 @@ jest.mock('../hooks/use_editor_operations', () => ({
 }));
 jest.mock('../query_builder/query_builder', () => ({
   SupportLanguageType: { ppl: 'PPL', promQL: 'PROMQL', ai: 'AI' },
+  abortAllActiveQueries: () => mockAbortAllActiveQueries(),
 }));
 jest.mock('../query_builder/utils', () => ({
   getRequiredSignalType: jest.fn((lang) => (lang === 'PROMQL' ? 'metrics' : ['logs', 'traces'])),
 }));
 jest.mock('../../../../../opensearch_dashboards_react/public', () => ({
+  ...jest.requireActual('../../../../../opensearch_dashboards_react/public'),
   useOpenSearchDashboards: jest.fn(),
 }));
 jest.mock('../visualization_editor.scss', () => ({}), { virtual: true });
@@ -105,7 +112,12 @@ beforeEach(() => {
       updateQueryEditorState: mockUpdateQueryEditorState,
     },
   });
-  (useEditorOperations as jest.Mock).mockReturnValue({ clearEditor: mockClearEditor });
+  mockGetEditorRef.mockReturnValue(null);
+  mockGetLastRunQueryState.mockReturnValue(undefined);
+  (useEditorOperations as jest.Mock).mockReturnValue({
+    clearEditor: mockClearEditor,
+    getEditorRef: mockGetEditorRef,
+  });
 });
 
 describe('DatasetSelectWidget', () => {
@@ -243,13 +255,18 @@ describe('DatasetSelectWidget', () => {
     const SOURCE_DATASET = { id: 'groups-a', title: 'group-a', type: 'MY_LOGS_TYPE' };
     const OTHER_SOURCE_DATASET = { id: 'groups-b', title: 'group-b', type: 'MY_LOGS_TYPE' };
 
-    const withQueryState = (queryState: Record<string, any>) =>
+    const withQueryState = (
+      queryState: Record<string, any>,
+      queryEditorState: Record<string, any> = {}
+    ) =>
       (useQueryBuilderState as jest.Mock).mockReturnValue({
         queryState,
-        queryEditorState: { languageType: queryState.language },
+        queryEditorState: { languageType: queryState.language, ...queryEditorState },
         queryBuilder: {
           updateQueryState: mockUpdateQueryState,
           updateQueryEditorState: mockUpdateQueryEditorState,
+          getLastRunQueryState: mockGetLastRunQueryState,
+          stageQueryForRun: mockStageQueryForRun,
         },
       });
 
@@ -295,6 +312,110 @@ describe('DatasetSelectWidget', () => {
       expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_SOURCE_DATASET });
       expect(mockUpdateQueryEditorState).toHaveBeenCalledWith({ isQueryEditorDirty: true });
       expect(mockClearEditor).not.toHaveBeenCalled();
+    });
+
+    describe('another selection of a dataset that needs an explicit Run', () => {
+      const QUERY = 'stats count(*) by bin(5m)';
+      const CODE_EDITOR = {
+        editorMode: EditorMode.Query,
+        activeBottomPanelTab: 'QUERY_TAB',
+      };
+
+      beforeEach(() => {
+        mockGetType.mockReturnValue({ ...EXPLICIT_RUN, supportedLanguages: () => ['my_language'] });
+        mockGetInitialQueryByDataset.mockReturnValue({
+          query: '',
+          language: 'my_language',
+          dataset: OTHER_SOURCE_DATASET,
+        });
+      });
+
+      it('stops a query still running for the previous selection', async () => {
+        withQueryState({ query: QUERY, language: 'my_language', dataset: SOURCE_DATASET });
+        await pick(OTHER_SOURCE_DATASET);
+        expect(mockAbortAllActiveQueries).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['the code editor', CODE_EDITOR, QUERY],
+        ['an editor that writes to the query state', {}, undefined],
+      ])(
+        'keeps the chart when the text in %s is the query it was drawn from',
+        async (_name, editorState, text) => {
+          mockGetEditorRef.mockReturnValue(text === undefined ? null : { getValue: () => text });
+          mockGetLastRunQueryState.mockReturnValue({ query: QUERY, dataset: SOURCE_DATASET });
+          withQueryState(
+            { query: QUERY, language: 'my_language', dataset: SOURCE_DATASET },
+            editorState
+          );
+
+          await pick(OTHER_SOURCE_DATASET);
+
+          expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_SOURCE_DATASET });
+          expect(mockStageQueryForRun).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each([
+        ['the code editor', CODE_EDITOR, QUERY, 'stats count(*) by bin(1m)'],
+        ['an editor that writes to the query state', {}, 'stats count(*) by bin(1m)', undefined],
+      ])(
+        'stages edited text in %s, as Explore does: no chart, and the "Start searching" prompt',
+        async (_name, editorState, stateQuery, text) => {
+          mockGetEditorRef.mockReturnValue(text === undefined ? null : { getValue: () => text });
+          mockGetLastRunQueryState.mockReturnValue({ query: QUERY, dataset: SOURCE_DATASET });
+          withQueryState(
+            { query: stateQuery, language: 'my_language', dataset: SOURCE_DATASET },
+            editorState
+          );
+
+          await pick(OTHER_SOURCE_DATASET);
+
+          expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_SOURCE_DATASET });
+          expect(mockStageQueryForRun).toHaveBeenCalledTimes(1);
+          expect(mockClearEditor).not.toHaveBeenCalled();
+        }
+      );
+
+      it('keeps the chart in prompt mode, where the editor holds a prompt, not the query', async () => {
+        mockGetEditorRef.mockReturnValue({ getValue: () => 'count the errors by service' });
+        mockGetLastRunQueryState.mockReturnValue({ query: QUERY, dataset: SOURCE_DATASET });
+        withQueryState(
+          { query: QUERY, language: 'my_language', dataset: SOURCE_DATASET },
+          { ...CODE_EDITOR, editorMode: EditorMode.Prompt }
+        );
+
+        await pick(OTHER_SOURCE_DATASET);
+
+        expect(mockUpdateQueryState).toHaveBeenCalledWith({ dataset: OTHER_SOURCE_DATASET });
+        expect(mockStageQueryForRun).not.toHaveBeenCalled();
+      });
+
+      it('has nothing to stage before the first run', async () => {
+        mockGetEditorRef.mockReturnValue({ getValue: () => 'typed, never run' });
+        withQueryState(
+          { query: QUERY, language: 'my_language', dataset: SOURCE_DATASET },
+          CODE_EDITOR
+        );
+        await pick(OTHER_SOURCE_DATASET);
+        expect(mockStageQueryForRun).not.toHaveBeenCalled();
+      });
+
+      it('neither stops nor stages for a dataset type that runs on its own, as before', async () => {
+        mockGetType.mockReturnValue({ supportedLanguages: () => ['my_language'] });
+        mockGetEditorRef.mockReturnValue({ getValue: () => 'edited' });
+        mockGetLastRunQueryState.mockReturnValue({ query: QUERY, dataset: SOURCE_DATASET });
+        withQueryState(
+          { query: QUERY, language: 'my_language', dataset: SOURCE_DATASET },
+          CODE_EDITOR
+        );
+
+        await pick(OTHER_SOURCE_DATASET);
+
+        expect(mockAbortAllActiveQueries).not.toHaveBeenCalled();
+        expect(mockStageQueryForRun).not.toHaveBeenCalled();
+        expect(mockClearEditor).toHaveBeenCalled();
+      });
     });
 
     it('empties the query when the new dataset uses another language', async () => {
