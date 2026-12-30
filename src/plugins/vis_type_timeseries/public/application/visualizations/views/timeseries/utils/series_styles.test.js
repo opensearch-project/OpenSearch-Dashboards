@@ -81,5 +81,15 @@ describe('src/legacy/core_plugins/metrics/public/visualizations/views/timeseries
 
       expect(getAreaStyles({ points, lines, color })).toMatchSnapshot();
     });
+
+    test('should hide points and keep the area fill when point size is 0', () => {
+      points = { show: false, radius: 1, lineWidth: 5 };
+      lines.fill = 0.5;
+
+      const { areaSeriesStyle } = getAreaStyles({ points, lines, color });
+
+      expect(areaSeriesStyle.point.visible).toBe('never');
+      expect(areaSeriesStyle.area).toEqual({ fill: color, opacity: 0.5, visible: true });
+    });
   });
 });
