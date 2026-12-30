@@ -13,6 +13,7 @@ import { DataView as Dataset } from '../../../../../../data/common';
 import { ACTION_BAR_BUTTONS_CONTAINER_ID } from '../../../../../../data/public';
 import { SlotItemsForType } from '../../../../services/slot_registry';
 import { SaveAndAddButtonWithModal } from '../../../../components/add_to_dashboard';
+import type { QueryWarning } from '../../../../../../explore/public';
 
 export interface DiscoverResultsActionBarProps {
   hits?: number;
@@ -20,6 +21,7 @@ export interface DiscoverResultsActionBarProps {
   resetQuery(): void;
   rows?: OpenSearchSearchHit[];
   elapsedMs?: number;
+  warnings?: QueryWarning[];
   dataset?: Dataset;
   inspectionHanlder?: () => void;
   extraActions?: Array<SlotItemsForType<'resultsActionBar'>>;
@@ -32,6 +34,7 @@ export const DiscoverResultsActionBar = ({
   resetQuery,
   rows,
   elapsedMs,
+  warnings,
   dataset,
   inspectionHanlder,
   extraActions,
@@ -61,6 +64,7 @@ export const DiscoverResultsActionBar = ({
               onResetQuery={resetQuery}
               rows={rows}
               elapsedMs={elapsedMs}
+              warnings={warnings}
               rowsCountOverride={rowsCountOverride}
             />
           </EuiFlexItem>

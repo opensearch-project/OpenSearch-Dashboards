@@ -30,6 +30,7 @@ import {
 import { TraceRow } from '../traces/hooks/tree_utils';
 import { useTraceFlyout } from '../traces/flyout/trace_flyout_state';
 import { TokenIcon } from '../../../components/data_table/table_cell/trace_utils/trace_utils';
+import { PartialResultIcon, hasPartialResult } from '../../../../../explore/public';
 import { SessionTrace, useSessionDetail } from './hooks/use_session_detail';
 import { SessionSpansTable } from './session_spans_table';
 import {
@@ -230,7 +231,7 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
   onClose,
   navigation,
 }) => {
-  const { traces, loading, error } = useSessionDetail(session.traceIds, formatTs);
+  const { traces, loading, error, warnings } = useSessionDetail(session.traceIds, formatTs);
   const { openFlyout, updateFlyoutFullTree } = useTraceFlyout();
 
   const [view, setView] = useState<'overview' | 'all'>(sessionView?.view ?? 'overview');
@@ -257,9 +258,9 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
       // Replaces this flyout with the trace flyout; Back returns here with this trace focused.
       openFlyout(row, { fromSession: session, sessionView: { view, drillTab } });
       // Always settle the loading state: with no loaded tree, the flyout shows the row.
-      updateFlyoutFullTree(row.traceId, trace?.tree, false);
+      updateFlyoutFullTree(row.traceId, trace?.tree, false, warnings);
     },
-    [traces, openFlyout, updateFlyoutFullTree, session, view, drillTab]
+    [traces, warnings, openFlyout, updateFlyoutFullTree, session, view, drillTab]
   );
 
   /** Focus a trace: highlight it in the list and scroll its turn into view. */
@@ -337,6 +338,11 @@ export const SessionDetailsFlyout: React.FC<SessionDetailsFlyoutProps> = ({
               </h2>
             </EuiTitle>
           </EuiFlexItem>
+          {hasPartialResult(warnings) && (
+            <EuiFlexItem grow={false}>
+              <PartialResultIcon warnings={warnings} />
+            </EuiFlexItem>
+          )}
           <EuiFlexItem grow={false}>
             <EuiCopy textToCopy={session.sessionId}>
               {(copy) => (

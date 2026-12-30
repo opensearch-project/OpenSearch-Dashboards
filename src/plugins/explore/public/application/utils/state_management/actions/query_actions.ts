@@ -22,6 +22,7 @@ import { setResults, clearResultsByKey, ISearchResult, IPrometheusSearchResult }
 import {
   clearQueryStatusMapByKey,
   setHasUserInitiatedQuery,
+  setFoldBuilderAfterRun,
   setIndividualQueryStatus,
   setIsSelectionStale,
 } from '../slices/query_editor/query_editor_slice';
@@ -535,6 +536,7 @@ export const executeQueries = createAsyncThunk<
   const histogramQueryStatus = state.queryEditor.queryStatusMap[histogramCacheKey];
   // Early exit if query should be skipped
   if (shouldSkipQueryExecution(query)) {
+    dispatch(setFoldBuilderAfterRun(false));
     return;
   }
 
@@ -554,6 +556,14 @@ export const executeQueries = createAsyncThunk<
   const isUserInitiated = needsDataTableQuery || needsHistogramQuery;
   if (isUserInitiated) {
     dispatch(setHasUserInitiatedQuery(true));
+  } else if (
+    !Object.values(state.queryEditor.queryStatusMap).some(
+      (status) => status?.status === QueryExecutionStatus.LOADING
+    )
+  ) {
+    // Nothing runs and nothing is under way, so there is no run for the builder to fold after.
+    // (A second call that finds the run already going must leave it armed.)
+    dispatch(setFoldBuilderAfterRun(false));
   }
 
   // The run itself counts as a query until its tab queries are dispatched. They start only once

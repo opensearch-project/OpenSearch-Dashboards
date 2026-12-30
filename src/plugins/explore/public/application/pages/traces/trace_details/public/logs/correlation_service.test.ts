@@ -367,21 +367,39 @@ describe('CorrelationService', () => {
         mockDataService,
         'trace-id'
       );
-      expect(result1).toEqual({ logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [] });
+      expect(result1).toEqual({
+        logDatasets: [],
+        datasetLogs: {},
+        logHitCount: 0,
+        errors: [],
+        warnings: [],
+      });
 
       const result2 = await correlationService.checkCorrelationsAndFetchLogs(
         { id: 'dataset-id' } as any,
         null as any,
         'trace-id'
       );
-      expect(result2).toEqual({ logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [] });
+      expect(result2).toEqual({
+        logDatasets: [],
+        datasetLogs: {},
+        logHitCount: 0,
+        errors: [],
+        warnings: [],
+      });
 
       const result3 = await correlationService.checkCorrelationsAndFetchLogs(
         { id: 'dataset-id' } as any,
         mockDataService,
         ''
       );
-      expect(result3).toEqual({ logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [] });
+      expect(result3).toEqual({
+        logDatasets: [],
+        datasetLogs: {},
+        logHitCount: 0,
+        errors: [],
+        warnings: [],
+      });
     });
 
     it('should fetch logs when correlations are found', async () => {
@@ -512,6 +530,29 @@ describe('CorrelationService', () => {
       });
     });
 
+    it('should return the partial-result warnings of the logs queries', async () => {
+      const warning = {
+        type: 'PARTIAL_RESULT',
+        message: 'Results are partial: 1 of 4 shards did not return data.',
+        detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+      };
+      const logDataset = { id: 'log-dataset-id', title: 'logs-*', type: 'INDEX_PATTERN' };
+      jest.spyOn(correlationService, 'findLogDatasets').mockResolvedValue([logDataset as any]);
+      mockFetchTraceLogsByTraceId.mockResolvedValue({
+        type: 'data_frame',
+        body: { meta: { warnings: [warning] } },
+      });
+      mockTransformLogsResponseToHits.mockReturnValue([]);
+
+      const result = await correlationService.checkCorrelationsAndFetchLogs(
+        { id: 'trace-dataset-id' } as any,
+        mockDataService,
+        'test-trace-id'
+      );
+
+      expect(result.warnings).toEqual([warning]);
+    });
+
     it('should return empty logs when no correlations found', async () => {
       const dataset = { id: 'trace-dataset-id' };
       const traceId = 'test-trace-id';
@@ -524,7 +565,13 @@ describe('CorrelationService', () => {
         traceId
       );
 
-      expect(result).toEqual({ logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [] });
+      expect(result).toEqual({
+        logDatasets: [],
+        datasetLogs: {},
+        logHitCount: 0,
+        errors: [],
+        warnings: [],
+      });
       expect(mockFetchTraceLogsByTraceId).not.toHaveBeenCalled();
     });
 
@@ -549,6 +596,7 @@ describe('CorrelationService', () => {
         datasetLogs: {},
         logHitCount: 0,
         errors: ['Failed to fetch logs'],
+        warnings: [],
       });
 
       consoleSpy.mockRestore();

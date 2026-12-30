@@ -57,6 +57,7 @@ import { fetchSessions } from '../application/pages/sessions/fetch_sessions';
 import { SessionRow } from '../application/pages/sessions/session_utils';
 import { AgentView, isAgentView } from './agent_view_panel';
 import { OpenSearchSearchHit } from '../types/doc_views_types';
+import type { QueryWarning } from '../../../explore/public';
 import { prepareAgentSpansQuery, prepareRootSpansQuery } from '../application/tab_queries';
 import { nestedAiRunsAmong, runKey } from '../application/pages/traces/hooks/shadowed_ai_roots';
 import { dropShadowedAiRoots, ensureAiRootFieldChecked } from '../application/utils/ai_root';
@@ -89,6 +90,8 @@ export interface SearchProps {
   sessions?: SessionRow[];
   agentTotal?: number | null;
   agentError?: string;
+  /** Partial-result warnings of the query behind the agent table. */
+  agentWarnings?: QueryWarning[];
   formatTs?: (ts: string) => string;
   onOpenTrace?: (row: TraceRow) => void;
   onOpenSession?: (session: SessionRow) => void;
@@ -430,11 +433,13 @@ export class AgentTracesEmbeddable
       this.searchProps.sessions = result.sessions;
       this.searchProps.agentTotal = result.totalSessions;
       this.searchProps.agentError = undefined;
+      this.searchProps.agentWarnings = result.warnings;
       this.searchProps.rows = result.sessions;
       this.searchProps.hits = result.sessions.length;
     } catch (error: unknown) {
       if (abortController.signal.aborted) return;
       this.searchProps.sessions = [];
+      this.searchProps.agentWarnings = undefined;
       this.searchProps.agentError = error instanceof Error ? error.message : String(error);
     }
     this.searchProps.isLoading = false;
@@ -542,6 +547,7 @@ export class AgentTracesEmbeddable
     this.updateOutput({ loading: false, error: undefined });
     inspectorRequest.stats(getResponseInspectorStats(resp, searchSource)).ok({ json: resp });
     this.searchProps.rows = rows;
+    this.searchProps.agentWarnings = searchSource.getDataFrame()?.meta?.warnings;
     if (this.agentView) {
       this.searchProps.agentRows = rows.map(
         (hit: OpenSearchSearchHit<Record<string, unknown>>) =>

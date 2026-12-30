@@ -118,8 +118,10 @@ jest.mock('./public/traces/trace_detail_tabs', () => ({
     logDatasets,
     logCount,
     isLogsLoading,
+    logWarnings,
   }: any) => (
     <div data-testid="trace-detail-tabs">
+      <div data-testid="log-warnings">{logWarnings?.length || 0}</div>
       <div data-testid="active-tab">{activeTab}</div>
       <div data-testid="hits-count">{transformedHits?.length || 0}</div>
       <div data-testid="error-count">{errorCount || 0}</div>
@@ -144,8 +146,9 @@ jest.mock('./public/traces/trace_detail_tabs', () => ({
 }));
 
 jest.mock('./public/top_nav_buttons', () => ({
-  TraceTopNavMenu: ({ traceId, title }: any) => (
+  TraceTopNavMenu: ({ traceId, title, warnings }: any) => (
     <div data-testid="trace-top-nav">
+      <span data-testid="nav-warnings">{warnings?.length || 0}</span>
       <div data-test-subj="trace-details-title">{title}</div>
       <span data-testid="trace-id">{traceId || 'no-trace-id'}</span>
     </div>
@@ -1182,5 +1185,84 @@ describe('toggleDependencyFilterIn', () => {
       filters: [service],
       applied: null,
     });
+  });
+});
+
+describe('TraceDetails partial-result warnings', () => {
+  const mockTraceData = [
+    {
+      spanId: 'span-1',
+      traceId: 'test-trace-id',
+      serviceName: 'service-a',
+      name: 'operation-1',
+      startTime: '2023-01-01T00:00:00Z',
+      endTime: '2023-01-01T00:00:01Z',
+      startTimeUnixNano: '2023-01-01T00:00:00.000000000Z',
+      endTimeUnixNano: '2023-01-01T00:00:01.000000000Z',
+      durationInNanos: 1000000000,
+      parentSpanId: '',
+      status: { code: 0 },
+    },
+  ];
+
+  const warning = {
+    type: 'PARTIAL_RESULT',
+    message: 'Results are partial: 1 of 4 shards did not return data.',
+    detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+  };
+  const frame = (warnings: unknown[]) => ({
+    type: 'data_frame',
+    body: { meta: { warnings }, fields: [], size: 0 },
+    hits: mockTraceData,
+  });
+  const logsResult = (warnings: unknown[]) => ({
+    logDatasets: [],
+    datasetLogs: {},
+    logHitCount: 0,
+    errors: [],
+    warnings,
+  });
+  const renderView = () =>
+    render(
+      <Router history={createMemoryHistory()}>
+        <TraceDetails />
+      </Router>
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTransformPPLDataToTraceHits.mockImplementation(() => mockTraceData);
+  });
+
+  it('hands the title the warnings when the span fetch came back partial', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([warning]));
+    renderView();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="nav-warnings"]')?.textContent).toBe('1')
+    );
+  });
+
+  it('passes no warnings for a complete span fetch', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([]));
+    renderView();
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="trace-detail-tabs"]')).toBeInTheDocument();
+    });
+    expect(document.querySelector('[data-testid="nav-warnings"]')?.textContent).toBe('0');
+  });
+
+  it('gives the Related logs tab the logs queries warnings, not the title', async () => {
+    mockPplService.fetchTraceSpans.mockResolvedValue(frame([]));
+    mockCorrelationService.checkCorrelationsAndFetchLogs.mockResolvedValueOnce(
+      logsResult([warning])
+    );
+    renderView();
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="trace-detail-tabs"]')).toBeInTheDocument();
+    });
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="log-warnings"]')?.textContent).toBe('1')
+    );
+    expect(document.querySelector('[data-testid="nav-warnings"]')?.textContent).toBe('0');
   });
 });

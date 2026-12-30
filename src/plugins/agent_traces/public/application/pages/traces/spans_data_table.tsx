@@ -23,6 +23,7 @@ import { TraceRow } from './hooks/tree_utils';
 import { usePPLQueryDeps } from './hooks/use_ppl_query_deps';
 import { transformPPLDataToTraceHits } from './trace_details/traces/ppl_to_trace_hits';
 import { hitsToAgentSpans, buildFullSpanTree } from './hooks/tree_utils';
+import { QueryWarning, warningsOfResponse } from '../../../../../explore/public';
 import './traces_table.scss';
 
 const DEFAULT_SPAN_COLUMNS = [...AGENT_TRACES_DEFAULT_COLUMNS];
@@ -58,6 +59,8 @@ export const SpansDataTable: React.FC = () => {
   const { pplService, datasetParam } = usePPLQueryDeps();
   const flyoutTraceIdRef = useRef<string | null>(null);
   const spansCacheRef = useRef<Map<string, TraceRow[]>>(new Map());
+  // Partial-result warnings of each trace's span fetch, kept with its cached tree.
+  const spansWarningsRef = useRef<Map<string, QueryWarning[]>>(new Map());
 
   // Build row metadata map from hits (flat, no tree expansion)
   const rowMetaMap = useMemo(() => {
@@ -91,7 +94,12 @@ export const SpansDataTable: React.FC = () => {
 
       const cached = spansCacheRef.current.get(traceRow.traceId);
       if (cached) {
-        updateFlyoutFullTree(traceRow.traceId, cached, false);
+        updateFlyoutFullTree(
+          traceRow.traceId,
+          cached,
+          false,
+          spansWarningsRef.current.get(traceRow.traceId) ?? []
+        );
         return;
       }
 
@@ -106,14 +114,16 @@ export const SpansDataTable: React.FC = () => {
           const traceHits = transformPPLDataToTraceHits(response);
           const agentSpans = hitsToAgentSpans(traceHits);
           const fullTree = buildFullSpanTree(agentSpans, formatTs) as TraceRow[];
+          const warnings = warningsOfResponse(response);
           spansCacheRef.current.set(traceRow.traceId, fullTree);
-          updateFlyoutFullTree(traceRow.traceId, fullTree, false);
+          spansWarningsRef.current.set(traceRow.traceId, warnings);
+          updateFlyoutFullTree(traceRow.traceId, fullTree, false, warnings);
         } catch (err) {
-          updateFlyoutFullTree(traceRow.traceId, undefined, false, (err as Error).message);
+          updateFlyoutFullTree(traceRow.traceId, undefined, false, [], (err as Error).message);
         }
       } else {
         // Nothing can load the tree: settle the loading state so the flyout shows the row.
-        updateFlyoutFullTree(traceRow.traceId, undefined, false);
+        updateFlyoutFullTree(traceRow.traceId, undefined, false, []);
       }
     },
     [getRowMeta, openFlyout, updateFlyoutFullTree, pplService, datasetParam, formatTs]
@@ -170,6 +180,7 @@ export const SpansDataTable: React.FC = () => {
           hitsCount={hits.length}
           totalCount={traceMetrics?.filteredSpans ?? hits.length}
           elapsedMs={results?.elapsedMs}
+          warnings={results?.warnings}
           entityName="span"
           wrapCellText={wrapCellText}
           onWrapCellTextChange={setWrapCellText}

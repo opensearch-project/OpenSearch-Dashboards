@@ -27,6 +27,8 @@ import {
 import { BarGaugeChartStyle, BarGaugeChartStyleOptions } from '../bar_gauge/bar_gauge_vis_config';
 import { HistogramChartStyle, HistogramChartStyleOptions } from '../histogram/histogram_vis_config';
 import { SankeyChartStyle, SankeyChartStyleOptions } from '../sankey/sankey_vis_config';
+import { TreeChartStyle, TreeChartStyleOptions } from '../tree/tree_vis_config';
+import { SunburstChartStyle, SunburstChartStyleOptions } from '../sunburst/sunburst_vis_config';
 import { TimeRange } from '../../../../../data/public';
 import { LegendItem, LegendTarget } from './legend';
 
@@ -43,7 +45,9 @@ export type ChartType =
   | 'state_timeline'
   | 'bar_gauge'
   | 'histogram'
-  | 'sankey';
+  | 'sankey'
+  | 'tree'
+  | 'sunburst';
 
 export interface ChartStylesMapping {
   line: LineChartStyle;
@@ -59,6 +63,8 @@ export interface ChartStylesMapping {
   bar_gauge: BarGaugeChartStyle;
   histogram: HistogramChartStyle;
   sankey: SankeyChartStyle;
+  tree: TreeChartStyle;
+  sunburst: SunburstChartStyle;
 }
 
 export type StyleOptions =
@@ -74,7 +80,9 @@ export type StyleOptions =
   | StateTimeLineChartStyleOptions
   | BarGaugeChartStyleOptions
   | HistogramChartStyleOptions
-  | SankeyChartStyleOptions;
+  | SankeyChartStyleOptions
+  | TreeChartStyleOptions
+  | SunburstChartStyleOptions;
 
 export type ChartStyles = ChartStylesMapping[ChartType];
 

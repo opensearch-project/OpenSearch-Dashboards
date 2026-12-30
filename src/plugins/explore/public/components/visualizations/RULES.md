@@ -12,6 +12,8 @@
   - [Scatter](#scatter)
   - [Heatmap](#heatmap)
   - [Sankey](#sankey)
+  - [Sunburst](#sunburst)
+  - [Tree](#tree)
   - [Metric](#metric)
   - [Gauge](#gauge)
   - [Bar Gauge](#bar-gauge)
@@ -42,6 +44,8 @@ Field types: `numerical`, `categorical`, `date`
 | Scatter        | 3       | Num×Num, Num×Num×Cat, Num×Num×Cat×Num(size)                                                                                                    |
 | Heatmap        | 1       | Cat×Cat×Num (x×y×color)                                                                                                                        |
 | Sankey         | 1       | Cat×Cat×Num (source×target×value)                                                                                                              |
+| Sunburst       | 1       | Cat(multi)×Num (hierarchy×value)                                                                                                               |
+| Tree           | 1       | Cat(multi)×Num (hierarchy×value)                                                                                                               |
 | Metric         | 4       | Num(value), Num×Date(value×time), Num×Cat(value×facet), Num×Date×Cat(value×time×facet)                                                         |
 | Gauge          | 1       | Num(value)                                                                                                                                     |
 | Bar Gauge      | 1       | Num×Cat (y×x or x×y)                                                                                                                           |
@@ -126,6 +130,22 @@ Note: Many bar rules include a swapped mapping variant (x↔y) to support horizo
 <table>
   <tr><th>Priority</th><th>Axis Mapping</th><th>Renderer</th></tr>
   <tr><td>80</td><td><code>source: categorical, target: categorical, value: numerical</code></td><td>Sankey flow chart</td></tr>
+</table>
+
+### Sunburst
+
+<table>
+  <tr><th>Priority</th><th>Axis Mapping</th><th>Renderer</th></tr>
+  <tr><td>50</td><td><code>hierarchy: categorical (multi), value: numerical</code></td><td>Sunburst chart (rows with value &lt;= 0 are skipped)</td></tr>
+</table>
+
+Because `hierarchy` is a multi axis and the only categorical consumer, this rule is an exact match for 1 numerical + N categorical fields. With 1–2 categorical fields, Bar (100) wins; with 3 or more categorical fields, Sunburst is the auto-selected default.
+
+### Tree
+
+<table>
+  <tr><th>Priority</th><th>Axis Mapping</th><th>Renderer</th></tr>
+  <tr><td>40</td><td><code>hierarchy: categorical (multi), value: numerical</code></td><td>Tree chart (orthogonal or radial layout)</td></tr>
 </table>
 
 ### Metric
