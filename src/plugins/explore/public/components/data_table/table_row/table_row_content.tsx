@@ -11,7 +11,7 @@
 
 import { EuiButtonIcon } from '@elastic/eui';
 import { i18n } from '@osd/i18n';
-import dompurify from 'dompurify';
+import { sanitizeHtml } from 'src/plugins/opensearch_dashboards_utils/public';
 import React, { useState } from 'react';
 import { escape } from 'lodash';
 import { IndexPattern, DataView as Dataset } from 'src/plugins/data/public';
@@ -179,7 +179,7 @@ export const TableRowContent: React.FC<TableRowContentProps> = ({
           return <EmptyTableCell key={colName} colName={colName} wrapCellText={wrapCellText} />;
         }
 
-        const sanitizedCellValue = dompurify.sanitize(formattedValue);
+        const sanitizedCellValue = sanitizeHtml(formattedValue);
 
         // On the Traces page every query is PPL (list, charts, trace-details), so
         // the DSL-path enforcement of searchable/aggregatable never applies here.

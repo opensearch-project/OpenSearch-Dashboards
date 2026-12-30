@@ -59,7 +59,7 @@ describe('DocViewTableRow', () => {
 
     shallow(<DocViewTableRow {...defaultProps} value={maliciousValue} />);
 
-    expect(DOMPurify.sanitize).toHaveBeenCalledWith(maliciousValue);
+    expect(DOMPurify.sanitize).toHaveBeenCalledWith(maliciousValue, { ADD_ATTR: ['target'] });
   });
 
   it('renders component without dangerous script tags in HTML output', () => {

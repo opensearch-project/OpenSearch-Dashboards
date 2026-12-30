@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import dompurify from 'dompurify';
+import { sanitizeHtml } from 'src/plugins/opensearch_dashboards_utils/public';
 
 import { OpenSearchDashboardsDatatableRow } from 'src/plugins/expressions';
 import { FormattedColumn } from '../types';
@@ -31,7 +31,7 @@ export const getTableVisCellValue =
          * `htmlContent` is created by converting raw data via HTML field formatter, so we need to make sure this value never contains
          * any unsafe HTML (e.g. by bypassing the field formatter).
          */
-        <div dangerouslySetInnerHTML={{ __html: dompurify.sanitize(htmlContent) }} /> // eslint-disable-line react/no-danger
+        <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(htmlContent) }} /> // eslint-disable-line react/no-danger
       );
     return formattedContent || null;
   };
