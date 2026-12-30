@@ -21,6 +21,12 @@ export const pplVisualBuilder: SourceTypeVisualBuilder = {
     const predicate = compileWhereFilter(filter, getFieldType);
     return predicate ? `where ${predicate}` : null;
   },
+  filtersText: (filters, getFieldType) => {
+    const predicates = filters
+      .map((filter) => compileWhereFilter(filter, getFieldType))
+      .filter((predicate): predicate is string => !!predicate);
+    return predicates.length > 0 ? predicates.join(' AND ') : null;
+  },
   functions: SCALAR_FN_CATEGORIES,
   timeBucketText: (field, interval) => `span(${field}, ${interval})`,
 };
@@ -49,11 +55,14 @@ export const aggregationsFor = (language: SourceTypeVisualBuilder): AggDef[] =>
     ? AGG_FUNCTIONS.filter((def) => language.aggregations?.includes(def.id))
     : AGG_FUNCTIONS;
 
-/** The filter operators a translation offers, in Explore's menu order. */
+/**
+ * The filter operators a translation offers, in Explore's menu order. An opt-in operator
+ * (`matches`) only when the translation lists it.
+ */
 export const filterOperatorsFor = (language: SourceTypeVisualBuilder): OperatorDef[] =>
   language.filterOperators
     ? OPERATOR_DEFS.filter((def) => language.filterOperators?.includes(def.value))
-    : OPERATOR_DEFS;
+    : OPERATOR_DEFS.filter((def) => !def.optIn);
 
 /** The aggregation a new metric starts as: `count` when the translation offers it, else its first. */
 export const defaultAggregationFor = (language: SourceTypeVisualBuilder): AggFn => {

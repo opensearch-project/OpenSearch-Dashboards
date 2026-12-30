@@ -28,7 +28,11 @@ export const useDataSourceUpdater = ({
   const handleDataSourceUpdated = useCallback(async () => {
     try {
       const res = await fetchDataSources();
-      if (!defaultDataSourceIdRef.current && res.length > 0) {
+      // An empty string is the Local cluster, which the user may have chosen on purpose.
+      // Only null/undefined mean that no default data source has ever been set.
+      const hasNoDefaultDataSource =
+        defaultDataSourceIdRef.current === null || defaultDataSourceIdRef.current === undefined;
+      if (hasNoDefaultDataSource && res.length > 0) {
         await uiSettings.set(
           DEFAULT_DATA_SOURCE_UI_SETTINGS_ID,
           res[0].id,

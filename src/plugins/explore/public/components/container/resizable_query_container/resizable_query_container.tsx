@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { EuiResizableContainer } from '@elastic/eui';
 import {
@@ -11,19 +11,21 @@ import {
   selectLastExecutedTranslatedQuery,
 } from '../../../application/utils/state_management/selectors';
 import './resizable_query_container.scss';
+import { useBuilderPanelFit } from './use_builder_panel_fit';
 
 // editor line (~18px) + editor padding/border (~22px)
 const QUERY_PANEL_EDITOR_LINE_PX = 42;
 // Pixel height needed for the query panel to show one line:
 // One-row widgets bar (estimated ~30px) + editor line, used until the bar is measured.
 const QUERY_PANEL_SINGLE_LINE_PX = 30 + QUERY_PANEL_EDITOR_LINE_PX;
-const QUERY_PANEL_MIN_SIZE = '3%';
-const QUERY_PANEL_MIN_PCT = 3;
+// The panel never shrinks below one line of the query, so its drag handle stays easy to grab.
 const QUERY_PANEL_MAX_PCT = 72;
 const GENERATED_QUERY_SELECTOR = '.exploreQueryPanelGeneratedQuery';
-const WIDGETS_ROW_SELECTOR = '.exploreQueryPanel__widgetsRow';
-const BUILDER_SELECTOR = '.plqBuilder';
+// The builder panel wraps its widgets in a row of its own; the classic panel's widgets are the bar.
+const WIDGETS_ROW_SELECTOR = '.exploreQueryPanel__widgetsRow, .exploreQueryPanelWidgets';
 const RESIZABLE_CONTAINER_SELECTOR = '.exploreResizableQueryContainer';
+// The status line under the query (language, state, Inspect query), when the page has one.
+const STATUS_FOOTER_SELECTOR = '.exploreQueryStatus';
 const QUERY_PANEL_HEIGHT_PROPERTY = '--explore-query-panel-height';
 
 // Initial size as a viewport percentage so the panel fits its target height on
@@ -46,12 +48,15 @@ interface ResizableQueryContainerProps {
    * builder's measured height as its default; the user can drag it smaller.
    */
   builderActive?: boolean;
+  /** The builder is folded to its summary: the panel follows it, as it does when it opens. */
+  builderCollapsed?: boolean;
 }
 
 export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = ({
   queryPanel,
   children,
   builderActive = false,
+  builderCollapsed = false,
 }) => {
   const isPromptMode = useSelector(selectIsPromptEditorMode);
   const lastExecutedTranslatedQuery = useSelector(selectLastExecutedTranslatedQuery);
@@ -64,6 +69,10 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
   // The CSS pixel basis is present on the first render. EUI still tracks
   // percentages for dragging, but those percentages never drive the rendered
   // panel height or require the panels to be re-registered after mount.
+  // The status line under the query takes room of its own, so the panel never shrinks below it and
+  // one line of the query: with it squeezed shut, the line would scroll out of view.
+  const [footerPx, setFooterPx] = useState(0);
+  const minPx = QUERY_PANEL_SINGLE_LINE_PX + footerPx;
   const userBasePxRef = useRef<number>(QUERY_PANEL_SINGLE_LINE_PX);
   const barPxRef = useRef<number>(0);
   const userResizedRef = useRef<boolean>(false);
@@ -92,15 +101,12 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
         containerEl.getBoundingClientRect().height || containerEl.clientHeight;
       const nextPx =
         containerHeight > 0
-          ? Math.min(
-              Math.max(targetPx, (QUERY_PANEL_MIN_PCT / 100) * containerHeight),
-              (QUERY_PANEL_MAX_PCT / 100) * containerHeight
-            )
+          ? Math.min(Math.max(targetPx, minPx), (QUERY_PANEL_MAX_PCT / 100) * containerHeight)
           : targetPx;
       containerEl.style.setProperty(QUERY_PANEL_HEIGHT_PROPERTY, `${nextPx}px`);
       dispatchResize();
     },
-    [dispatchResize]
+    [dispatchResize, minPx]
   );
 
   // EUI reports the requested drag size as a percentage of the full container.
@@ -122,6 +128,35 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
     [applyPanelHeight]
   );
 
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    let footerEl: HTMLElement | null = null;
+    const measure = () => setFooterPx(Math.ceil(footerEl?.getBoundingClientRect().height ?? 0));
+    const resizeObserver = new ResizeObserver(measure);
+    const follow = () => {
+      const current = inner.querySelector<HTMLElement>(STATUS_FOOTER_SELECTOR);
+      if (current === footerEl) return;
+      if (footerEl) resizeObserver.unobserve(footerEl);
+      footerEl = current;
+      if (footerEl) resizeObserver.observe(footerEl);
+      measure();
+    };
+    follow();
+    const mutationObserver = new MutationObserver(follow);
+    mutationObserver.observe(inner, { childList: true, subtree: true });
+    return () => {
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, []);
+
+  // Switching between the builder and the code editor starts again from that mode's default
+  // height, instead of carrying over a drag made in the other one.
+  useLayoutEffect(() => {
+    userResizedRef.current = false;
+  }, [builderActive]);
+
   // Nudge Monaco to lay out once the container has its real height.
   useEffect(() => {
     const timer = setTimeout(() => window.dispatchEvent(new Event('resize')), 100);
@@ -139,7 +174,10 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       if (userResizedRef.current || !widgetsEl) return;
       const widgetsPx = Math.max(widgetsEl.scrollHeight, widgetsEl.getBoundingClientRect().height);
       if (widgetsPx < 1) return;
-      const naturalPx = Math.ceil(widgetsPx + QUERY_PANEL_EDITOR_LINE_PX);
+      const footerHeight =
+        inner.querySelector<HTMLElement>(STATUS_FOOTER_SELECTOR)?.getBoundingClientRect().height ??
+        0;
+      const naturalPx = Math.ceil(widgetsPx + QUERY_PANEL_EDITOR_LINE_PX + footerHeight);
       if (Math.abs(naturalPx - userBasePxRef.current) < 1) return;
       userBasePxRef.current = naturalPx;
       applyPanelHeight(userBasePxRef.current + barPxRef.current);
@@ -166,42 +204,19 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
       mutationObserver.disconnect();
       resizeObserver.disconnect();
     };
-  }, [builderActive, applyPanelHeight]);
+  }, [builderActive, applyPanelHeight, footerPx]);
 
-  // Open the panel at the builder's natural height as its default, then keep it
-  // matched to the builder's measured height (its rows wrap at narrow widths, so
-  // a fixed target would clip them). Once the user drags the resizer, they take
-  // over: the panel stays where they put it, including smaller than the builder.
-  useLayoutEffect(() => {
-    if (!builderActive || !innerRef.current) return;
-    const inner = innerRef.current;
-    const builderEl = inner.querySelector<HTMLElement>(BUILDER_SELECTOR);
-    if (!builderEl) return;
-    // The builder's flex item scrolls, so its overflow is hidden from
-    // `inner.scrollHeight` and has to be added back.
-    const scrollerEl = builderEl.parentElement;
-
-    const measureAndApply = () => {
-      if (!scrollerEl) return;
-      // Measure the builder's own content plus the panel chrome around its
-      // scroller. `inner.scrollHeight` can't be used: the scroller stretches to
-      // whatever height the panel has, so feeding it back in would make the
-      // panel grow without bound.
-      const innerBox = inner.getBoundingClientRect();
-      const scrollerBox = scrollerEl.getBoundingClientRect();
-      const chrome = scrollerBox.top - innerBox.top + (innerBox.bottom - scrollerBox.bottom);
-      const builderPx = Math.max(builderEl.scrollHeight, builderEl.getBoundingClientRect().height);
-      const naturalPx = Math.ceil(chrome + builderPx);
-      if (naturalPx < 1 || userResizedRef.current || naturalPx <= userBasePxRef.current) return;
-      userBasePxRef.current = naturalPx;
-      applyPanelHeight(userBasePxRef.current + barPxRef.current);
-    };
-
-    measureAndApply();
-    const observer = new ResizeObserver(measureAndApply);
-    observer.observe(builderEl);
-    return () => observer.disconnect();
-  }, [builderActive, applyPanelHeight]);
+  // Open the panel at the builder's natural height, and keep it matched to the builder.
+  useBuilderPanelFit({
+    innerRef,
+    active: builderActive,
+    collapsed: builderCollapsed,
+    floorPx: minPx,
+    basePxRef: userBasePxRef,
+    userResizedRef,
+    barPxRef,
+    applyPanelHeight,
+  });
 
   // Grow the panel to fit the generated-query bar when it appears, and
   // shrink it back by the same amount when it goes away. We use
@@ -245,7 +260,7 @@ export const ResizableQueryContainer: React.FC<ResizableQueryContainerProps> = (
           <EuiResizablePanel
             id="queryPanel"
             initialSize={initialSize}
-            minSize={QUERY_PANEL_MIN_SIZE}
+            minSize={`${minPx}px`}
             paddingSize="none"
             className="exploreResizableQueryContainer__queryPanel"
             wrapperProps={{ className: 'exploreResizableQueryContainer__queryPanelWrapper' }}

@@ -47,6 +47,7 @@ jest.mock('./utils', () => ({
   })),
 }));
 
+import { setResults } from '../slices';
 import {
   prepareTraceCacheKeys,
   abortAllTraceQueries,
@@ -537,6 +538,32 @@ describe('Trace Query Actions - Test Suite', () => {
             }),
           })
         );
+      });
+
+      it('keeps the partial-result warnings of the response in the stored result', async () => {
+        const warning = {
+          type: 'PARTIAL_RESULT',
+          message: 'Results are partial: 1 of 4 shards did not return data.',
+          detail: '_shards: total 4, successful 3, skipped 0, failed 0',
+        };
+        mockSearchSource.getDataFrame.mockReturnValue({
+          schema: {},
+          meta: { warnings: [warning] },
+        });
+        mockBuildRequestCountQuery.mockReturnValue('source=traces | stats count()');
+
+        const thunk = executeRequestCountQuery({
+          services: mockServices,
+          cacheKey: 'trace-requests:source=traces',
+          baseQuery: 'source=traces',
+          config: createTraceConfig(),
+        });
+        await thunk(mockDispatch, mockGetState, undefined);
+
+        expect(setResults).toHaveBeenCalledWith({
+          cacheKey: 'trace-requests:source=traces',
+          results: expect.objectContaining({ warnings: [warning] }),
+        });
       });
 
       it('should handle request count query errors', async () => {

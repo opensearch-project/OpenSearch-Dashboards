@@ -126,4 +126,25 @@ describe('hits counter', () => {
     findTestSubject(component, 'resetSavedSearch').simulate('click');
     expect(props.onResetQuery).toHaveBeenCalled();
   });
+
+  it('shows only the warning icon beside the count when the result is partial', () => {
+    component = mountWithIntl(
+      <HitsCounter
+        {...props}
+        warnings={[
+          {
+            type: 'PARTIAL_RESULT',
+            message: 'Results are partial: 2 of 11 shards did not return data.',
+          },
+        ]}
+      />
+    );
+    expect(findTestSubject(component, 'explorePartialResultIcon').hostNodes().length).toBe(1);
+    expect(findTestSubject(component, 'explorePartialResultBadge').length).toBe(0);
+  });
+
+  it('shows no icon for a complete result', () => {
+    component = mountWithIntl(<HitsCounter {...props} />);
+    expect(findTestSubject(component, 'explorePartialResultIcon').length).toBe(0);
+  });
 });

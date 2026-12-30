@@ -15,6 +15,8 @@ import {
   transformLogsResponseToHits,
   LogHit,
 } from '../../server/ppl_request_logs';
+import { warningsOfResponse } from '../../server/ppl_request_helpers';
+import { QueryWarning } from '../../../../../utils/state_management/slices';
 
 export interface CorrelatedFields {
   logServiceNameField: string;
@@ -254,9 +256,11 @@ export class CorrelationService {
     logHitCount: number;
     /** Failures (the correlations lookup or a logs dataset's query); other datasets still load. */
     errors: string[];
+    /** Partial-result warnings of the logs queries (the logs shown may be incomplete). */
+    warnings: QueryWarning[];
   }> {
     if (!dataset?.id || !data || !traceId) {
-      return { logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [] };
+      return { logDatasets: [], datasetLogs: {}, logHitCount: 0, errors: [], warnings: [] };
     }
     const errors: string[] = [];
     let logDatasets: Dataset[] = [];
@@ -264,10 +268,11 @@ export class CorrelationService {
       logDatasets = await this.findLogDatasets(dataset);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
-      return { logDatasets: [], datasetLogs: {}, logHitCount: 0, errors };
+      return { logDatasets: [], datasetLogs: {}, logHitCount: 0, errors, warnings: [] };
     }
     const sampleSize = size || this.uiSettings.get(SAMPLE_SIZE_SETTING);
     const datasetLogs: Record<string, LogHit[]> = {};
+    const warnings: QueryWarning[] = [];
     // One query per logs dataset, in parallel; a failing dataset does not hide the others.
     await Promise.all(
       logDatasets.map(async (logDataset) => {
@@ -278,6 +283,7 @@ export class CorrelationService {
             limit: sampleSize,
           });
           datasetLogs[logDataset.id] = transformLogsResponseToHits(logsResponse);
+          warnings.push(...warningsOfResponse(logsResponse));
         } catch (error) {
           datasetLogs[logDataset.id] = [];
           errors.push(
@@ -287,6 +293,6 @@ export class CorrelationService {
       })
     );
     const logHitCount = Object.values(datasetLogs).reduce((sum, logs) => sum + logs.length, 0);
-    return { logDatasets, datasetLogs, logHitCount, errors };
+    return { logDatasets, datasetLogs, logHitCount, errors, warnings };
   }
 }

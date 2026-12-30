@@ -442,6 +442,34 @@ describe('executeVariableQuery', () => {
     });
   });
 
+  it('should drop a leading pipe before describe instead of adding a source clause', async () => {
+    await executeVariableQuery(mockDataPlugin, {
+      query: '| describe logs',
+      language: 'PPL',
+      dataset: { id: 'test', title: 'logs', type: 'INDEX_PATTERN' },
+    });
+
+    expect(mockSetField).toHaveBeenCalledWith('query', {
+      query: 'describe logs',
+      language: 'PPL',
+      dataset: { id: 'test', title: 'logs', type: 'INDEX_PATTERN' },
+    });
+  });
+
+  it('should pass a leading-pipe multisearch through without a source clause', async () => {
+    await executeVariableQuery(mockDataPlugin, {
+      query: '| multisearch [search source=logs-* | head 1] [search source=logs-*]',
+      language: 'PPL',
+      dataset: { id: 'test', title: 'logs-*', type: 'INDEX_PATTERN' },
+    });
+
+    expect(mockSetField).toHaveBeenCalledWith('query', {
+      query: 'multisearch [search source=logs-* | head 1] [search source=logs-*]',
+      language: 'PPL',
+      dataset: { id: 'test', title: 'logs-*', type: 'INDEX_PATTERN' },
+    });
+  });
+
   it('should not modify non-PPL queries', async () => {
     await executeVariableQuery(mockDataPlugin, {
       query: 'up',

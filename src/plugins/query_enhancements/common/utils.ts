@@ -8,7 +8,12 @@ import { from, timer } from 'rxjs';
 import { filter, mergeMap, take, takeWhile } from 'rxjs/operators';
 import { stringify } from '@osd/std';
 import moment from 'moment';
-import { DEFAULT_DATA, getHighlightRequest, OSD_FIELD_TYPES } from '../../data/common';
+import {
+  DEFAULT_DATA,
+  getHighlightRequest,
+  getPPLFirstCommand,
+  OSD_FIELD_TYPES,
+} from '../../data/common';
 import {
   EnhancedFetchContext,
   QueryAggConfig,
@@ -223,7 +228,7 @@ export const isPPLSearchQuery = (
     return false;
   }
 
-  const string = query.query.toLowerCase().replace(/\s/g, '');
-
-  return string.startsWith('source=') || string.startsWith('searchsource=');
+  // Every form of the search command: `source=x`, `index=x`, `search source=x` and
+  // `search <expression> source=x`, after any leading comments.
+  return getPPLFirstCommand(query.query) === 'search';
 };

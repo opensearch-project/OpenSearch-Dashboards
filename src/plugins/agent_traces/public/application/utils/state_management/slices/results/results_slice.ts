@@ -7,10 +7,13 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { SearchResponse } from 'elasticsearch';
 
 import { IFieldType } from '../../../../../../../../../src/plugins/data/common';
+import type { QueryWarning } from '../../../../../../explore/public';
 
 export interface ISearchResult extends SearchResponse<any> {
   elapsedMs: number;
   fieldSchema?: Array<Partial<IFieldType>>;
+  /** Partial-result warnings the PPL response carried (HTTP 200, but the rows are incomplete). */
+  warnings?: QueryWarning[];
 }
 
 export interface ResultsState {

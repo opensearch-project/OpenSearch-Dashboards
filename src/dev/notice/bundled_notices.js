@@ -32,11 +32,13 @@ import { resolve } from 'path';
 import { readFile } from 'fs';
 
 import { fromNode as fcb } from 'bluebird';
-import glob from 'glob';
+import { glob } from 'glob';
 
 export async function getBundledNotices(packageDirectory) {
   const pattern = resolve(packageDirectory, '*{LICENSE,NOTICE}*');
-  const paths = await fcb((cb) => glob(pattern, cb));
+  // glob >= 9 defaults `nocase` to true on macOS/Windows, which would also match directories
+  // such as `licenses/`. Keep the case-sensitive matching.
+  const paths = await glob(pattern, { windowsPathsNoEscape: true, nocase: false });
   return Promise.all(
     paths.map(async (path) => ({
       path,

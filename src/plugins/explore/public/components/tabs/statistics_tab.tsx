@@ -180,7 +180,8 @@ export const StatisticsTab = React.memo(() => {
   return (
     <div className="explore-statistic-tab tab-container">
       {slot && createPortal(<ActionBar />, slot)}
-      <QueryWarningsCallout warnings={results?.warnings ?? []} />
+      {/* Traces show a small icon on the count line instead of this banner. */}
+      {!isTracesFlavor && <QueryWarningsCallout warnings={results?.warnings ?? []} />}
       <RunningResultCallout />
       <EuiBasicTable
         className="exploreStatisticTable"

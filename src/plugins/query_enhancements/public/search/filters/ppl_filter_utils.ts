@@ -3,23 +3,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Filter } from '../../../../data/common';
+import { Filter, insertPPLWhereCommand } from '../../../../data/common';
 import { FilterUtils } from './filter_utils';
 
 export class PPLFilterUtils extends FilterUtils {
   /**
-   * Inserts a WHERE command into a PPL query string after the first command.
+   * Inserts a WHERE command into a PPL query string after the first top-level command, or, for a
+   * multisearch or union query, into each of its datasets (see `insertPPLWhereCommand`). Pipes in
+   * string literals, identifiers and subsearches are not command boundaries.
    *
    * @param query - The original PPL query string
    * @param whereCommand - The where command string to insert
+   * @param skipTarget - Returns true for a dataset that must stay unfiltered
    * @returns A new PPL query string with the WHERE command inserted
    */
-  public static insertWhereCommand(query: string, whereCommand: string): string {
-    if (!whereCommand) return query;
-
-    const commands = query.split('|');
-    commands.splice(1, 0, whereCommand);
-    return commands.map((cmd) => cmd.trim()).join(' | ');
+  public static insertWhereCommand(
+    query: string,
+    whereCommand: string,
+    skipTarget?: (target: string) => boolean
+  ): string {
+    return insertPPLWhereCommand(query, whereCommand, skipTarget);
   }
 
   private static addFilterToQuery(query: string, filter: Filter): string {

@@ -65,24 +65,37 @@ const PHASE_DESCRIPTIONS: Record<string, string> = {
 function TimingBar({
   phases,
   totalTimeMs,
+  action,
 }: {
   phases: Record<string, { time_ms: number }>;
   totalTimeMs: number;
+  /** What sits at the right of the heading line, such as the button that closes the panel. */
+  action?: React.ReactNode;
 }) {
   const entries = Object.entries(phases);
   const phaseTotal = entries.reduce((sum, [, v]) => sum + v.time_ms, 0);
 
   return (
     <div>
-      <EuiText size="s">
-        <strong>
-          <FormattedMessage
-            id="data.pplAnalyze.timingBar.queryCompleted"
-            defaultMessage="Query completed in {time}ms"
-            values={{ time: totalTimeMs.toFixed(1) }}
-          />
-        </strong>
-      </EuiText>
+      <EuiFlexGroup
+        gutterSize="s"
+        alignItems="center"
+        justifyContent="spaceBetween"
+        responsive={false}
+      >
+        <EuiFlexItem grow={false}>
+          <EuiText size="s">
+            <strong>
+              <FormattedMessage
+                id="data.pplAnalyze.timingBar.queryCompleted"
+                defaultMessage="Query completed in {time}ms"
+                values={{ time: totalTimeMs.toFixed(1) }}
+              />
+            </strong>
+          </EuiText>
+        </EuiFlexItem>
+        {action && <EuiFlexItem grow={false}>{action}</EuiFlexItem>}
+      </EuiFlexGroup>
       <EuiSpacer size="s" />
       <EuiFlexGroup gutterSize="s" alignItems="center" wrap responsive={false}>
         {entries.map(([name, { time_ms: timeMs }]) => {
@@ -1024,25 +1037,30 @@ export const PPLAnalyzePanel: React.FC<PPLAnalyzePanelProps> = ({ analyzeResult,
     [response.recommendations, planTree, executePhaseMs]
   );
 
+  // Closing sits at the right of the "Query completed in" line, where the page's other controls sit.
+  const closeButton = onClose ? (
+    <EuiButtonEmpty
+      size="xs"
+      color="text"
+      iconType="cross"
+      onClick={onClose}
+      data-test-subj="analyzeCloseButton"
+    >
+      <FormattedMessage
+        id="data.pplAnalyze.returnToResults"
+        defaultMessage="Return to query results"
+      />
+    </EuiButtonEmpty>
+  ) : undefined;
+  const showsTimingLine = !analyzeError && hasProfile && Boolean(response.profile?.phases);
+
   return (
     <EuiPanel paddingSize="m" hasShadow={false} hasBorder={false}>
-      {onClose && (
+      {/* With no timing line to sit beside, the close button gets a line of its own, at the right. */}
+      {closeButton && !showsTimingLine && (
         <>
-          <EuiFlexGroup gutterSize="none" justifyContent="flexStart" responsive={false}>
-            <EuiFlexItem grow={false}>
-              <EuiButtonEmpty
-                size="xs"
-                color="text"
-                iconType="cross"
-                onClick={onClose}
-                data-test-subj="analyzeCloseButton"
-              >
-                <FormattedMessage
-                  id="data.pplAnalyze.returnToResults"
-                  defaultMessage="Return to query results"
-                />
-              </EuiButtonEmpty>
-            </EuiFlexItem>
+          <EuiFlexGroup gutterSize="none" justifyContent="flexEnd" responsive={false}>
+            <EuiFlexItem grow={false}>{closeButton}</EuiFlexItem>
           </EuiFlexGroup>
           <EuiSpacer size="s" />
         </>
@@ -1075,7 +1093,11 @@ export const PPLAnalyzePanel: React.FC<PPLAnalyzePanelProps> = ({ analyzeResult,
       ) : (
         <>
           {response.profile?.phases && (
-            <TimingBar phases={response.profile.phases} totalTimeMs={totalTimeMs} />
+            <TimingBar
+              phases={response.profile.phases}
+              totalTimeMs={totalTimeMs}
+              action={closeButton}
+            />
           )}
           <EuiSpacer size="l" />
           <EuiFlexGroup gutterSize="l">

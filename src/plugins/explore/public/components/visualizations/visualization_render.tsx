@@ -91,6 +91,9 @@ export const CommonVisualizationRender = ({
     }
   }, [supportsCustomLegend, legend$]);
 
+  // Resolve a relative range such as now-15m again whenever new data arrives. A refresh
+  // keeps the same from/to strings, so keying on them alone would leave the axis at the
+  // window from the first load while the data moves on.
   const timeRange = useMemo(() => {
     return {
       from: from ? (dateMath.parse(from)?.format('YYYY-MM-DDTHH:mm:ss.SSSZ') ?? '') : '',
@@ -98,7 +101,8 @@ export const CommonVisualizationRender = ({
         ? (dateMath.parse(to, { roundUp: true })?.format('YYYY-MM-DDTHH:mm:ss.SSSZ') ?? '')
         : '',
     };
-  }, [from, to]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, visualizationData]);
 
   const rows = useMemo(() => {
     return visualizationData?.transformedData ?? [];
