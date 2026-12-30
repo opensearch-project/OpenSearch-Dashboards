@@ -164,6 +164,7 @@ export default function DiscoverCanvas({ setHeaderActionMenu, optionalRef }: Vie
                   rows={rows}
                   scrollToTop={scrollToTop}
                   fetchState={fetchState}
+                  hits={fetchState.hits}
                 />
               </>
             ) : (
@@ -179,6 +180,7 @@ export default function DiscoverCanvas({ setHeaderActionMenu, optionalRef }: Vie
                   rows={rows}
                   scrollToTop={scrollToTop}
                   fetchState={fetchState}
+                  hits={fetchState.hits}
                 />
               </EuiPanel>
             ))}

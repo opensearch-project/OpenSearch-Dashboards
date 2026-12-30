@@ -4,7 +4,7 @@
  */
 
 import { IntlProvider } from 'react-intl';
-import { act, render, waitFor, screen } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, screen } from '@testing-library/react';
 import { DefaultDiscoverTable } from './default_discover_table';
 import { OpenSearchSearchHit } from '../../doc_views/doc_views_types';
 import { coreMock } from '../../../../../../core/public/mocks';
@@ -58,7 +58,10 @@ describe('DefaultDiscoverTable', () => {
     };
   });
 
-  const getDefaultDiscoverTable = (hitsOverride?: OpenSearchSearchHit[]) => (
+  const getDefaultDiscoverTable = (
+    hitsOverride?: OpenSearchSearchHit[],
+    showPagination = false
+  ) => (
     // @ts-expect-error TS2769 TODO(ts-error): fixme
     <IntlProvider locale="en">
       <DefaultDiscoverTable
@@ -71,6 +74,7 @@ describe('DefaultDiscoverTable', () => {
         onMoveColumn={jest.fn()}
         onAddColumn={jest.fn()}
         onFilter={jest.fn()}
+        showPagination={showPagination}
       />
     </IntlProvider>
   );
@@ -95,6 +99,19 @@ describe('DefaultDiscoverTable', () => {
 
     const tableRows = container.querySelectorAll('tbody tr');
     expect(tableRows.length).toBe(10);
+  });
+
+  it('returns to the first page and displays fresh rows when new results arrive', () => {
+    const { container, rerender } = render(getDefaultDiscoverTable(undefined, true));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), {
+      target: { value: '50' },
+    });
+    fireEvent.click(screen.getByTestId('pagination-button-next'));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(50);
+    expect(screen.getByTestId('pagination-button-previous')).toBeEnabled();
+
+    rerender(getDefaultDiscoverTable(hits.slice(75) as OpenSearchSearchHit[], true));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
   });
 
   it('should load more rows when scrolling to the bottom', async () => {

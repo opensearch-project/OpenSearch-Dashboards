@@ -71,3 +71,14 @@
 .osdDocViewer__warning {
   margin-right: $ouiSizeXXS;
 }
+
+.osdDocViewer__valueWithCopy {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: $euiSizeXS;
+
+  .osdDocViewer__copyButton {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+}
