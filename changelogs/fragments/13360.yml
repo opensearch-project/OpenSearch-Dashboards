@@ -1,2 +1,0 @@
-fix:
-- [Explore] Respect disableTriggers in Explore panels ([#13360](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13360))
