@@ -33,7 +33,14 @@ import { coreMock } from '../../../../core/public/mocks';
 import { CoreSetup, CoreStart } from '../../../../core/public';
 
 import { SearchService, SearchServiceSetupDependencies } from './search_service';
-import { IOpenSearchDashboardsSearchRequest, UI_SETTINGS } from '../../common';
+import {
+  DataStorage,
+  IndexPatternField,
+  IOpenSearchDashboardsSearchRequest,
+  setOverrides as setFieldOverrides,
+  UI_SETTINGS,
+} from '../../common';
+import { LanguageService } from '../query/query_string/language_service';
 import { setQueryService } from '../services';
 import { ISearchStart } from './types';
 
@@ -165,6 +172,47 @@ describe('Search service', () => {
 
       expect(languages.kuery.search.search).toHaveBeenCalledWith(request, undefined);
       expect(languageService.setUiOverridesByUserQueryLanguage).toHaveBeenCalledWith('kuery');
+    });
+
+    it('leaves a field filterable after a search in a language whose fields are not', () => {
+      const realLanguageService = new LanguageService(
+        { search: jest.fn() } as any,
+        { get: jest.fn(), set: jest.fn(), remove: jest.fn() } as unknown as DataStorage
+      );
+      const promqlSearch = jest.fn().mockReturnValue(of({}));
+      realLanguageService.registerLanguage({
+        id: 'PROMQL',
+        title: 'PromQL',
+        search: { search: promqlSearch },
+        fields: { sortable: false, filterable: false, visualizable: false },
+      } as any);
+      setQueryService({
+        queryString: {
+          getQuery: () => ({ query: '', language: 'kuery' }),
+          getLanguageService: () => realLanguageService,
+        },
+      } as any);
+      const field = new IndexPatternField(
+        { name: 'host', type: 'string', searchable: true, aggregatable: true } as any,
+        'host'
+      );
+
+      try {
+        // The PromQL field settings do make the field unfilterable when they apply
+        realLanguageService.setUiOverridesByUserQueryLanguage('PROMQL');
+        expect(field.filterable).toBe(false);
+        realLanguageService.setUiOverridesByUserQueryLanguage('kuery');
+
+        search({
+          params: { body: { query: { queries: [{ query: 'up', language: 'PROMQL' }] } } },
+        } as IOpenSearchDashboardsSearchRequest);
+
+        expect(promqlSearch).toHaveBeenCalledTimes(1);
+        expect(field.filterable).toBe(true);
+        expect(field.visualizable).toBe(true);
+      } finally {
+        setFieldOverrides(undefined);
+      }
     });
   });
 });
