@@ -28,11 +28,21 @@
  * under the License.
  */
 
+import { of } from 'rxjs';
 import { coreMock } from '../../../../core/public/mocks';
 import { CoreSetup, CoreStart } from '../../../../core/public';
 
 import { SearchService, SearchServiceSetupDependencies } from './search_service';
-import { IOpenSearchDashboardsSearchRequest } from '../../common';
+import {
+  DataStorage,
+  IndexPatternField,
+  IOpenSearchDashboardsSearchRequest,
+  setOverrides as setFieldOverrides,
+  UI_SETTINGS,
+} from '../../common';
+import { LanguageService } from '../query/query_string/language_service';
+import { setQueryService } from '../services';
+import { ISearchStart } from './types';
 
 describe('Search service', () => {
   let searchService: SearchService;
@@ -106,6 +116,103 @@ describe('Search service', () => {
       } as IOpenSearchDashboardsSearchRequest;
 
       expect(getLanguageId(request)).toBeUndefined();
+    });
+  });
+
+  describe('search() with query enhancements', () => {
+    let languages: Record<string, { search: { search: jest.Mock } }>;
+    let languageService: { getLanguage: jest.Mock; setUiOverridesByUserQueryLanguage: jest.Mock };
+    let search: ISearchStart['search'];
+
+    beforeEach(() => {
+      const languageWithSearch = () => ({ search: { search: jest.fn().mockReturnValue(of({})) } });
+      languages = { kuery: languageWithSearch(), PROMQL: languageWithSearch() };
+      languageService = {
+        getLanguage: jest.fn((id: string) => languages[id]),
+        setUiOverridesByUserQueryLanguage: jest.fn(),
+      };
+      // The app (a dashboard, say) queries in DQL.
+      setQueryService({
+        queryString: {
+          getQuery: () => ({ query: '', language: 'kuery' }),
+          getLanguageService: () => languageService,
+        },
+      } as any);
+      mockCoreStart.uiSettings.get.mockImplementation(
+        (key: string) => key === UI_SETTINGS.QUERY_ENHANCEMENTS_ENABLED
+      );
+      ({ search } = searchService.start(mockCoreStart, {
+        fieldFormats: {},
+        indexPatterns: {},
+      } as any));
+    });
+
+    afterEach(() => {
+      setQueryService(undefined as any);
+    });
+
+    it("runs a request in its own language but keeps the app language's field overrides", () => {
+      // A panel's query in another language than the app's
+      const request = {
+        params: { body: { query: { queries: [{ query: 'up', language: 'PROMQL' }] } } },
+      } as IOpenSearchDashboardsSearchRequest;
+
+      search(request);
+
+      expect(languages.PROMQL.search.search).toHaveBeenCalledWith(request, undefined);
+      expect(languages.kuery.search.search).not.toHaveBeenCalled();
+      expect(languageService.setUiOverridesByUserQueryLanguage).toHaveBeenCalledWith('kuery');
+      expect(languageService.setUiOverridesByUserQueryLanguage).not.toHaveBeenCalledWith('PROMQL');
+    });
+
+    it('runs a request without a language of its own in the app language', () => {
+      const request = { params: {} } as IOpenSearchDashboardsSearchRequest;
+
+      search(request);
+
+      expect(languages.kuery.search.search).toHaveBeenCalledWith(request, undefined);
+      expect(languageService.setUiOverridesByUserQueryLanguage).toHaveBeenCalledWith('kuery');
+    });
+
+    it('leaves a field filterable after a search in a language whose fields are not', () => {
+      const realLanguageService = new LanguageService(
+        { search: jest.fn() } as any,
+        { get: jest.fn(), set: jest.fn(), remove: jest.fn() } as unknown as DataStorage
+      );
+      const promqlSearch = jest.fn().mockReturnValue(of({}));
+      realLanguageService.registerLanguage({
+        id: 'PROMQL',
+        title: 'PromQL',
+        search: { search: promqlSearch },
+        fields: { sortable: false, filterable: false, visualizable: false },
+      } as any);
+      setQueryService({
+        queryString: {
+          getQuery: () => ({ query: '', language: 'kuery' }),
+          getLanguageService: () => realLanguageService,
+        },
+      } as any);
+      const field = new IndexPatternField(
+        { name: 'host', type: 'string', searchable: true, aggregatable: true } as any,
+        'host'
+      );
+
+      try {
+        // The PromQL field settings do make the field unfilterable when they apply
+        realLanguageService.setUiOverridesByUserQueryLanguage('PROMQL');
+        expect(field.filterable).toBe(false);
+        realLanguageService.setUiOverridesByUserQueryLanguage('kuery');
+
+        search({
+          params: { body: { query: { queries: [{ query: 'up', language: 'PROMQL' }] } } },
+        } as IOpenSearchDashboardsSearchRequest);
+
+        expect(promqlSearch).toHaveBeenCalledTimes(1);
+        expect(field.filterable).toBe(true);
+        expect(field.visualizable).toBe(true);
+      } finally {
+        setFieldOverrides(undefined);
+      }
     });
   });
 });

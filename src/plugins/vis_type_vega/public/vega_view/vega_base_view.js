@@ -193,7 +193,8 @@ export class VegaBaseView {
 
   createViewConfig() {
     const config = {
-      logLevel: vega.Warn, // note: eslint has a false positive here
+      // eslint-disable-next-line import/namespace -- Warn is re-exported from vega-util via `export *`, which the ESLint plugin cannot follow
+      logLevel: vega.Warn,
       renderer: this._parser.renderer,
       expr: vegaExpressionInterpreter,
     };
