@@ -95,9 +95,26 @@ const openCarrierValueSuggestion = [
   { text: 'OpenSearch-Air', type: valueType, detail: 'Value', insertText: '"OpenSearch-Air" ' },
 ];
 
+// the global @osd/monaco mock makes Range an empty jest.fn(), which would make every range equal
+(monaco.Range as unknown as jest.Mock).mockImplementation(function (
+  this: Record<string, number>,
+  startLineNumber: number,
+  startColumn: number,
+  endLineNumber: number,
+  endColumn: number
+) {
+  Object.assign(this, { startLineNumber, startColumn, endLineNumber, endColumn });
+});
+
 const addPositionToValue = (vals: any, start: number, end: number) =>
   vals.map((val: any) => {
     return { ...val, replacePosition: new monaco.Range(1, start, 1, end) };
+  });
+
+// inside a phrase the opening quote stays and the suggestion brings the closing one
+const addPhrasePositionToValue = (vals: any, start: number, end: number) =>
+  addPositionToValue(vals, start, end).map((val: any) => {
+    return { ...val, insertText: val.insertText.slice(1) };
   });
 
 /**
@@ -146,7 +163,8 @@ const testAroundClosing = (
   surroundingChars: Array<string | undefined>,
   testName: string,
   expectedValue: any,
-  includeBase?: boolean
+  includeBase?: boolean,
+  expectedClosedValue: any = expectedValue
 ) => {
   if (includeBase) {
     it(testName, async () => {
@@ -164,7 +182,9 @@ const testAroundClosing = (
 
   it(testName + ' - closed', async () => {
     currQuery = currQuery + surroundingChars[1];
-    expect(await getSuggestionsAtPos(currQuery, currQuery.length)).toStrictEqual(expectedValue);
+    expect(await getSuggestionsAtPos(currQuery, currQuery.length)).toStrictEqual(
+      expectedClosedValue
+    );
   });
 
   // TODO: besides NOT issue, need to consolidate behavior where there is no val vs w/ val
@@ -278,14 +298,59 @@ describe('Test basic value suggestions', () => {
     'Carrier: ',
     ['"', '"'],
     'should suggest within phrase',
-    addPositionToValue(allCarrierValueSuggestions, 11, 11)
+    addPhrasePositionToValue(allCarrierValueSuggestions, 11, 11),
+    false,
+    addPhrasePositionToValue(allCarrierValueSuggestions, 11, 12)
   );
 
   it('suggest rest of partial value within quotes', async () => {
     const query = 'Carrier: "OpenSearch"';
     expect(await getSuggestionsAtPos(query, query.length)).toStrictEqual(
-      addPositionToValue(openCarrierValueSuggestion, 11, 21)
+      addPhrasePositionToValue(openCarrierValueSuggestion, 11, 22)
     );
+  });
+
+  it('replace partial value of unclosed phrase', async () => {
+    expect(await getSuggestionsAtEnd('Carrier: "Log')).toStrictEqual(
+      addPhrasePositionToValue(logCarrierValueSuggestion, 11, 14)
+    );
+  });
+
+  it('keep an apostrophe at the end of an unclosed phrase', async () => {
+    await getSuggestionsAtEnd(`Carrier: "Logstash'`);
+    expect(mockValueSuggestions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: `Logstash'` })
+    );
+  });
+
+  it('replace whole phrase when cursor is inside it', async () => {
+    const query = 'Carrier: "OpenSearch" or Carrier: BeatsWest';
+    expect(await getSuggestionsAtPos(query, 15)).toStrictEqual(
+      addPhrasePositionToValue(openCarrierValueSuggestion, 11, 22)
+    );
+  });
+
+  describe('escape a value with quotes or backslashes', () => {
+    const escapedValueSuggestions = [
+      { text: 'say "hi"', type: valueType, detail: 'Value', insertText: '"say \\"hi\\"" ' },
+      { text: 'C:\\temp', type: valueType, detail: 'Value', insertText: '"C:\\\\temp" ' },
+    ];
+
+    beforeEach(() => {
+      mockValueSuggestions.mockReturnValueOnce(['say "hi"', 'C:\\temp']);
+    });
+
+    it('outside a phrase', async () => {
+      expect(await getSuggestionsAtEnd('Carrier: ')).toStrictEqual(
+        addPositionToValue(escapedValueSuggestions, 10, 10)
+      );
+    });
+
+    it('inside a phrase', async () => {
+      expect(await getSuggestionsAtEnd('Carrier: "')).toStrictEqual(
+        addPhrasePositionToValue(escapedValueSuggestions, 11, 11)
+      );
+    });
   });
 
   //   it('should suggest within multiple token search context'); <-- maybe it means suggest either bool OR next partial value
@@ -302,7 +367,9 @@ describe('Test value suggestion with multiple terms', () => {
     'Carrier: BeatsWest or Carrier: ',
     ['"', '"'],
     'should suggest after one field value expression',
-    addPositionToValue(allCarrierValueSuggestions, 33, 33)
+    addPhrasePositionToValue(allCarrierValueSuggestions, 33, 33),
+    false,
+    addPhrasePositionToValue(allCarrierValueSuggestions, 33, 34)
   );
 
   it('should suggest after field value expression and partial value', async () => {
@@ -315,8 +382,9 @@ describe('Test value suggestion with multiple terms', () => {
     'Carrier: BeatsWest or Carrier: "Open',
     [undefined, '"'],
     'should suggest after field value expression in partial value quotes',
-    addPositionToValue(openCarrierValueSuggestion, 33, 37),
-    true
+    addPhrasePositionToValue(openCarrierValueSuggestion, 33, 37),
+    true,
+    addPhrasePositionToValue(openCarrierValueSuggestion, 33, 38)
   );
 });
 
@@ -332,14 +400,16 @@ describe('Test group value suggestions', () => {
     'Carrier: (',
     ['"', '"'],
     'should suggest within grouping and phrase',
-    addPositionToValue(allCarrierValueSuggestions, 12, 12)
+    addPhrasePositionToValue(allCarrierValueSuggestions, 12, 12),
+    false,
+    addPhrasePositionToValue(allCarrierValueSuggestions, 12, 13)
   );
 
   testAroundClosing(
     'Carrier: ("',
     [undefined, '")'],
     'should suggest within closed grouping and phrase',
-    addPositionToValue(allCarrierValueSuggestions, 13, 13)
+    addPhrasePositionToValue(allCarrierValueSuggestions, 12, 13)
   );
 
   testAroundClosing(
@@ -353,14 +423,14 @@ describe('Test group value suggestions', () => {
   it('should suggest in phrase after grouping with term - opened', async () => {
     const currQuery = 'Carrier: (BeatsWest or "';
     expect(await getSuggestionsAtEnd(currQuery)).toStrictEqual(
-      addPositionToValue(allCarrierValueSuggestions, 25, 25)
+      addPhrasePositionToValue(allCarrierValueSuggestions, 25, 25)
     );
   });
 
   it('should suggest in phrase after grouping with term - closed', async () => {
     const currQuery = 'Carrier: (BeatsWest or "")';
     expect(await getSuggestionsAtPos(currQuery, 25)).toStrictEqual(
-      addPositionToValue(allCarrierValueSuggestions, 25, 25)
+      addPhrasePositionToValue(allCarrierValueSuggestions, 25, 26)
     );
   });
 
@@ -375,14 +445,14 @@ describe('Test group value suggestions', () => {
   it('should suggest in phrase after grouping with phrase - opened', async () => {
     const currQuery = 'Carrier: ("BeatsWest" or "';
     expect(await getSuggestionsAtEnd(currQuery)).toStrictEqual(
-      addPositionToValue(allCarrierValueSuggestions, 27, 27)
+      addPhrasePositionToValue(allCarrierValueSuggestions, 27, 27)
     );
   });
 
   it('should suggest in phrase after grouping with phrase - closed', async () => {
     const currQuery = 'Carrier: ("BeatsWest" or "")';
     expect(await getSuggestionsAtPos(currQuery, 27)).toStrictEqual(
-      addPositionToValue(allCarrierValueSuggestions, 27, 27)
+      addPhrasePositionToValue(allCarrierValueSuggestions, 27, 28)
     );
   });
 });
