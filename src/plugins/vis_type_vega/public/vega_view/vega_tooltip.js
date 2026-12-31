@@ -29,6 +29,7 @@
  */
 
 import { calculatePopoverPosition } from '@elastic/eui';
+// eslint-disable-next-line import/no-unresolved -- vega-tooltip uses package.json#exports, unsupported by the ESLint resolver
 import { formatValue as createTooltipContent } from 'vega-tooltip';
 import _ from 'lodash';
 
