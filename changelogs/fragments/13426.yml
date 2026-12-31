@@ -1,0 +1,2 @@
+fix:
+- [Sample Data] Replace the Painless hour_of_day scripted field with a real field ([#13426](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13426))

@@ -142,6 +142,9 @@ export const fieldMappings = {
   timestamp: {
     type: 'date',
   },
+  hour_of_day: {
+    type: 'integer',
+  },
   '@timestamp': {
     type: 'alias',
     path: 'timestamp',

@@ -32,6 +32,9 @@ export const fieldMappings = {
   timestamp: {
     type: 'date',
   },
+  hour_of_day: {
+    type: 'integer',
+  },
   dayOfWeek: {
     type: 'integer',
   },
