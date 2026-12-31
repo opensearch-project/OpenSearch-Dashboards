@@ -72,6 +72,7 @@ describe('useDashboardAppAndGlobalState', () => {
       appState: undefined,
       currentContainer: undefined,
       indexPatterns: [],
+      inputsNoPanelApplies: [],
     });
   });
 
@@ -113,6 +114,7 @@ describe('useDashboardAppAndGlobalState', () => {
       appState: stateContainer,
       currentContainer: undefined,
       indexPatterns: [],
+      inputsNoPanelApplies: [],
     });
   });
 

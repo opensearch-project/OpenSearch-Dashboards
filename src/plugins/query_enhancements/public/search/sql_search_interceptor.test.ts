@@ -343,6 +343,21 @@ describe('SQLSearchInterceptor', () => {
       );
     });
 
+    it('skips filterManager filters when the request sets skipFilters', async () => {
+      (mockDataService.query.filterManager.getFilters as jest.Mock).mockReturnValue([
+        phraseFilter('host', 'a'),
+      ]);
+      const query = {
+        language: 'SQL',
+        query: 'SELECT * FROM test_index',
+        dataset: { type: 'DEFAULT', title: 'test_index' },
+      };
+      const result = await (sqlSearchInterceptor as any).buildQuery(query, {
+        params: { body: { skipFilters: true } },
+      });
+      expect(result).toBe(query);
+    });
+
     it('skips filterManager filters when not on a supported app', async () => {
       (mockCoreStart.application.currentAppId$ as any) = of('discover');
       (sqlSearchInterceptor as any).application = mockCoreStart.application;

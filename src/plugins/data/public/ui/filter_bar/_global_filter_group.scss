@@ -38,6 +38,17 @@
   margin-top: $euiSizeXS;
 }
 
+// "Add filter" when filters can't be added: looks disabled but stays focusable (aria-disabled).
+.globalFilterBar__addButton--unsupported[aria-disabled="true"] {
+  &,
+  &:hover,
+  &:focus {
+    color: $ouiColorDisabledText;
+    cursor: not-allowed;
+    text-decoration: none;
+  }
+}
+
 .globalFilterBar__addButton {
   min-height: $euiSizeL + $euiSizeXS; // same height as the badges
 }

@@ -36,6 +36,7 @@ import {
   EuiPopover,
   EuiResizeObserver,
   EuiText,
+  EuiToolTip,
 } from '@elastic/eui';
 import { FormattedMessage, InjectedIntl, injectI18n } from '@osd/i18n/react';
 import classNames from 'classnames';
@@ -57,6 +58,8 @@ interface Props {
   indexPatterns: IIndexPattern[];
   intl: InjectedIntl;
   isFilterBarPortable?: boolean;
+  /** Disables "Add filter", with this reason as its tooltip. */
+  addFilterDisabledReason?: string;
 }
 
 const maxFilterWidth = 600;
@@ -107,15 +110,21 @@ function FilterBarUI(props: Props) {
     const index = indexPattern && indexPattern.id;
     const newFilter = buildEmptyFilter(isPinned, index);
 
-    const button = (
+    const addButton = (
       <EuiButtonEmpty
         size="s"
-        onClick={() => setIsAddFilterPopoverOpen(true)}
+        // Disabled, it stays focusable (aria-disabled) so keyboard users can read the reason.
+        onClick={() => {
+          if (!props.addFilterDisabledReason) setIsAddFilterPopoverOpen(true);
+        }}
+        aria-disabled={props.addFilterDisabledReason ? true : undefined}
         data-test-subj="addFilter"
         aria-label={i18n.translate('data.filter.filterBar.addFilterButtonLabel', {
           defaultMessage: 'Add filter',
         })}
-        className="globalFilterBar__addButton"
+        className={classNames('globalFilterBar__addButton', {
+          'globalFilterBar__addButton--unsupported': !!props.addFilterDisabledReason,
+        })}
         iconType="plusInCircle"
       >
         <FormattedMessage
@@ -123,6 +132,11 @@ function FilterBarUI(props: Props) {
           defaultMessage="Add filter"
         />
       </EuiButtonEmpty>
+    );
+    const button = props.addFilterDisabledReason ? (
+      <EuiToolTip content={props.addFilterDisabledReason}>{addButton}</EuiToolTip>
+    ) : (
+      addButton
     );
 
     return (

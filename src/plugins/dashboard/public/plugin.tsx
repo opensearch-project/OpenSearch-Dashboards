@@ -114,6 +114,9 @@ import {
   ACTION_LIBRARY_NOTIFICATION,
   LibraryNotificationActionContext,
   LibraryNotificationAction,
+  ACTION_NOT_APPLIED_NOTIFICATION,
+  NotAppliedNotificationActionContext,
+  NotAppliedNotificationAction,
   ACTION_MOVE_PANEL_TO_SECTION,
   MovePanelToSectionAction,
   MovePanelToSectionActionContext,
@@ -215,6 +218,7 @@ declare module '../../../plugins/ui_actions/public' {
     [ACTION_ADD_TO_LIBRARY]: AddToLibraryActionContext;
     [ACTION_UNLINK_FROM_LIBRARY]: UnlinkFromLibraryActionContext;
     [ACTION_LIBRARY_NOTIFICATION]: LibraryNotificationActionContext;
+    [ACTION_NOT_APPLIED_NOTIFICATION]: NotAppliedNotificationActionContext;
     [ACTION_MOVE_PANEL_TO_SECTION]: MovePanelToSectionActionContext;
   }
 }
@@ -684,6 +688,11 @@ export class DashboardPlugin implements Plugin<
       uiActions.registerAction(libraryNotificationAction);
       uiActions.attachAction(PANEL_NOTIFICATION_TRIGGER, libraryNotificationAction.id);
     }
+
+    // Shows which dashboard inputs a panel doesn't apply (EmbeddableOutput.unsupportedFeatures).
+    const notAppliedNotificationAction = new NotAppliedNotificationAction();
+    uiActions.registerAction(notAppliedNotificationAction);
+    uiActions.attachAction(PANEL_NOTIFICATION_TRIGGER, notAppliedNotificationAction.id);
 
     const savedDashboardLoader = createSavedDashboardLoader({
       savedObjectsClient: core.savedObjects.client,

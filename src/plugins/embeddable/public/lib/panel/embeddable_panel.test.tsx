@@ -52,6 +52,7 @@ import {
 } from '../test_samples/embeddables/contact_card/contact_card_embeddable';
 import { inspectorPluginMock } from '../../../../inspector/public/mocks';
 import { EuiBadge } from '@elastic/eui';
+import { reactToUiComponent } from '../../../../opensearch_dashboards_react/public';
 import { embeddablePluginMock } from '../../mocks';
 import { applicationServiceMock } from '../../../../../core/public/mocks';
 
@@ -629,4 +630,95 @@ test('show progress when output.loading is true', async () => {
 
   expect(findTestSubject(component, 'panelLoadingProgress').length).toBe(1);
   expect(component.find('.embPanel__content[data-loading]').hostNodes().length).toBe(1);
+});
+
+describe('panel notifications', () => {
+  const renderPanel = async (getActions: UiActionsStart['getTriggerCompatibleActions']) => {
+    const inspector = inspectorPluginMock.createStartContract();
+    const container = new HelloWorldContainer({ id: '123', panels: {}, viewMode: ViewMode.EDIT }, {
+      getEmbeddableFactory,
+    } as any);
+    const embeddable = await container.addNewEmbeddable<
+      ContactCardEmbeddableInput,
+      ContactCardEmbeddableOutput,
+      ContactCardEmbeddable
+    >(CONTACT_CARD_EMBEDDABLE, { firstName: 'Bran' });
+
+    let component: any;
+    await act(async () => {
+      component = mount(
+        <I18nProvider>
+          <EmbeddablePanel
+            embeddable={embeddable}
+            getActions={getActions}
+            getAllEmbeddableFactories={start.getEmbeddableFactories}
+            getEmbeddableFactory={start.getEmbeddableFactory}
+            notifications={{} as any}
+            overlays={{} as any}
+            application={applicationMock}
+            inspector={inspector}
+            SavedObjectFinder={() => null}
+          />
+        </I18nProvider>
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    component.update();
+    return { component, embeddable };
+  };
+
+  const notificationCalls = (getActions: jest.Mock) =>
+    getActions.mock.calls.filter(([triggerId]) => triggerId === 'PANEL_NOTIFICATION_TRIGGER')
+      .length;
+
+  test('refreshes the notifications when the embeddable reports features it does not apply', async () => {
+    const getActions = jest.fn(() => Promise.resolve([]));
+    const { embeddable } = await renderPanel(getActions as any);
+    const before = notificationCalls(getActions);
+
+    await act(async () => {
+      (embeddable as any).updateOutput({
+        unsupportedFeatures: { 'dashboard.filters': { reason: 'r' } },
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    expect(notificationCalls(getActions)).toBe(before + 1);
+
+    // Other output changes don't refresh them.
+    await act(async () => {
+      (embeddable as any).updateOutput({ loading: true });
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    expect(notificationCalls(getActions)).toBe(before + 1);
+  });
+
+  test("gives a notification's MenuItem its context", async () => {
+    const notification = {
+      id: 'TEST_NOTIFICATION',
+      type: 'TEST_NOTIFICATION',
+      order: 1,
+      getDisplayName: () => 'Test',
+      getIconType: () => undefined,
+      isCompatible: async () => true,
+      execute: async () => {},
+      MenuItem: reactToUiComponent(({ context }: { context: { embeddable: { id: string } } }) => (
+        <span data-test-subj="testNotificationItem">{context.embeddable.id}</span>
+      )),
+    } as unknown as Action;
+    const getActions = jest.fn((triggerId: string) =>
+      Promise.resolve(triggerId === 'PANEL_NOTIFICATION_TRIGGER' ? [notification] : [])
+    );
+    const { component, embeddable } = await renderPanel(getActions as any);
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    component.update();
+
+    // A UiComponent renders into its own DOM node, outside the enzyme tree.
+    expect(
+      component.getDOMNode().querySelector('[data-test-subj="testNotificationItem"]')?.textContent
+    ).toBe(embeddable.id);
+  });
 });

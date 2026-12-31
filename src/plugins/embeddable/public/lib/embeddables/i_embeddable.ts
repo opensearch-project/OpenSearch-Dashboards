@@ -53,6 +53,14 @@ export interface EmbeddableOutput {
   title?: string;
   editable?: boolean;
   savedObjectId?: string;
+  /**
+   * The container inputs and other features the embeddable doesn't apply, keyed by a
+   * dot-separated feature id (e.g. `dashboard.filters`, as the data plugin's dataset features
+   * name them), each with why, as a translated string. Containers use it to show which panels
+   * don't apply an input. An embeddable that reports an input also leaves it out, so what it
+   * reports is what it does. An embeddable that sets nothing applies everything.
+   */
+  unsupportedFeatures?: { [featureId: string]: { reason: string } };
 }
 
 export interface IEmbeddable<

@@ -1,0 +1,2 @@
+feat:
+- [Dashboard][Explore] Show which dashboard inputs a panel doesn't apply ([#13414](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13414))

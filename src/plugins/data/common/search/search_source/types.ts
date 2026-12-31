@@ -105,6 +105,12 @@ export interface SearchSourceFields {
   terminate_after?: number;
   df?: IDataFrame;
   skipTimeFilter?: boolean;
+  /**
+   * Leave the dashboard's filters out of this search. Dashboard variable queries set it, and so
+   * does a panel that reports `dashboard.filters` in `EmbeddableOutput.unsupportedFeatures`. A
+   * search interceptor that adds the filter manager's filters itself (as PPL and SQL do on
+   * dashboards) skips them when this is set.
+   */
   skipFilters?: boolean;
   /**
    * An explicit time range for languages that inject a time filter

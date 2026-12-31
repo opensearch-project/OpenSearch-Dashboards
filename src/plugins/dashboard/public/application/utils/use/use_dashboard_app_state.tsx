@@ -44,6 +44,8 @@ export const useDashboardAppAndGlobalState = ({
   const [appState, setAppState] = useState<DashboardAppStateContainer | undefined>();
   const [currentContainer, setCurrentContainer] = useState<DashboardContainer | undefined>();
   const [indexPatterns, setIndexPatterns] = useState<IndexPattern[]>([]);
+  // The dashboard inputs that none of its panels applies, e.g. `dashboard.filters`.
+  const [inputsNoPanelApplies, setInputsNoPanelApplies] = useState<string[]>([]);
 
   useEffect(() => {
     if (savedDashboardInstance && dashboard) {
@@ -168,7 +170,8 @@ export const useDashboardAppAndGlobalState = ({
         const stopSyncingDashboardContainerOutputs = handleDashboardContainerOutputs(
           services,
           dashboardContainer,
-          setIndexPatterns
+          setIndexPatterns,
+          setInputsNoPanelApplies
         );
 
         const stopSyncingDashboardContainerInputs = handleDashboardContainerInputs(
@@ -242,5 +245,5 @@ export const useDashboardAppAndGlobalState = ({
     }
   }, [dashboard, eventEmitter, savedDashboardInstance, services]);
 
-  return { appState, currentContainer, indexPatterns };
+  return { appState, currentContainer, indexPatterns, inputsNoPanelApplies };
 };

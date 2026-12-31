@@ -72,6 +72,12 @@ export interface SearchBarOwnProps {
   showQueryInput?: boolean;
   showFilterBar?: boolean;
   isFilterBarPortable?: boolean;
+  /**
+   * Why filters can't be added here, e.g. because nothing the filters would apply to applies them.
+   * When set, "Add filters" in the filter menu and the filter bar's "Add filter" are disabled, with
+   * this reason as their tooltip. Pass a translated string.
+   */
+  addFilterDisabledReason?: string;
   showDatePicker?: boolean;
   showAutoRefreshOnly?: boolean;
   filters?: Filter[];
@@ -460,6 +466,7 @@ class SearchBarUI extends Component<SearchBarProps, State> {
           <FilterOptions
             filters={this.props.filters!}
             onFiltersUpdated={this.props.onFiltersUpdated}
+            addFilterDisabledReason={this.props.addFilterDisabledReason}
             // @ts-expect-error TS2322 TODO(ts-error): fixme
             intl={this.props.intl}
             indexPatterns={this.props.indexPatterns!}
@@ -503,6 +510,7 @@ class SearchBarUI extends Component<SearchBarProps, State> {
               onFiltersUpdated={this.props.onFiltersUpdated}
               indexPatterns={this.props.indexPatterns!}
               isFilterBarPortable={this.props.isFilterBarPortable}
+              addFilterDisabledReason={this.props.addFilterDisabledReason}
             />
           </div>
         </div>

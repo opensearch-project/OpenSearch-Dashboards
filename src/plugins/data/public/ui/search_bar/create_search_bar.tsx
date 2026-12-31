@@ -253,6 +253,7 @@ export function createSearchBar({ core, storage, data, contextProvider }: Statef
           datasetSelectorRef={props.datasetSelectorRef}
           datePickerRef={props.datePickerRef}
           isFilterBarPortable={props.isFilterBarPortable}
+          addFilterDisabledReason={props.addFilterDisabledReason}
           {...overrideDefaultBehaviors(props)}
         />
       </OpenSearchDashboardsContextProvider>

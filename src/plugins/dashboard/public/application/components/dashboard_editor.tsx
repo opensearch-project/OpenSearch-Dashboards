@@ -39,12 +39,13 @@ export const DashboardEditor = () => {
     dashboardIdFromUrl,
   });
 
-  const { appState, currentContainer, indexPatterns } = useDashboardAppAndGlobalState({
-    services,
-    eventEmitter,
-    savedDashboardInstance,
-    dashboard,
-  });
+  const { appState, currentContainer, indexPatterns, inputsNoPanelApplies } =
+    useDashboardAppAndGlobalState({
+      services,
+      eventEmitter,
+      savedDashboardInstance,
+      dashboard,
+    });
 
   const { isEmbeddableRendered, currentAppState } = useEditorUpdates({
     services,
@@ -107,6 +108,7 @@ export const DashboardEditor = () => {
               currentAppState={currentAppState}
               isEmbeddableRendered={isEmbeddableRendered}
               indexPatterns={indexPatterns}
+              inputsNoPanelApplies={inputsNoPanelApplies}
               currentContainer={currentContainer}
               dashboardIdFromUrl={dashboardIdFromUrl}
               eventEmitter={eventEmitter}

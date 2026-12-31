@@ -52,7 +52,8 @@ jest.mock('react-router-dom', () => ({
 function wrapDashboardTopNavInContext(
   mockServices: any,
   currentState: DashboardAppState,
-  includeKeyboardShortcut = false
+  includeKeyboardShortcut = false,
+  extraTopNavProps: Record<string, unknown> = {}
 ) {
   const { keyboardShortcut, ...servicesWithoutKeyboardShortcut } = mockServices;
 
@@ -83,6 +84,7 @@ function wrapDashboardTopNavInContext(
     currentContainer: {} as DashboardContainer,
     indexPatterns: [],
     dashboardIdFromUrl: '',
+    ...extraTopNavProps,
   };
 
   return (
@@ -177,6 +179,50 @@ describe('Dashboard top nav', () => {
     component.update();
 
     expect(component).toMatchSnapshot();
+  });
+
+  describe('inputs no panel applies', () => {
+    const renderTopNav = async (inputsNoPanelApplies: string[]) => {
+      currentState.fullScreenMode = false;
+      const component = mount(
+        wrapDashboardTopNavInContext(mockServices, currentState, false, {
+          isChromeVisible: true,
+          inputsNoPanelApplies,
+        })
+      );
+      await new Promise((resolve) => process.nextTick(resolve));
+      component.update();
+      return component.find(TopNavMenu).props();
+    };
+
+    test('keeps the query input and filters when the panels apply them', async () => {
+      const props = await renderTopNav([]);
+      expect(props.showQueryInput).toBe(true);
+      expect(props.addFilterDisabledReason).toBeUndefined();
+    });
+
+    test('keeps the query input, which holds the filter menu, when only the query is not applied', async () => {
+      const props = await renderTopNav(['dashboard.queryBar']);
+      expect(props.showQueryInput).toBe(true);
+      expect(props.addFilterDisabledReason).toBeUndefined();
+    });
+
+    test('disables adding filters, with a reason, when no panel applies filters', async () => {
+      const props = await renderTopNav(['dashboard.filters']);
+      expect(props.showQueryInput).toBe(true);
+      expect(props.addFilterDisabledReason).toBe(
+        'None of the panels on this dashboard apply filters.'
+      );
+    });
+
+    test('hides the query input when no panel applies the query or filters', async () => {
+      const props = await renderTopNav(['dashboard.queryBar', 'dashboard.filters']);
+      expect(props.showQueryInput).toBe(false);
+      expect(props.showDatePicker).toBe(true);
+      expect(props.addFilterDisabledReason).toBe(
+        'None of the panels on this dashboard apply filters.'
+      );
+    });
   });
 
   describe('Keyboard Shortcuts Integration', () => {

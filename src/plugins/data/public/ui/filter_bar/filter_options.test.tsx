@@ -93,6 +93,19 @@ describe('Filter options menu', () => {
     expect(wrapper.find('[data-test-subj="add-filter-panel"]').exists()).toBeTruthy();
   });
 
+  it("disables 'Add filters', with the reason as its tooltip, when filters can't be added", () => {
+    const wrapper = mountWithIntl(
+      // @ts-expect-error TS2739 TODO(ts-error): fixme
+      <FilterOptions {...mockProps()} addFilterDisabledReason="No panel applies filters." />
+    );
+    wrapper.find('[data-test-subj="showFilterActions"]').at(0).simulate('click');
+    wrapper.update();
+
+    const addFilters = wrapper.find('EuiContextMenuItem[data-test-subj="addFilters"]');
+    expect(addFilters.prop('disabled')).toBe(true);
+    expect(addFilters.prop('toolTipContent')).toBe('No panel applies filters.');
+  });
+
   it("render saved query panel with 'saved queries' button", () => {
     // @ts-expect-error TS2739 TODO(ts-error): fixme
     const wrapper = mountWithIntl(<FilterOptions {...mockProps()} />);
