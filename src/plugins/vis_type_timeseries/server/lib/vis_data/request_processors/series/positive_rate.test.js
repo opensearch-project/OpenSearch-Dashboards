@@ -90,8 +90,8 @@ describe('positiveRate(req, panel, series)', () => {
                   bucket_script: {
                     buckets_path: { value: 'metric-1-positive-rate-derivative[normalized_value]' },
                     script: {
-                      source: 'params.value > 0.0 ? params.value : 0.0',
-                      lang: 'painless',
+                      source: 'value > 0 ? value : 0',
+                      lang: 'expression',
                     },
                     gap_policy: 'skip',
                   },

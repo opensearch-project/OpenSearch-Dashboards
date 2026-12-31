@@ -30,12 +30,36 @@
 
 import { MODEL_TYPES } from '../../../../common/model_options';
 
+// User supplied settings are passed to the script as params so that they are
+// never written into the script source.
+const toNumber = (value) => (typeof value === 'string' ? Number(value) : value);
+const toBoolean = (value) => {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value;
+};
+
+const painlessScript = (source, params) => ({ source, lang: 'painless', params });
+
 export const MODEL_SCRIPTS = {
   [MODEL_TYPES.UNWEIGHTED]: () => 'MovingFunctions.unweightedAvg(values)',
-  [MODEL_TYPES.WEIGHTED_EXPONENTIAL]: ({ alpha }) => `MovingFunctions.ewma(values, ${alpha})`,
+  [MODEL_TYPES.WEIGHTED_EXPONENTIAL]: ({ alpha }) =>
+    painlessScript('MovingFunctions.ewma(values, params.alpha)', { alpha: toNumber(alpha) }),
   [MODEL_TYPES.WEIGHTED_EXPONENTIAL_DOUBLE]: ({ alpha, beta }) =>
-    `MovingFunctions.holt(values, ${alpha}, ${beta})`,
+    painlessScript('MovingFunctions.holt(values, params.alpha, params.beta)', {
+      alpha: toNumber(alpha),
+      beta: toNumber(beta),
+    }),
   [MODEL_TYPES.WEIGHTED_EXPONENTIAL_TRIPLE]: ({ alpha, beta, gamma, period, multiplicative }) =>
-    `if (values.length > ${period}*2) {MovingFunctions.holtWinters(values, ${alpha}, ${beta}, ${gamma}, ${period}, ${multiplicative})}`,
+    painlessScript(
+      'if (values.length > params.period*2) {MovingFunctions.holtWinters(values, params.alpha, params.beta, params.gamma, params.period, params.multiplicative)}',
+      {
+        alpha: toNumber(alpha),
+        beta: toNumber(beta),
+        gamma: toNumber(gamma),
+        period: toNumber(period),
+        multiplicative: toBoolean(multiplicative),
+      }
+    ),
   [MODEL_TYPES.WEIGHTED_LINEAR]: () => 'MovingFunctions.linearWeightedAvg(values)',
 };
