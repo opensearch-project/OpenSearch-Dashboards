@@ -251,7 +251,7 @@
     "file-saver": "^2.0.5",
     "font-awesome": "4.7.0",
     "getos": "^3.2.1",
-    "glob": "^14.0.9",
+    "glob": "^15.0.0",
     "globby": "^11.1.0",
     "handlebars": "^4.7.10",
     "hjson": "3.2.1",
