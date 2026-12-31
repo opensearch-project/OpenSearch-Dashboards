@@ -21,13 +21,16 @@ jest.mock(
     DiscoverUninitialized: ({
       onRefresh,
       requiresExplicitRun,
+      explicitRunText,
     }: {
       onRefresh: () => void;
       requiresExplicitRun?: boolean;
+      explicitRunText?: string;
     }) => (
       <div
         data-test-subj="uninitialized"
         data-requires-explicit-run={String(!!requiresExplicitRun)}
+        data-explicit-run-text={explicitRunText ?? ''}
       >
         <button onClick={onRefresh}>Refresh</button>
       </div>
@@ -265,6 +268,41 @@ describe('BottomRightContainer', () => {
     it('follows the dataset, not the page: the explicit-run copy on Traces too', () => {
       mockUseFlavorId.mockReturnValue(ExploreFlavor.Traces);
       expect(renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE'])).toBe('true');
+    });
+
+    describe("the source type's text", () => {
+      const registerSource = (explicitRunEmptyStateText?: string) => {
+        const registry = new SourceTypeRegistryService();
+        registry.register({
+          id: 'explicit-run-source',
+          label: 'Explicit-run source',
+          datasetTypes: ['EXPLICIT_RUN_TYPE'],
+          resolveDefaultDataset: async () => undefined,
+          explicitRunEmptyStateText,
+        });
+        setSourceTypeRegistry(registry);
+      };
+      const textShown = () =>
+        screen.getByTestId('uninitialized').getAttribute('data-explicit-run-text');
+      afterEach(() => setSourceTypeRegistry(new SourceTypeRegistryService()));
+
+      it('passes the text the source type supplies for its explicit-run dataset', () => {
+        registerSource('Choose a stream, then select Update.');
+        renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+        expect(textShown()).toBe('Choose a stream, then select Update.');
+      });
+
+      it('leaves the default text when the source type supplies none', () => {
+        registerSource();
+        renderUninitialized('EXPLICIT_RUN_TYPE', ['EXPLICIT_RUN_TYPE']);
+        expect(textShown()).toBe('');
+      });
+
+      it('passes no text for a dataset that runs on its own', () => {
+        registerSource('Choose a stream, then select Update.');
+        renderUninitialized('EXPLICIT_RUN_TYPE', []);
+        expect(textShown()).toBe('');
+      });
     });
 
     describe('Update', () => {

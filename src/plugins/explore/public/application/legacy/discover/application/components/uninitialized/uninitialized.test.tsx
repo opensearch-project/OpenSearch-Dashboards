@@ -36,4 +36,23 @@ describe('DiscoverUninitialized', () => {
     fireEvent.click(button);
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it("shows the source's own text in place of the default explicit-run text", () => {
+    render(
+      <DiscoverUninitialized
+        onRefresh={jest.fn()}
+        requiresExplicitRun
+        explicitRunText="Choose a stream, then select Update."
+      />
+    );
+    expect(screen.getByText('Choose a stream, then select Update.')).toBeInTheDocument();
+    expect(screen.queryByText(/This data source runs queries/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('discover-refreshDataButton')).toHaveTextContent('Update');
+  });
+
+  it('ignores a source text for a dataset that runs on its own', () => {
+    render(<DiscoverUninitialized onRefresh={jest.fn()} explicitRunText="Choose a stream." />);
+    expect(screen.queryByText('Choose a stream.')).not.toBeInTheDocument();
+    expect(screen.getByTestId('discover-refreshDataButton')).toHaveTextContent('Refresh data');
+  });
 });

@@ -40,9 +40,18 @@ interface Props {
    * "Update", like the query bar's run button.
    */
   requiresExplicitRun?: boolean;
+  /**
+   * With `requiresExplicitRun`, the source's own text in place of the default one (the source
+   * type's `explicitRunEmptyStateText`, already translated).
+   */
+  explicitRunText?: string;
 }
 
-export const DiscoverUninitialized = ({ onRefresh, requiresExplicitRun }: Props) => {
+export const DiscoverUninitialized = ({
+  onRefresh,
+  requiresExplicitRun,
+  explicitRunText,
+}: Props) => {
   return (
     <I18nProvider>
       <EuiPage style={{ height: '100%' }}>
@@ -60,7 +69,9 @@ export const DiscoverUninitialized = ({ onRefresh, requiresExplicitRun }: Props)
               }
               body={
                 <p>
-                  {requiresExplicitRun ? (
+                  {requiresExplicitRun && explicitRunText ? (
+                    explicitRunText
+                  ) : requiresExplicitRun ? (
                     <FormattedMessage
                       id="explore.discover.uninitializedExplicitRunText"
                       defaultMessage="Write a query, then select Update. This data source runs queries only when you start them."
