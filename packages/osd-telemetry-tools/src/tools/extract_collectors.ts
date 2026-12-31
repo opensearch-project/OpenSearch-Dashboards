@@ -38,21 +38,24 @@ export async function getProgramPaths({
   root,
   exclude,
 }: Pick<TelemetryRC, 'root' | 'exclude'>): Promise<string[]> {
-  const filePaths = await globAsync('**/*.ts', {
-    cwd: root,
-    ignore: [
-      '**/node_modules/**',
-      '**/*.test.*',
-      '**/*.mock.*',
-      '**/mocks.*',
-      '**/__fixture__/**',
-      '**/__tests__/**',
-      '**/public/**',
-      '**/dist/**',
-      '**/target/**',
-      '**/*.d.ts',
-    ],
-  });
+  // glob v14 does not sort results, so sort for deterministic ordering
+  const filePaths = (
+    await globAsync('**/*.ts', {
+      cwd: root,
+      ignore: [
+        '**/node_modules/**',
+        '**/*.test.*',
+        '**/*.mock.*',
+        '**/mocks.*',
+        '**/__fixture__/**',
+        '**/__tests__/**',
+        '**/public/**',
+        '**/dist/**',
+        '**/target/**',
+        '**/*.d.ts',
+      ],
+    })
+  ).sort();
 
   if (filePaths.length === 0) {
     throw Error(`No files found in ${root}`);

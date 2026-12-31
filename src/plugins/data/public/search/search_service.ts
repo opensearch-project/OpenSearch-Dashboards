@@ -166,9 +166,16 @@ export class SearchService implements Plugin<ISearchSetup, ISearchStart> {
       const isEnhancedEnabled = uiSettings.get(UI_SETTINGS.QUERY_ENHANCEMENTS_ENABLED);
       if (isEnhancedEnabled && !options?.strategy) {
         const queryStringManager = getQueryService().queryString;
-        const language = this.getLanguageId(request) || queryStringManager.getQuery().language;
-        const languageConfig = queryStringManager.getLanguageService().getLanguage(language);
-        queryStringManager.getLanguageService().setUiOverridesByUserQueryLanguage(language);
+        const languageService = queryStringManager.getLanguageService();
+        const appLanguage = queryStringManager.getQuery().language;
+        const language = this.getLanguageId(request) || appLanguage;
+        const languageConfig = languageService.getLanguage(language);
+        // The field overrides (whether fields can be filtered, sorted or visualized) apply to the
+        // whole app, so they follow the app's query language. A request in another language, such
+        // as a dashboard panel's, uses that language's search but leaves them alone; otherwise the
+        // last panel to search would decide which fields every panel and the dashboard's filter
+        // editor can use.
+        languageService.setUiOverridesByUserQueryLanguage(appLanguage);
 
         if (languageConfig) {
           return languageConfig.search.search(request, options);

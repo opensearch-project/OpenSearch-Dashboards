@@ -27,8 +27,8 @@ describe('Legend', () => {
   it('renders metrics data correctly', () => {
     render(<Legend metrics={mockMetrics} />);
     // Check for the percentage values in the rendered output
-    expect(screen.getByText('20% errors (4xx)')).toBeInTheDocument();
-    expect(screen.getByText('10% faults (5xx)')).toBeInTheDocument();
+    expect(screen.getByText('20% client errors (4xx)')).toBeInTheDocument();
+    expect(screen.getByText('10% server errors (5xx)')).toBeInTheDocument();
   });
 
   it('does not show zero percentages in the legend', () => {
@@ -39,8 +39,8 @@ describe('Legend', () => {
     };
     render(<Legend metrics={zeroRequestsMetrics} />);
     // Should not show 0% for both error types
-    expect(screen.queryByText('0% errors (4xx)')).not.toBeInTheDocument();
-    expect(screen.queryByText('0% faults (5xx)')).not.toBeInTheDocument();
+    expect(screen.queryByText('0% client errors (4xx)')).not.toBeInTheDocument();
+    expect(screen.queryByText('0% server errors (5xx)')).not.toBeInTheDocument();
   });
 
   it('uses left triangle position by default', () => {
