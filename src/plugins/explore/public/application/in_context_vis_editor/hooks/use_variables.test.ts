@@ -109,6 +109,8 @@ describe('useVariables', () => {
         language: 'PPL',
       }),
       lastExecutedInterpolatedQuery: null,
+      requiresExplicitRun: jest.fn(() => false),
+      updateQueryEditorState: jest.fn(),
     };
 
     mockServices = {
@@ -320,6 +322,43 @@ describe('useVariables', () => {
       mockVariables$.next([createMockVariable('region', ['us-east'])]);
 
       expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+    });
+
+    describe('for a dataset type that requires an explicit Run', () => {
+      const variables = () => [createMockVariable('region', ['us-west'])];
+
+      beforeEach(() => {
+        mockQueryBuilder.requiresExplicitRun.mockReturnValue(true);
+      });
+
+      it('runs nothing when the values settle before the first run', () => {
+        renderHook(() => useVariables(variables()));
+        mockVariables$.next([createMockVariable('region', ['us-east'])]);
+
+        expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+        expect(mockQueryBuilder.updateQueryEditorState).not.toHaveBeenCalled();
+      });
+
+      it('stages the changed query for Run after a run instead of running it', () => {
+        mockQueryBuilder.lastExecutedInterpolatedQuery = 'interpolated-source=logs | where us-west';
+        renderHook(() => useVariables(variables()));
+        mockVariables$.next([createMockVariable('region', ['us-east'])]);
+
+        expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+        expect(mockQueryBuilder.updateQueryEditorState).toHaveBeenCalledWith({
+          isQueryEditorDirty: true,
+        });
+      });
+
+      it('leaves the editor as it is when the query ran with these values', () => {
+        mockQueryBuilder.lastExecutedInterpolatedQuery =
+          'interpolated-source=logs | where $variable';
+        renderHook(() => useVariables(variables()));
+        mockVariables$.next([createMockVariable('region', ['us-east'])]);
+
+        expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+        expect(mockQueryBuilder.updateQueryEditorState).not.toHaveBeenCalled();
+      });
     });
 
     it('does not re-execute when query is empty', () => {

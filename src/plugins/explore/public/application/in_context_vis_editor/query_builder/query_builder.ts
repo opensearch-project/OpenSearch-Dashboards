@@ -45,6 +45,7 @@ import {
   ActiveBottomPanelTab,
 } from '../types';
 import { getSourceTypeRegistry } from '../../../services/source_type_registry';
+import { datasetRequiresExplicitRun } from '../../utils/requires_explicit_run';
 
 // AbortControllers for active queries, keyed by query string
 // Currently only one query executing at a time
@@ -636,6 +637,18 @@ export class QueryBuilder {
 
   getLastRunQueryState(): QueryState | undefined {
     return this.lastRunQueryState;
+  }
+
+  /**
+   * Whether the active dataset's type requires an explicit Run (DatasetTypeConfig
+   * meta.requiresExplicitRun). The editor then runs nothing on its own (page load, a variable value
+   * change), only what the user asks for (Run or Refresh, a time range update).
+   */
+  requiresExplicitRun(): boolean {
+    return datasetRequiresExplicitRun(
+      this.getServices()?.data?.query?.queryString,
+      this.queryState$.getValue().dataset
+    );
   }
 
   dispose(): void {

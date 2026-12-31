@@ -52,6 +52,7 @@ const mockQueryBuilder = {
   reset: jest.fn(),
   queryState$: { getValue: jest.fn().mockReturnValue({ query: '' }) },
   setVariableNames: jest.fn(),
+  requiresExplicitRun: jest.fn().mockReturnValue(false),
 };
 
 const mockVisualizationBuilder = {
@@ -212,6 +213,49 @@ describe('VisualizationEditorPage', () => {
       expect(mockQueryBuilder.init).toHaveBeenCalled();
     });
     expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+  });
+
+  describe('a dataset type that requires an explicit Run', () => {
+    beforeEach(() => {
+      mockQueryBuilder.requiresExplicitRun.mockReturnValue(true);
+      mockQueryBuilder.queryState$.getValue.mockReturnValue({ query: 'fields @message' });
+    });
+
+    afterEach(() => {
+      mockQueryBuilder.requiresExplicitRun.mockReturnValue(false);
+      mockQueryBuilder.queryState$.getValue.mockReturnValue({ query: '' });
+    });
+
+    it('does not run the query of a saved visualization on load', async () => {
+      (useInitialSaveExplore as jest.Mock).mockReturnValue({
+        savedExplore: { id: '1', title: 'My Explore' },
+        isLoading: false,
+        error: undefined,
+        savedQueryState: undefined,
+        savedVisConfig: undefined,
+      });
+
+      const { getByTestId } = renderPage();
+
+      await waitFor(() => expect(getByTestId('top-nav')).toBeInTheDocument());
+      expect(mockQueryBuilder.init).toHaveBeenCalled();
+      expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+    });
+
+    it('does not run a query restored from the URL on load', async () => {
+      (useInitialSaveExplore as jest.Mock).mockReturnValue({
+        savedExplore: { id: undefined },
+        isLoading: false,
+        error: undefined,
+        savedQueryState: undefined,
+        savedVisConfig: undefined,
+      });
+
+      const { getByTestId } = renderPage();
+
+      await waitFor(() => expect(getByTestId('top-nav')).toBeInTheDocument());
+      expect(mockQueryBuilder.executeQuery).not.toHaveBeenCalled();
+    });
   });
 
   it('resets queryBuilder and visualizationBuilder on unmount', async () => {
