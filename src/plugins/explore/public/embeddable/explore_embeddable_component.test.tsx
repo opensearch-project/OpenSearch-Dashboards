@@ -6,6 +6,7 @@
 import { render, screen } from '@testing-library/react';
 import { ExploreEmbeddableComponent } from './explore_embeddable_component';
 import { SearchProps } from './explore_embeddable';
+import { DataTable } from '../components/data_table/data_table';
 
 // Settings the panel reads; tests override entries and `beforeEach` resets them.
 const mockUiSettings: Record<string, unknown> = {};
@@ -290,6 +291,46 @@ describe('ExploreEmbeddableComponent', () => {
     expect(screen.getByTestId('mockRequestError')).toBeInTheDocument();
     expect(screen.queryByTestId('mockDataGridTable')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mockTableVis')).not.toBeInTheDocument();
+  });
+
+  describe('filter for and out buttons of the logs table', () => {
+    const clickFilter = (fieldName: string, operator: '+' | '-') => {
+      const onFilter = jest.fn();
+      const level = { name: 'level' };
+      render(
+        <ExploreEmbeddableComponent
+          searchProps={{
+            ...mockSearchProps,
+            onFilter,
+            indexPattern: {
+              id: 'test-index',
+              getFieldByName: (name: string) => (name === 'level' ? level : undefined),
+            } as any,
+          }}
+        />
+      );
+      const tableProps = jest.mocked(DataTable).mock.lastCall![0];
+      tableProps.onFilter(fieldName, 'a', operator);
+      return { onFilter, level };
+    };
+
+    test.each(['+', '-'] as const)('applies a %s filter on a field of the dataset', (operator) => {
+      const { onFilter, level } = clickFilter('level', operator);
+
+      expect(onFilter).toHaveBeenCalledTimes(1);
+      expect(onFilter).toHaveBeenCalledWith(level, ['a'], operator);
+    });
+
+    // A column of the results only, such as a label of a PromQL series. Its buttons follow the app
+    // language's field settings, so they can show on a panel whose own language can't filter.
+    test.each(['+', '-'] as const)(
+      "adds no %s filter to the dashboard for a column the dataset doesn't list",
+      (operator) => {
+        const { onFilter } = clickFilter('cpu', operator);
+
+        expect(onFilter).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe('logs table columns', () => {
