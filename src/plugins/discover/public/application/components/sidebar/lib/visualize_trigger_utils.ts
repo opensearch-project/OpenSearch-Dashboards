@@ -35,7 +35,20 @@ import {
   visualizeGeoFieldTrigger,
 } from '../../../../../../ui_actions/public';
 import { getUiActions } from '../../../../opensearch_dashboards_services';
-import { IndexPatternField, OSD_FIELD_TYPES } from '../../../../../../data/public';
+import { IndexPattern, IndexPatternField, OSD_FIELD_TYPES } from '../../../../../../data/public';
+
+/**
+ * Returns the field to visualize `field` with: the field itself, or, when it is not visualizable,
+ * its visualizable multi-field (e.g. `message.keyword` for a `text` field `message`).
+ */
+export function getVisualizeField(field: IndexPatternField, indexPattern: IndexPattern) {
+  if (field.visualizable) return field;
+  return (
+    indexPattern.fields
+      .getAll()
+      .find((f) => f.subType?.multi?.parent === field.name && f.visualizable) ?? field
+  );
+}
 
 function getTriggerConstant(type: string) {
   return type === OSD_FIELD_TYPES.GEO_POINT || type === OSD_FIELD_TYPES.GEO_SHAPE
