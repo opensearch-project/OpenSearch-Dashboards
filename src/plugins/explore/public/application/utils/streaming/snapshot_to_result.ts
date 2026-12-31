@@ -18,7 +18,7 @@
 import { getFieldType, OSD_FIELD_TYPES } from '../../../../../data/common';
 import type { PPLStreamSnapshot } from '../../../../../query_enhancements/common';
 import { ISearchResult } from '../state_management/slices';
-import type { HistogramBucket } from './snapshot_to_histogram';
+import type { HistogramBucket } from './rows_to_histogram';
 
 /** Formats one field value, as `convertResult`'s `processField` does. */
 export type FieldValueFormatter = (value: any, type: OSD_FIELD_TYPES) => any;

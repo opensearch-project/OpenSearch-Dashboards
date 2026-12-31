@@ -13,8 +13,10 @@ import { useOpenSearchDashboards } from '../../../../opensearch_dashboards_react
 import { ExploreLogsChart } from './explore_logs_chart';
 import { useDatasetContext } from '../../application/context/dataset_context/dataset_context';
 import {
+  defaultPrepareQueryString,
   histogramResultsProcessor,
   prepareHistogramCacheKey,
+  prepareRowHistogramCacheKey,
 } from '../../application/utils/state_management/actions/query_actions';
 import { prepareTraceCacheKeys } from '../../application/utils/state_management/actions/trace_query_actions';
 import { RootState } from '../../application/utils/state_management/store';
@@ -71,12 +73,41 @@ export const DiscoverChartContainer = () => {
     return breakdownStatus?.error && !standardStatus?.error;
   }, [breakdownCacheKey, standardCacheKey, queryStatusMap]);
 
+  // A streamed table counts its own rows into a histogram, so the chart grows with them while it
+  // runs. Once the stream finishes, the histogram query's buckets replace the counted ones; after
+  // Stop the counted ones stay, describing the rows shown.
+  const rowCacheKey = useMemo(
+    () => prepareRowHistogramCacheKey(query, interval),
+    [query, interval]
+  );
+  const hasRowHistogram = useSelector(
+    (state: RootState) =>
+      !!state.results[rowCacheKey] ||
+      state.queryEditor.queryStatusMap[rowCacheKey]?.status === QueryExecutionStatus.LOADING
+  );
+  const streamFinished = useSelector((state: RootState) => {
+    const streaming = state.queryEditor.queryStatusMap[defaultPrepareQueryString(query)]?.streaming;
+    return !!streaming && !streaming.isPolling && !streaming.aborted;
+  });
+  const hasStandardHistogram = useSelector((state: RootState) => !!state.results[standardCacheKey]);
+  const showRowHistogram = hasRowHistogram && !(streamFinished && hasStandardHistogram);
+
   const cacheKey = useMemo(() => {
+    if (!breakdownField && showRowHistogram) {
+      return rowCacheKey;
+    }
     if (hasBreakdownError || !breakdownCacheKey) {
       return standardCacheKey;
     }
     return breakdownCacheKey;
-  }, [hasBreakdownError, breakdownCacheKey, standardCacheKey]);
+  }, [
+    breakdownField,
+    showRowHistogram,
+    rowCacheKey,
+    hasBreakdownError,
+    breakdownCacheKey,
+    standardCacheKey,
+  ]);
 
   const rawResultsMetadata = useSelector((state: RootState) =>
     cacheKey ? state.results[cacheKey] : null
@@ -172,9 +203,9 @@ export const DiscoverChartContainer = () => {
     uiSettings,
   ]);
 
-  // Whether the query feeding this chart is still running. Covers both paths: a streamed histogram
-  // runs as its own job, and the synchronous one is dispatched fire-and-forget, so in either case
-  // the chart has no data for a while after the results below it do.
+  // Whether the query feeding this chart is still running: the streamed table counting its rows, or
+  // the histogram query, which is dispatched fire-and-forget. Either way the chart has no data for a
+  // while after the results below it do.
   const isChartLoading =
     flavorId === ExploreFlavor.Traces
       ? [requestCacheKey, errorCacheKey, latencyCacheKey].some(
