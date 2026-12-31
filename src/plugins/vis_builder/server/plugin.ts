@@ -16,7 +16,10 @@ import {
 import { VisBuilderPluginSetup, VisBuilderPluginStart } from './types';
 import { capabilitiesProvider } from './capabilities_provider';
 import { visBuilderSavedObjectType } from './saved_objects';
-import { VISBUILDER_ENABLE_VEGA_SETTING } from '../common/constants';
+import {
+  VISBUILDER_ENABLE_VEGA_SETTING,
+  VISBUILDER_VISUALIZE_FROM_DISCOVER_SETTING,
+} from '../common/constants';
 
 export class VisBuilderPlugin implements Plugin<VisBuilderPluginSetup, VisBuilderPluginStart> {
   private readonly logger: Logger;
@@ -43,6 +46,18 @@ export class VisBuilderPlugin implements Plugin<VisBuilderPluginSetup, VisBuilde
         value: false,
         description: i18n.translate('visBuilder.advancedSettings.visbuilderEnableVegaText', {
           defaultMessage: `Allow visbuilder to render visualizations via vega.`,
+        }),
+        requiresPageReload: true,
+        category: ['visbuilder'],
+        schema: schema.boolean(),
+      },
+      [VISBUILDER_VISUALIZE_FROM_DISCOVER_SETTING]: {
+        name: i18n.translate('visBuilder.advancedSettings.visualizeFromDiscoverTitle', {
+          defaultMessage: 'Visualize fields from Discover in VisBuilder',
+        }),
+        value: true,
+        description: i18n.translate('visBuilder.advancedSettings.visualizeFromDiscoverText', {
+          defaultMessage: `Open Visualize in the Discover field details in visbuilder instead of the legacy visualization editor.`,
         }),
         requiresPageReload: true,
         category: ['visbuilder'],
