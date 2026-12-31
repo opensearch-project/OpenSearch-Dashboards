@@ -19,6 +19,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { monaco, PPLValidationContext, PPLLintContext, revalidatePPLModel } from '@osd/monaco';
 import {
   IDataPluginServices,
+  IIndexPattern,
+  IndexPattern,
   Query,
   TimeRange,
   QueryControls,
@@ -92,6 +94,7 @@ export interface QueryEditorProps {
   prepend?: React.ComponentProps<typeof EuiCompressedFieldText>['prepend'];
   savedQueryManagement?: any;
   queryStatus?: QueryStatus;
+  indexPatterns?: Array<IIndexPattern | string>;
 }
 
 interface Props extends QueryEditorProps {
@@ -150,6 +153,10 @@ export const QueryEditorUI: React.FC<Props> = (props) => {
   useEffect(() => {
     queryRef.current = query;
   }, [query]);
+
+  // suggestions use it when the query has no dataset, as in Visualize and VisBuilder
+  const indexPatternsRef = useRef(props.indexPatterns);
+  indexPatternsRef.current = props.indexPatterns;
 
   const persistedLogRef = useRef<PersistedLog>(
     props.persistedLog ||
@@ -548,6 +555,10 @@ export const QueryEditorUI: React.FC<Props> = (props) => {
         // exist as a saved object. Gracefully degrade — keyword suggestions
         // still work without an index pattern.
       }
+    } else {
+      indexPattern = indexPatternsRef.current?.find(
+        (pattern): pattern is IndexPattern => typeof pattern !== 'string'
+      );
     }
 
     const language = getEffectiveLanguageForAutoComplete(queryRef.current.language, currentAppId);
@@ -668,7 +679,7 @@ export const QueryEditorUI: React.FC<Props> = (props) => {
         >
           {query.dataset?.timeFieldName || ''}
         </EuiText>,
-        <QueryResult queryStatus={props.queryStatus!} />,
+        props.queryStatus && <QueryResult queryStatus={props.queryStatus} />,
       ],
       end: [
         <EuiButtonEmpty
@@ -741,7 +752,7 @@ export const QueryEditorUI: React.FC<Props> = (props) => {
         >
           {query.dataset?.timeFieldName || ''}
         </EuiText>,
-        <QueryResult queryStatus={props.queryStatus!} />,
+        props.queryStatus && <QueryResult queryStatus={props.queryStatus} />,
       ],
       end: [
         <EuiButtonEmpty

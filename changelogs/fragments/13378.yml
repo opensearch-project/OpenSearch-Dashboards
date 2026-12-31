@@ -1,0 +1,2 @@
+fix:
+- Show the DQL query editor with suggestions in Visualize and VisBuilder ([#13378](https://github.com/opensearch-project/OpenSearch-Dashboards/pull/13378))

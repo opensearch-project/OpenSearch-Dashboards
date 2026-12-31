@@ -11,11 +11,13 @@ import { createEditor, DQLBody, QueryEditorTopRow, SingleLineInput } from '../';
 import { coreMock } from '../../../../../core/public/mocks';
 import { Query, UI_SETTINGS } from '../../../common';
 import { dataPluginMock } from '../../mocks';
-import { DatasetTypeConfig, LanguageConfig } from '../../query';
+import { DatasetTypeConfig, LanguageConfig, QueryResult, ResultStatus } from '../../query';
 import { datasetServiceMock } from '../../query/query_string/dataset_service/dataset_service.mock';
 import { getQueryService } from '../../services';
 
 const startMock = coreMock.createStart();
+// the instance the editor modules hold, before any jest.resetModules()
+const osdMonacoMock = jest.requireMock('@osd/monaco');
 
 jest.mock('../../services', () => ({
   getQueryService: jest.fn(),
@@ -490,6 +492,89 @@ describe('QueryEditorTopRow', () => {
 
       expect(cancelButton).toHaveClass('euiButtonIcon');
       expect(cancelButton).toHaveClass('osdQueryEditor__cancelButton');
+    });
+  });
+
+  describe('Query editor without a dataset, as in Visualize', () => {
+    const query: Query = { query: '', language: 'capturing-language' };
+    const editorProps: any[] = [];
+    const CapturingEditor = (props: any) => {
+      if (props.provideCompletionItems) editorProps.push(props);
+      return null;
+    };
+    const getFooterQueryResults = () =>
+      editorProps[editorProps.length - 1].footerItems.start.filter(
+        (item: any) => item?.type === QueryResult
+      );
+
+    const getSetting = startMock.uiSettings.get.getMockImplementation()!;
+
+    beforeEach(() => {
+      editorProps.length = 0;
+      // effects of the editor that these tests do not cover
+      osdMonacoMock.getBundledCatalog = () => [];
+      startMock.uiSettings.get.mockImplementation((key: string) => {
+        try {
+          return getSetting(key);
+        } catch {
+          return undefined;
+        }
+      });
+      const languageService = dataPlugin.query.queryString.getLanguageService();
+      (languageService as any).isLanguageSupportedForDataset = () => true;
+      languageService.registerLanguage({
+        id: 'capturing-language',
+        title: 'Capturing Language',
+        search: {} as any,
+        getQueryString: jest.fn(),
+        editor: createEditor(CapturingEditor, CapturingEditor, [], CapturingEditor),
+        fields: {},
+        showDocLinks: true,
+        editorSupportedAppNames: ['discover'],
+      });
+      dataPlugin.query.queryString.getQuery = jest.fn().mockReturnValue(query);
+    });
+
+    afterEach(() => {
+      startMock.uiSettings.get.mockImplementation(getSetting);
+    });
+
+    it('Should show the query result only with a query status', async () => {
+      const { rerender } = render(wrapQueryEditorTopRowInContext({ query, showQueryEditor: true }));
+      await waitFor(() => expect(editorProps).not.toHaveLength(0));
+      expect(getFooterQueryResults()).toHaveLength(0);
+
+      rerender(
+        wrapQueryEditorTopRowInContext({
+          query,
+          showQueryEditor: true,
+          queryStatus: { status: ResultStatus.READY },
+        })
+      );
+      expect(getFooterQueryResults()).toHaveLength(1);
+    });
+
+    it('Should suggest fields of the index pattern of the search bar', async () => {
+      const indexPattern = { id: 'logs', title: 'logs-*', fields: [] };
+      render(
+        wrapQueryEditorTopRowInContext({
+          query,
+          showQueryEditor: true,
+          indexPatterns: ['other-*', indexPattern],
+        })
+      );
+      await waitFor(() => expect(editorProps).not.toHaveLength(0));
+
+      await editorProps[editorProps.length - 1].provideCompletionItems(
+        { getOffsetAt: () => 0, getWordUntilPosition: () => ({ startColumn: 1, endColumn: 1 }) },
+        { lineNumber: 1, column: 1 },
+        {},
+        { isCancellationRequested: false }
+      );
+
+      expect(dataPlugin.autocomplete.getQuerySuggestions).toHaveBeenCalledWith(
+        expect.objectContaining({ indexPattern })
+      );
     });
   });
 });
