@@ -661,6 +661,8 @@ export const useSearch = (services: DiscoverViewServices) => {
         filterManager.setAppFilters(actualFilters);
       }
       data.query.queryString.setQuery(query);
+      // loading a saved search is not a user change, so it must not add a history entry
+      osdUrlStateStorage.flush({ replace: true });
       // Update local storage after loading saved search
       data.query.queryString.getLanguageService().setUserQueryLanguage(query.language);
       data.query.queryString.getInitialQueryByLanguage(query.language);
