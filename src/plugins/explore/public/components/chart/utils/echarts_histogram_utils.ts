@@ -451,7 +451,7 @@ export function createHistogramSpec(
     const normalizedSeries = normalizeSeriesData(chartData.series);
 
     normalizedSeries.forEach((s: HistogramSeries, index: number) => {
-      const seriesColor = palette[index % palette.length];
+      const seriesColor = s.color ?? palette[index % palette.length];
       const isFirstSeries = index === 0;
 
       if (chartType === 'HistogramBar') {
