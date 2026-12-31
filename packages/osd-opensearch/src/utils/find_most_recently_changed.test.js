@@ -29,28 +29,36 @@
  */
 const path = require('path');
 
+jest.mock('glob', () => ({
+  globSync: jest
+    .fn()
+    .mockReturnValue([
+      require('path').resolve('/data/oldest.yml'),
+      require('path').resolve('/data/newest.yml'),
+      require('path').resolve('/data/middle.yml'),
+    ]),
+}));
+
 jest.mock('fs', () => ({
-  statSync: jest.fn().mockImplementation((path) => {
-    if (path.includes('oldest')) {
+  ...jest.requireActual('fs'),
+  statSync: jest.fn().mockImplementation((filePath) => {
+    if (filePath.includes('oldest')) {
       return {
         ctime: new Date(2018, 2, 1),
       };
     }
 
-    if (path.includes('newest')) {
+    if (filePath.includes('newest')) {
       return {
         ctime: new Date(2018, 2, 3),
       };
     }
 
-    if (path.includes('middle')) {
+    if (filePath.includes('middle')) {
       return {
         ctime: new Date(2018, 2, 2),
       };
     }
-  }),
-  readdirSync: jest.fn().mockImplementation(() => {
-    return ['oldest.yml', 'newest.yml', 'middle.yml'];
   }),
 }));
 
