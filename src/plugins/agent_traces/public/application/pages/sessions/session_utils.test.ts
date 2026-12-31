@@ -97,6 +97,19 @@ describe('session_utils', () => {
       );
     });
 
+    it('uses the given condition for the marked AI roots', () => {
+      expect(
+        buildRootSpansQuery(
+          'source = x',
+          ['t1'],
+          true,
+          "query_string(['attributes.derived.gen_ai.is_root'], 'true')"
+        )
+      ).toBe(
+        'source = x | where (parentSpanId = "" or query_string([\'attributes.derived.gen_ai.is_root\'], \'true\')) and traceId in ("t1") | sort startTime | head 4'
+      );
+    });
+
     it('keeps the marked AI roots of a trace instead of its HTTP root', () => {
       const row = (traceId: string, spanId: string, marked: boolean) =>
         ({
