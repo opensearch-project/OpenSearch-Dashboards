@@ -1,3 +1,6 @@
+// Copyright OpenSearch Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 // Light-theme values are tuned from OUI colors to the UX mock; dark theme keeps OUI's shades.
 $exploreQueryWarningsBg: lightOrDarkTheme(
   mix($euiColorWarning, $euiColorEmptyShade, 13%),
